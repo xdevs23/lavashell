@@ -169,12 +169,12 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             for piece in &packed.pieces[op_index] {
                 let compatible = match piece.axis_placement {
                     AxisPlacementDependence::None => true,
-                    AxisPlacementDependence::RequiresBoxPlacementClip(bounds) => {
-                        self.placement_clip_shape_within(new_op.placement(), bounds)?
+                    AxisPlacementDependence::RequiresBoxPlacementClip(region) => {
+                        self.placement_clip_shape_within(new_op.placement(), region)?
                             == PlacementClipShape::BoxOnly
                     }
-                    AxisPlacementDependence::BlockedByCurvedPlacementClip(bounds) => {
-                        self.placement_clip_shape_within(new_op.placement(), bounds)?
+                    AxisPlacementDependence::BlockedByCurvedPlacementClip(region) => {
+                        self.placement_clip_shape_within(new_op.placement(), region)?
                             == PlacementClipShape::Curved
                     }
                 };

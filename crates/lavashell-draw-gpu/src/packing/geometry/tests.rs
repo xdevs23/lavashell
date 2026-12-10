@@ -12,7 +12,7 @@ use lavashell_draw::{
     GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, InterpolationSpace,
     LinearRec2020, LoweringScope, OutputColorSpace, PathCache, PixelExtent, PositiveScalar,
     PrimitiveCommand, ProgramId, RetainedLeaf, RoundedRect, RoundedRectShape, RoundedShadow,
-    ShapeArena, VectorPoint, WorkingColor,
+    ShadowInterior, ShapeArena, VectorPoint, WorkingColor,
 };
 use lavashell_draw_shaders::{DualSource, MenuGroup, Partition};
 use lavashell_test_draw_gpu::StandInSampling;
@@ -373,7 +373,7 @@ fn packing_a_retained_leaf_with_shared_outside_clips_cuts_each_shadow_and_reuses
         )?;
         atlas.commit_frame();
         space.commit_frame();
-        assert_eq!(frame.instance_order.len(), 8);
+        assert_eq!(frame.instance_order.len(), 16);
         assert_eq!(frame.space_writes.is_empty(), frame_index == 1);
     }
     Ok(())

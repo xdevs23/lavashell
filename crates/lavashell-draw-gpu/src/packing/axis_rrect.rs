@@ -2,7 +2,7 @@
 use super::Packing;
 use super::geometry::{OpPiece, covered_hole, instance_quads};
 use super::needs::PieceNeeds;
-use super::outlines::{PackedClip, PlacementClipShape};
+use super::outlines::{ClipRegion, PackedClip, PlacementClipShape};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::word_space::{narrow_to_f32, rect_edges};
@@ -16,13 +16,13 @@ use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
 pub(super) enum AxisPlacementDependence {
     #[default]
     None,
-    RequiresBoxPlacementClip(PixelRect),
-    BlockedByCurvedPlacementClip(PixelRect),
+    RequiresBoxPlacementClip(ClipRegion),
+    BlockedByCurvedPlacementClip(ClipRegion),
 }
 
 pub(super) enum AxisPackOutcome<Sampling> {
     Packed(Vec<OpPiece<Sampling>>),
-    BlockedByCurvedClips,
+    BlockedByCurvedClips(ClipRegion),
     Ineligible,
 }
 
@@ -37,6 +37,12 @@ pub(super) struct AxisPieceDomain<'clip> {
 pub(super) struct PackedAxisRrect {
     pub(super) at: u32,
     pub(super) is_sharp: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::packing) enum Containment {
+    Enclosed,
+    Protruding,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,6 +101,29 @@ impl AxisRrectGeometry {
         }
     }
 
+    pub(super) fn sharp_rect(rect: PixelRect) -> Option<Self> {
+        let bounds = rect_edges(rect);
+        let non_empty = bounds[2] > bounds[0] && bounds[3] > bounds[1];
+        (non_empty && bounds.iter().all(|edge| edge.is_finite())).then_some(Self {
+            bounds,
+            corners: [[0.0; 2]; 4],
+        })
+    }
+
+    pub(super) fn translated(&self, offset: [f64; 2]) -> Option<Self> {
+        let [dx, dy] = offset;
+        let bounds = [
+            self.bounds[0] + dx,
+            self.bounds[1] + dy,
+            self.bounds[2] + dx,
+            self.bounds[3] + dy,
+        ];
+        bounds.iter().all(|edge| edge.is_finite()).then_some(Self {
+            bounds,
+            corners: self.corners,
+        })
+    }
+
     pub(super) fn contains(&self, inner: &Self) -> bool {
         let [outer_min_x, outer_min_y, outer_max_x, outer_max_y] = self.bounds;
         let [inner_min_x, inner_min_y, inner_max_x, inner_max_y] = inner.bounds;
@@ -124,6 +153,46 @@ impl AxisRrectGeometry {
                     <= 1.0
             },
         )
+    }
+
+    fn contains_narrowed(
+        &self,
+        inner: &Self,
+        narrow_inner: impl FnOnce() -> Result<Option<Self>, DrawError>,
+    ) -> Result<Containment, DrawError> {
+        if !self.contains(inner) {
+            return Ok(Containment::Protruding);
+        }
+        let (Some(outer), Some(narrowed_inner)) = (self.record()?, narrow_inner()?) else {
+            return Ok(Containment::Protruding);
+        };
+        Ok(if Self::from_record(outer.0).contains(&narrowed_inner) {
+            Containment::Enclosed
+        } else {
+            Containment::Protruding
+        })
+    }
+
+    pub(super) fn contains_strict(&self, inner: &Self) -> Result<Containment, DrawError> {
+        self.contains_narrowed(inner, || {
+            Ok(inner.record()?.map(|record| Self::from_record(record.0)))
+        })
+    }
+
+    pub(super) fn contains_rect(&self, rect: PixelRect) -> Result<Containment, DrawError> {
+        if let Some(inner) = Self::sharp_rect(rect) {
+            return self.contains_strict(&inner);
+        }
+        let exact = Self {
+            bounds: rect_edges(rect),
+            corners: [[0.0; 2]; 4],
+        };
+        self.contains_narrowed(&exact, || {
+            Ok(Some(Self {
+                bounds: narrow_to_f32(exact.bounds)?.map(f64::from),
+                corners: [[0.0; 2]; 4],
+            }))
+        })
     }
 
     pub(super) fn record(&self) -> Result<Option<(AxisRrectRecord, bool)>, DrawError> {
@@ -259,17 +328,18 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let Some((record, is_sharp)) = geometry.record()? else {
             return Ok(AxisPackOutcome::Ineligible);
         };
+        let region = ClipRegion::axis_rrect(domain.quad, geometry);
         let (kind, dependence) = if is_sharp {
             (ShapeKind::Rect, AxisPlacementDependence::None)
-        } else if self.placement_clip_shape_within(op.placement(), domain.quad)?
+        } else if self.placement_clip_shape_within(op.placement(), region)?
             == PlacementClipShape::BoxOnly
         {
             (
                 ShapeKind::AxisRoundedRect,
-                AxisPlacementDependence::RequiresBoxPlacementClip(domain.quad),
+                AxisPlacementDependence::RequiresBoxPlacementClip(region),
             )
         } else {
-            return Ok(AxisPackOutcome::BlockedByCurvedClips);
+            return Ok(AxisPackOutcome::BlockedByCurvedClips(region));
         };
         let packed = self.store_axis_rrect(shape_id, record, is_sharp)?;
         let pieces =
@@ -304,10 +374,10 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         {
             return Ok(AxisPackOutcome::Ineligible);
         }
-        if self.placement_clip_shape_within(op.placement(), domain.quad)?
-            != PlacementClipShape::BoxOnly
+        let region = ClipRegion::axis_rrect(domain.quad, outer_geometry);
+        if self.placement_clip_shape_within(op.placement(), region)? != PlacementClipShape::BoxOnly
         {
-            return Ok(AxisPackOutcome::BlockedByCurvedClips);
+            return Ok(AxisPackOutcome::BlockedByCurvedClips(region));
         }
         let outer_at = self
             .store_axis_rrect(outer_id, outer_record, outer_sharp)?
@@ -320,7 +390,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             [ShapeKind::AxisBand.code(), outer_at, inner_at, 0],
             covered_hole(&inner),
             domain,
-            AxisPlacementDependence::RequiresBoxPlacementClip(domain.quad),
+            AxisPlacementDependence::RequiresBoxPlacementClip(region),
         )?;
         Ok(AxisPackOutcome::Packed(pieces))
     }

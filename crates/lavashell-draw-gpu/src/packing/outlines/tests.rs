@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod exact_containment;
+
 use super::*;
 use crate::packing::test_support::{PackedSpecialized, pack_specialized};
 use lavashell_draw::{
@@ -13,6 +15,7 @@ use lavashell_draw::{
 use lavashell_draw_shaders::MenuGroup;
 use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
 use lavashell_error_chain::erased_failure::ErasedFailure;
+use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::sync::Arc;
 
 fn fill_of(radii: CornerRadii, transform: AffineTransform) -> Result<OutlineFill, GpuDrawError> {
@@ -226,14 +229,26 @@ enum OutlinePackTestFailure {
     EmptyGlyphRun,
 }
 
-struct SquareGlyphMasks {
-    glyph: u32,
+#[derive(Debug, thiserror::Error)]
+#[error("unexpected glyph mask key {0}")]
+struct UnexpectedGlyphMaskKey(u32);
+
+impl NamesNextStep for UnexpectedGlyphMaskKey {
+    fn next_step(&self) -> NextStep {
+        NextStep::ReportTheFailure
+    }
 }
 
-impl GlyphMasks for SquareGlyphMasks {
+struct RectGlyphMasks {
+    glyph: u32,
+    width: u32,
+    height: u32,
+}
+
+impl GlyphMasks for RectGlyphMasks {
     fn outline(&self, key: &GlyphMaskKey) -> Result<Option<PathData>, ErasedFailure> {
         if key.glyph != self.glyph {
-            return Err(ErasedFailure::of(DrawError::GeometryOverflow));
+            return Err(ErasedFailure::of(UnexpectedGlyphMaskKey(key.glyph)));
         }
         Ok(None)
     }
@@ -242,7 +257,7 @@ impl GlyphMasks for SquareGlyphMasks {
         if key.glyph != self.glyph {
             return Ok(None);
         }
-        let extent = PixelExtent::new(8, 8).map_err(ErasedFailure::of)?;
+        let extent = PixelExtent::new(self.width, self.height).map_err(ErasedFailure::of)?;
         let levels = vec![255; extent.pixel_count()];
         GlyphMask::new(0, 0, extent, GlyphMaskPixels::R8(levels))
             .map(Some)
@@ -250,9 +265,14 @@ impl GlyphMasks for SquareGlyphMasks {
     }
 }
 
-fn glyph_run(origin_x: f64, origin_y: f64) -> Result<Arc<GlyphRun>, OutlinePackTestFailure> {
+fn glyph_run_of_size(
+    origin_x: f64,
+    origin_y: f64,
+    width: u32,
+    height: u32,
+) -> Result<Arc<GlyphRun>, OutlinePackTestFailure> {
     let face = GlyphFaceId::next().ok_or(OutlinePackTestFailure::FaceIdsUsedUp)?;
-    let size = PositiveScalar::new(8.0)?;
+    let size = PositiveScalar::new(f64::from(height))?;
     let glyph_id = 1;
     let glyph = PositionedGlyph {
         glyph: RunGlyph {
@@ -261,16 +281,24 @@ fn glyph_run(origin_x: f64, origin_y: f64) -> Result<Arc<GlyphRun>, OutlinePackT
             size,
         },
         origin: VectorPoint::new(origin_x, origin_y)?,
-        ink: PixelRect::from_origin_size(origin_x, origin_y, 8.0, 8.0)?,
+        ink: PixelRect::from_origin_size(origin_x, origin_y, f64::from(width), f64::from(height))?,
     };
     GlyphRun::new(
         vec![glyph],
         GlyphPositioning::QuarterPixel,
         GlyphMaskKind::Grayscale,
-        Arc::new(SquareGlyphMasks { glyph: glyph_id }),
+        Arc::new(RectGlyphMasks {
+            glyph: glyph_id,
+            width,
+            height,
+        }),
     )?
     .map(Arc::new)
     .ok_or(OutlinePackTestFailure::EmptyGlyphRun)
+}
+
+fn glyph_run(origin_x: f64, origin_y: f64) -> Result<Arc<GlyphRun>, OutlinePackTestFailure> {
+    glyph_run_of_size(origin_x, origin_y, 8, 8)
 }
 
 fn small_diamond(origin_x: f64, origin_y: f64) -> Result<Arc<PathData>, DrawError> {

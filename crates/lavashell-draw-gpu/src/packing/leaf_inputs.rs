@@ -40,6 +40,14 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         }
     }
 
+    pub(super) fn record_shape(&mut self, id: ShapeId) {
+        let shape = *self.shapes.shape(id);
+        self.read(LeafInput::Shape {
+            id,
+            shape: Box::new(shape),
+        });
+    }
+
     pub(super) fn shape(&mut self, id: ShapeId) -> RoundedRectShape {
         let shape = *self.shapes.shape(id);
         self.read(LeafInput::Shape {

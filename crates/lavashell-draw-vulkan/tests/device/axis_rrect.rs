@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod outside_and_exact_clip;
+
 use super::images::{brush, patterned_image};
 use super::parity::solid;
 use super::programs::{ProgramInput, ProgramsByInput};

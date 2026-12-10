@@ -338,3 +338,84 @@ fn concentric_axis_band_routes_to_rects_with_carved_interior_and_protruding_band
     );
     Ok(())
 }
+
+#[derive(Debug, thiserror::Error)]
+enum AxisGeometryTestFailure {
+    #[error(transparent)]
+    Draw(#[from] DrawError),
+    #[error("expected axis-aligned rounded rect geometry")]
+    NotAxisAligned,
+}
+
+#[test]
+fn axis_geometry_contains_rect_and_strict_handle_corners_degenerate_rects_and_translation()
+-> Result<(), AxisGeometryTestFailure> {
+    let tile = make_shape(
+        [0.0, 0.0, 56.0, 56.0],
+        CornerRadii::uniform(16.0)?,
+        AffineTransform::IDENTITY,
+    )?;
+    let tile_geom = AxisRrectGeometry::of(&tile).ok_or(AxisGeometryTestFailure::NotAxisAligned)?;
+    let icon_rect = PixelRect::from_edges(15.0, 15.0, 41.0, 41.0)?;
+    assert!(AxisRrectGeometry::sharp_rect(icon_rect).is_some());
+    assert_eq!(tile_geom.contains_rect(icon_rect)?, Containment::Enclosed);
+
+    let protruding_rect = PixelRect::from_edges(4.0, 4.0, 52.0, 52.0)?;
+    assert_eq!(
+        tile_geom.contains_rect(protruding_rect)?,
+        Containment::Protruding
+    );
+
+    let zero_width_inside = PixelRect::from_edges(15.0, 15.0, 15.0, 41.0)?;
+    assert!(AxisRrectGeometry::sharp_rect(zero_width_inside).is_none());
+    assert_eq!(
+        tile_geom.contains_rect(zero_width_inside)?,
+        Containment::Enclosed
+    );
+
+    let zero_width_outside_corner = PixelRect::from_edges(3.0, 3.0, 3.0, 53.0)?;
+    assert_eq!(
+        tile_geom.contains_rect(zero_width_outside_corner)?,
+        Containment::Protruding
+    );
+
+    let pill = make_shape(
+        [0.0, 0.0, 60.0, 20.0],
+        CornerRadii::uniform(8.0)?,
+        AffineTransform::IDENTITY,
+    )?;
+    let pill_geom = AxisRrectGeometry::of(&pill).ok_or(AxisGeometryTestFailure::NotAxisAligned)?;
+    let padded_text = PixelRect::from_edges(7.0, 3.0, 53.0, 17.0)?;
+    assert_eq!(pill_geom.contains_rect(padded_text)?, Containment::Enclosed);
+
+    let shifted_pill = pill_geom.translated([100.0, 50.0]);
+    assert!(shifted_pill.is_some());
+    if let Some(shifted) = shifted_pill {
+        assert_eq!(shifted.contains_strict(&shifted)?, Containment::Enclosed);
+        let shifted_text = PixelRect::from_edges(107.0, 53.0, 153.0, 67.0)?;
+        assert_eq!(shifted.contains_rect(shifted_text)?, Containment::Enclosed);
+    }
+    assert!(pill_geom.translated([f64::INFINITY, 0.0]).is_none());
+
+    let inset = 3.0e-6;
+    let outer_narrow = make_shape(
+        [100.0, 100.0, 200.0, 200.0],
+        CornerRadii::uniform(16.0)?,
+        AffineTransform::IDENTITY,
+    )?;
+    let inner_narrow = make_shape(
+        [100.0 + inset, 100.0 + inset, 200.0 - inset, 200.0 - inset],
+        CornerRadii::uniform(16.0 - inset)?,
+        AffineTransform::IDENTITY,
+    )?;
+    let outer_narrow_geom =
+        AxisRrectGeometry::of(&outer_narrow).ok_or(AxisGeometryTestFailure::NotAxisAligned)?;
+    let inner_narrow_geom =
+        AxisRrectGeometry::of(&inner_narrow).ok_or(AxisGeometryTestFailure::NotAxisAligned)?;
+    assert!(outer_narrow_geom.contains(&inner_narrow_geom));
+    assert_eq!(
+        outer_narrow_geom.contains_strict(&inner_narrow_geom)?,
+        Containment::Protruding
+    );
+    Ok(())
+}

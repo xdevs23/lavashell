@@ -3,7 +3,7 @@ use super::Packing;
 use super::geometry::{OpPiece, instance_quads};
 use super::glyphs::{OptionalMaskPlacement, texel_offset};
 use super::needs::PieceNeeds;
-use super::outlines::{PackedClip, PlacementClipShape, encloses};
+use super::outlines::{ClipRegion, PackedClip, PlacementClipShape, encloses};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::glyph_pages::AtlasPage;
@@ -45,10 +45,12 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         if !bounds_ok {
             return Ok(PathMaskClipSupport::Blocked);
         }
-        Ok(match self.placement_clip_shape_within(placement, quad)? {
-            PlacementClipShape::BoxOnly => PathMaskClipSupport::Allowed,
-            PlacementClipShape::Curved => PathMaskClipSupport::Blocked,
-        })
+        Ok(
+            match self.placement_clip_shape_within(placement, ClipRegion::rect(quad))? {
+                PlacementClipShape::BoxOnly => PathMaskClipSupport::Allowed,
+                PlacementClipShape::Curved => PathMaskClipSupport::Blocked,
+            },
+        )
     }
 
     pub(super) fn try_cached_path_pieces(

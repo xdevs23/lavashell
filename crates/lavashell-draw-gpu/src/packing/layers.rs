@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::needs::PieceNeeds;
+use super::outlines::ClipRegion;
 use super::{Packing, local_edges, premultiplied, range_edges};
 use crate::error::{CountedValue, GpuDrawError};
 use crate::frame_inputs::ExternalSamplingKey;
@@ -22,10 +23,11 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let region = self.outline(backdrop.region())?;
         let local = local_edges(&written, backdrop.placement());
         let local_quad = PixelRect::from_edges(local[0], local[1], local[2], local[3])?;
-        let clip = self.clip_within(backdrop.clip(), local_quad)?;
+        let local_region = ClipRegion::with_axis_shape(local_quad, region.axis);
+        let clip = self.clip_within(backdrop.clip(), local_region)?;
         let placement = self.placement(backdrop.placement())?;
-        let placement_needs = match backdrop.placement().visible(local_quad) {
-            Some(drawn) => self.clip_needs_within(backdrop.placement().clip(), drawn)?,
+        let placement_needs = match local_region.placed_by(backdrop.placement()) {
+            Some(placed) => self.clip_needs_within(backdrop.placement().clip(), placed)?,
             None => PieceNeeds::default(),
         };
         let (tint, color) = match backdrop.tint() {
@@ -77,10 +79,12 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             .transpose()?;
         let local = local_edges(&bounds, composite.placement());
         let local_quad = PixelRect::from_edges(local[0], local[1], local[2], local[3])?;
-        let clip = self.clip_within(composite.clip(), local_quad)?;
+        let clip = self.clip_within(composite.clip(), ClipRegion::rect(local_quad))?;
         let placement = self.placement(composite.placement())?;
         let placement_needs = match composite.placement().visible(local_quad) {
-            Some(drawn) => self.clip_needs_within(composite.placement().clip(), drawn)?,
+            Some(drawn) => {
+                self.clip_needs_within(composite.placement().clip(), ClipRegion::rect(drawn))?
+            }
             None => PieceNeeds::default(),
         };
         let opacity = group.opacity().get();

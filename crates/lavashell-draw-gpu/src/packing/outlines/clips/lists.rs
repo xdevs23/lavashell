@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::super::{encloses, encloses_any};
+use crate::error::GpuDrawError;
+use crate::packing::axis_rrect::{AxisRrectGeometry, Containment};
+use crate::packing::entry_count;
+use crate::packing::needs::PieceNeeds;
+use crate::word_space::{narrow_to_f32, rect_edges};
+use lavashell_draw::{ClipStack, DrawError, PixelRect, Placement};
+use lavashell_draw_shaders::ShaderFeature;
+
+const THE_WHOLE_PLANE: [f32; 4] = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::packing) struct ClipRegion {
+    pub(in crate::packing) quad: PixelRect,
+    pub(in crate::packing) axis_shape: Option<AxisRrectGeometry>,
+}
+
+impl ClipRegion {
+    pub(in crate::packing) const fn rect(quad: PixelRect) -> Self {
+        Self {
+            quad,
+            axis_shape: None,
+        }
+    }
+
+    pub(in crate::packing) const fn axis_rrect(
+        quad: PixelRect,
+        geometry: AxisRrectGeometry,
+    ) -> Self {
+        Self {
+            quad,
+            axis_shape: Some(geometry),
+        }
+    }
+
+    pub(in crate::packing) const fn with_axis_shape(
+        quad: PixelRect,
+        axis_shape: Option<AxisRrectGeometry>,
+    ) -> Self {
+        Self { quad, axis_shape }
+    }
+
+    pub(in crate::packing) fn placed_by(self, placement: Placement) -> Option<Self> {
+        let quad = placement.visible(self.quad)?;
+        let axis_shape = self
+            .axis_shape
+            .and_then(|shape| shape.translated(placement.offset().map(f64::from)));
+        Some(Self { quad, axis_shape })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct RoundedClip {
+    pub(super) outline_at: u32,
+    pub(super) bands: [Option<PixelRect>; 2],
+    pub(super) axis: Option<AxisRrectGeometry>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::packing) struct ClipLists {
+    pub(super) at: [u32; 2],
+    pub(super) needs: PieceNeeds,
+    pub(super) outline_needs: PieceNeeds,
+    pub(super) rounded: Vec<RoundedClip>,
+    pub(super) cutout_holes: Vec<PixelRect>,
+}
+
+pub(super) enum FilteredRoundedClips {
+    None {
+        outlines_at: u32,
+        outline_needs: PieceNeeds,
+    },
+    All {
+        at: [u32; 2],
+        count: usize,
+        needs: PieceNeeds,
+    },
+    Subset {
+        outlines: Vec<u32>,
+        outlines_at: u32,
+        outline_needs: PieceNeeds,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EdgeClips {
+    Free,
+    Present,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::packing) enum PlacementClipShape {
+    BoxOnly,
+    Curved,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(in crate::packing) struct PackedClip {
+    pub(in crate::packing) words: [u32; 4],
+    pub(in crate::packing) bounds: [f32; 4],
+    pub(in crate::packing) needs: PieceNeeds,
+}
+
+pub(super) fn clip_bounds(clip: ClipStack) -> Result<[f32; 4], DrawError> {
+    match clip.bounds() {
+        Some(bounds) => narrow_to_f32(rect_edges(bounds)),
+        None => Ok(THE_WHOLE_PLANE),
+    }
+}
+
+pub(super) fn clip_bounds_intersection(clip: ClipStack, quad: PixelRect) -> Option<PixelRect> {
+    match clip.bounds() {
+        Some(bounds) => quad.intersect(bounds),
+        None => Some(quad),
+    }
+}
+
+pub(super) fn effective_clip_quad(clip: ClipStack, quad: PixelRect) -> PixelRect {
+    clip_bounds_intersection(clip, quad).unwrap_or(quad)
+}
+
+pub(super) fn edge_free_clip(
+    clip: ClipStack,
+    quad: PixelRect,
+    outlines_at: impl FnOnce() -> Result<u32, GpuDrawError>,
+    outline_needs: PieceNeeds,
+) -> Result<PackedClip, GpuDrawError> {
+    if outline_needs == PieceNeeds::default()
+        && clip.bounds().is_none_or(|bounds| encloses(bounds, quad))
+    {
+        return Ok(PackedClip::default());
+    }
+    Ok(PackedClip {
+        words: [0, 0, 1, outlines_at()?],
+        bounds: clip_bounds(clip)?,
+        needs: outline_needs.clipped(),
+    })
+}
+
+pub(super) fn rounded_encloses(
+    bands: [Option<PixelRect>; 2],
+    axis: Option<AxisRrectGeometry>,
+    region: ClipRegion,
+) -> Result<Containment, DrawError> {
+    if encloses_any(bands, region.quad) {
+        return Ok(Containment::Enclosed);
+    }
+    let Some(clip_axis) = axis else {
+        return Ok(Containment::Protruding);
+    };
+    if clip_axis.contains_rect(region.quad)? == Containment::Enclosed {
+        return Ok(Containment::Enclosed);
+    }
+    match region.axis_shape {
+        Some(drawn) => clip_axis.contains_strict(&drawn),
+        None => Ok(Containment::Protruding),
+    }
+}
+
+impl ClipLists {
+    pub(super) fn remaining_rounded_count(&self, region: ClipRegion) -> Result<usize, DrawError> {
+        let mut remaining = 0;
+        for entry in &self.rounded {
+            if rounded_encloses(entry.bands, entry.axis, region)? == Containment::Protruding {
+                remaining += 1;
+            }
+        }
+        Ok(remaining)
+    }
+
+    pub(super) fn edge_clips(&self, region: ClipRegion) -> Result<EdgeClips, DrawError> {
+        if self.outline_needs != PieceNeeds::default() || self.remaining_rounded_count(region)? > 0
+        {
+            Ok(EdgeClips::Present)
+        } else {
+            Ok(EdgeClips::Free)
+        }
+    }
+
+    pub(super) fn needs_within(&self, region: ClipRegion) -> Result<PieceNeeds, GpuDrawError> {
+        let remaining = self.remaining_rounded_count(region)?;
+        let rounded_needs = if remaining == 0 {
+            PieceNeeds::default()
+        } else {
+            PieceNeeds::regions(ShaderFeature::Edges, entry_count(remaining)?)
+        };
+        Ok(rounded_needs.and(self.outline_needs).clipped())
+    }
+
+    pub(super) fn filter_for(&self, region: ClipRegion) -> Result<FilteredRoundedClips, DrawError> {
+        let [all_rounded_at, outlines_at] = self.at;
+        let total = self.rounded.len();
+        let kept_count = self.remaining_rounded_count(region)?;
+        if kept_count == 0 {
+            Ok(FilteredRoundedClips::None {
+                outlines_at,
+                outline_needs: self.outline_needs,
+            })
+        } else if kept_count == total {
+            Ok(FilteredRoundedClips::All {
+                at: [all_rounded_at, outlines_at],
+                count: total,
+                needs: self.needs,
+            })
+        } else {
+            let mut outlines = Vec::with_capacity(kept_count);
+            for entry in &self.rounded {
+                if rounded_encloses(entry.bands, entry.axis, region)? == Containment::Protruding {
+                    outlines.push(entry.outline_at);
+                }
+            }
+            Ok(FilteredRoundedClips::Subset {
+                outlines,
+                outlines_at,
+                outline_needs: self.outline_needs,
+            })
+        }
+    }
+}

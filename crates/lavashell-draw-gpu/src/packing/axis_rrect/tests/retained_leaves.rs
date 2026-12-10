@@ -97,9 +97,18 @@ fn retained_leaf_reuses_enclosed_axis_shapes_and_repacks_when_crossing_rounded_c
             .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
     );
 
-    let touching_corner = pack_retained_leaf(&mut packer, &leaf, [14.0, 14.0], Some(rounded_clip))?;
+    let inside_corner_curve =
+        pack_retained_leaf(&mut packer, &leaf, [14.0, 14.0], Some(rounded_clip))?;
     assert!(
         enclosed_in_rounded_clip
+            .as_ref()
+            .zip(inside_corner_curve.as_ref())
+            .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+    );
+
+    let touching_corner = pack_retained_leaf(&mut packer, &leaf, [11.0, 11.0], Some(rounded_clip))?;
+    assert!(
+        inside_corner_curve
             .as_ref()
             .zip(touching_corner.as_ref())
             .is_some_and(|(a, b)| !Arc::ptr_eq(a, b))
@@ -110,7 +119,7 @@ fn retained_leaf_reuses_enclosed_axis_shapes_and_repacks_when_crossing_rounded_c
         CornerRadii::uniform(20.0)?,
     );
     let still_touching_corner =
-        pack_retained_leaf(&mut packer, &leaf, [16.0, 16.0], Some(second_rounded_clip))?;
+        pack_retained_leaf(&mut packer, &leaf, [13.0, 13.0], Some(second_rounded_clip))?;
     assert!(
         touching_corner
             .as_ref()
@@ -128,7 +137,7 @@ fn retained_leaf_reuses_enclosed_axis_shapes_and_repacks_when_crossing_rounded_c
     );
 
     let corner_again =
-        pack_retained_leaf(&mut packer, &leaf, [16.0, 16.0], Some(second_rounded_clip))?;
+        pack_retained_leaf(&mut packer, &leaf, [13.0, 13.0], Some(second_rounded_clip))?;
     assert!(
         back_inside_band
             .as_ref()
@@ -195,6 +204,61 @@ fn retained_leaf_reuses_body_when_curved_placement_clip_toggles_on_ineligible_op
         unclipped
             .as_ref()
             .zip(back_to_unclipped.as_ref())
+            .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+    );
+    Ok(())
+}
+
+#[test]
+fn retained_leaf_with_matching_rounded_placement_clip_reuses_exact_match_and_repacks_when_shifted()
+-> Result<(), GpuDrawError> {
+    let pill = RoundedRect::new(
+        PixelRect::from_origin_size(0.0, 0.0, 80.0, 40.0)?,
+        CornerRadii::uniform(12.0)?,
+    );
+    let inner = RoundedRect::new(
+        PixelRect::from_origin_size(4.0, 4.0, 72.0, 32.0)?,
+        CornerRadii::uniform(8.0)?,
+    );
+    let leaf = RetainedLeaf::record(|recorded| {
+        recorded.fill_rounded_rect(pill, solid());
+        recorded.fill_band(pill, inner, solid());
+    })?;
+    let clip = RoundedRect::new(
+        PixelRect::from_edges(20.0, 20.0, 100.0, 60.0)?,
+        CornerRadii::uniform(12.0)?,
+    );
+    let mut packer = SurfacePacker::new(256)?;
+
+    let aligned = pack_retained_leaf(&mut packer, &leaf, [20.0, 20.0], Some(clip))?;
+    let shifted_out = pack_retained_leaf(&mut packer, &leaf, [21.0, 20.0], Some(clip))?;
+    assert!(
+        aligned
+            .as_ref()
+            .zip(shifted_out.as_ref())
+            .is_some_and(|(a, b)| !Arc::ptr_eq(a, b))
+    );
+    let aligned_again = pack_retained_leaf(&mut packer, &leaf, [20.0, 20.0], Some(clip))?;
+    assert!(
+        shifted_out
+            .as_ref()
+            .zip(aligned_again.as_ref())
+            .is_some_and(|(a, b)| !Arc::ptr_eq(a, b))
+    );
+    let matching_shifted_clip = RoundedRect::new(
+        PixelRect::from_edges(40.0, 30.0, 120.0, 70.0)?,
+        CornerRadii::uniform(12.0)?,
+    );
+    let reused_aligned = pack_retained_leaf(
+        &mut packer,
+        &leaf,
+        [40.0, 30.0],
+        Some(matching_shifted_clip),
+    )?;
+    assert!(
+        aligned_again
+            .as_ref()
+            .zip(reused_aligned.as_ref())
             .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
     );
     Ok(())

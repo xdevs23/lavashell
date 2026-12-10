@@ -1,26 +1,53 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Packing;
-use super::axis_rrect::{AxisPlacementDependence, AxisRrectGeometry};
+use super::axis_rrect::{AxisPlacementDependence, AxisRrectGeometry, Containment};
 use super::geometry::{
     InstanceTemplate, OpPiece, covered_hole, edge_quads, instance_quads, paint_needs,
     record_with_clip,
 };
 use super::glyphs::OptionalMaskPlacement;
 use super::needs::PieceNeeds;
-use super::outlines::{PackedClip, PlacementClipShape};
+use super::outlines::{ClipRegion, PackedClip, PlacementClipShape};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::glyph_pages::AtlasPage;
 use crate::word_space::{narrow_to_f32, rect_edges};
 use lavashell_draw::{
-    PixelRect, PrimitiveOp, PrimitivePaint, RoundedRectShape, ShadowInterior, ShadowMaskPlan,
-    ShadowParameters, ShapeId,
+    ClipOutline, ClipSide, ClipStack, PixelRect, PrimitiveOp, PrimitivePaint, RoundedRectShape,
+    ShadowInterior, ShadowMaskPlan, ShadowParameters, ShapeId,
 };
 use lavashell_draw_shaders::ShaderFeature;
 use lavashell_draw_shaders::records::{BilinearMaskRecord, ShadowRecord};
 use lavashell_draw_shaders::shader_codes::{MaskSampling, ShaderCode, ShapeKind};
 
 const SHADOW_MASK_MAX_SIDE: u32 = 512;
+
+#[derive(Clone, Copy)]
+enum CutShadowClip {
+    Op {
+        clip: PackedClip,
+        stack: Option<ClipStack>,
+    },
+    Residual(PackedClip),
+}
+
+impl CutShadowClip {
+    const fn packed(self) -> PackedClip {
+        match self {
+            Self::Op { clip, .. } | Self::Residual(clip) => clip,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CutShadowSpec<'a> {
+    caster: ShapeId,
+    cutout: ShapeId,
+    params: &'a ShadowParameters,
+    quad: PixelRect,
+    clip: CutShadowClip,
+    clip_holes: &'a [PixelRect],
+}
 
 fn bilinear_mask_shape(mask_at: u32) -> [u32; 4] {
     [
@@ -32,8 +59,8 @@ fn bilinear_mask_shape(mask_at: u32) -> [u32; 4] {
 }
 
 struct CutRim {
-    caster: ShapeId,
-    caster_shape: RoundedRectShape,
+    cutout: ShapeId,
+    cutout_shape: RoundedRectShape,
     bounds: PixelRect,
     quads: Vec<PixelRect>,
 }
@@ -116,59 +143,115 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         )
     }
 
-    pub(super) fn cut_shadow_pieces(
+    pub(super) fn try_cut_shadow_pieces(
         &mut self,
         op: &PrimitiveOp,
         caster: ShapeId,
         params: &ShadowParameters,
         quad: PixelRect,
-        clip: PackedClip,
-        clip_holes: &[PixelRect],
+    ) -> Result<Option<Vec<OpPiece<Sampling>>>, GpuDrawError> {
+        if params.interior() == ShadowInterior::Cut {
+            let clip = self.clip_within(op.clip(), ClipRegion::rect(quad))?;
+            let clip_holes = self.clip_cutout_holes(op.clip()).to_vec();
+            return self
+                .cut_shadow_pieces(
+                    op,
+                    CutShadowSpec {
+                        caster,
+                        cutout: caster,
+                        params,
+                        quad,
+                        clip: CutShadowClip::Op {
+                            clip,
+                            stack: op.clip(),
+                        },
+                        clip_holes: &clip_holes,
+                    },
+                )
+                .map(Some);
+        }
+        let Some((cutout, residual)) = self.extract_outside_shadow_cutout(op.clip(), quad)? else {
+            return Ok(None);
+        };
+        self.cut_shadow_pieces(
+            op,
+            CutShadowSpec {
+                caster,
+                cutout,
+                params,
+                quad,
+                clip: CutShadowClip::Residual(residual),
+                clip_holes: &[],
+            },
+        )
+        .map(Some)
+    }
+
+    fn extract_outside_shadow_cutout(
+        &mut self,
+        clip: Option<ClipStack>,
+        quad: PixelRect,
+    ) -> Result<Option<(ShapeId, PackedClip)>, GpuDrawError> {
+        let Some(clip) = clip else {
+            return Ok(None);
+        };
+        let clips = self.clips_of(clip);
+        let [single] = clips.as_slice() else {
+            return Ok(None);
+        };
+        if single.side() != ClipSide::Outside {
+            return Ok(None);
+        }
+        let ClipOutline::RoundedRect(cutout) = *single.outline() else {
+            return Ok(None);
+        };
+        if self.rounded_clips_enclose_recorded(clip, quad)? != Containment::Enclosed {
+            return Ok(None);
+        }
+        Ok(Some((cutout, self.sharp_clip_within(clip, quad)?)))
+    }
+
+    fn cut_shadow_pieces(
+        &mut self,
+        op: &PrimitiveOp,
+        spec: CutShadowSpec<'_>,
     ) -> Result<Vec<OpPiece<Sampling>>, GpuDrawError> {
-        let caster_shape = self.shape(caster);
-        let caster_box = caster_shape.bounds().covered_pixels().intersect(quad);
-        let (outer_quads, rim) = match caster_box {
-            Some(caster_box) => {
-                let outer = edge_quads(quad, caster_box)
+        let cutout_shape = self.shape(spec.cutout);
+        let cutout_box = cutout_shape.bounds().covered_pixels().intersect(spec.quad);
+        let (outer_quads, rim) = match cutout_box {
+            Some(cutout_box) => {
+                let outer = edge_quads(spec.quad, cutout_box)
                     .into_iter()
-                    .flat_map(|strip| instance_quads(strip, None, clip_holes))
+                    .flat_map(|strip| instance_quads(strip, None, spec.clip_holes))
                     .collect();
-                let quads = instance_quads(caster_box, covered_hole(&caster_shape), clip_holes);
+                let quads =
+                    instance_quads(cutout_box, covered_hole(&cutout_shape), spec.clip_holes);
                 let rim = quads
                     .iter()
                     .copied()
                     .reduce(PixelRect::union)
                     .map(|bounds| CutRim {
-                        caster,
-                        caster_shape,
+                        cutout: spec.cutout,
+                        cutout_shape,
                         bounds,
                         quads,
                     });
                 (outer, rim)
             }
-            None => (instance_quads(quad, None, clip_holes), None),
+            None => (instance_quads(spec.quad, None, spec.clip_holes), None),
         };
         if outer_quads.is_empty() && rim.is_none() {
             return Ok(Vec::new());
         }
-        let template = self.instance_template(op, clip)?;
+        let template = self.instance_template(op, spec.clip.packed())?;
         let paint = paint_needs(op.paint());
-        let encoding = self.encode_cut_shadow(op, caster, params)?;
+        let encoding = self.encode_cut_shadow(op, spec.caster, spec.params)?;
         let mut pieces = Vec::new();
-        if clip.needs == PieceNeeds::default() {
-            if let Some(piece) = self.shape_piece(
-                encoding.pure_shape,
-                template.record,
-                encoding.mask,
-                template.image.clone(),
-                &outer_quads,
-                template.needs.and(encoding.pure_needs),
-            )? {
-                pieces.push(piece);
-            }
-        } else {
+        if let CutShadowClip::Op { clip, stack } = spec.clip
+            && clip.needs != PieceNeeds::default()
+        {
             for strip in outer_quads {
-                let strip_clip = self.clip_within(op.clip(), strip)?;
+                let strip_clip = self.clip_within(stack, ClipRegion::rect(strip))?;
                 let record = record_with_clip(template.record, strip_clip);
                 let needs = strip_clip.needs.and(paint).and(encoding.pure_needs);
                 if let Some(piece) = self.shape_piece(
@@ -182,9 +265,19 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                     pieces.push(piece);
                 }
             }
+        } else if let Some(piece) = self.shape_piece(
+            encoding.pure_shape,
+            template.record,
+            encoding.mask,
+            template.image.clone(),
+            &outer_quads,
+            template.needs.and(encoding.pure_needs),
+        )? {
+            pieces.push(piece);
         }
         if let Some(rim) = rim
-            && let Some(piece) = self.cut_shadow_rim_piece(op, &rim, &encoding, template, paint)?
+            && let Some(piece) =
+                self.cut_shadow_rim_piece(op, &rim, &encoding, template, paint, spec.clip)?
         {
             pieces.push(piece);
         }
@@ -198,33 +291,40 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         encoding: &CutShadowEncoding,
         template: InstanceTemplate<Sampling>,
         paint: PieceNeeds,
+        shadow_clip: CutShadowClip,
     ) -> Result<Option<OpPiece<Sampling>>, GpuDrawError> {
-        let rim_clip = self.clip_within(op.clip(), rim.bounds)?;
+        let rim_clip = match shadow_clip {
+            CutShadowClip::Op { stack, .. } => {
+                self.clip_within(stack, ClipRegion::rect(rim.bounds))?
+            }
+            CutShadowClip::Residual(clip) => clip,
+        };
         let record = record_with_clip(template.record, rim_clip);
         let axis_eligible = if encoding.is_cached_mask()
             && rim_clip.needs == PieceNeeds::default()
-            && let Some(geometry) = AxisRrectGeometry::of(&rim.caster_shape)
+            && let Some(geometry) = AxisRrectGeometry::of(&rim.cutout_shape)
         {
             geometry.record()?
         } else {
             None
         };
+        let region = ClipRegion::rect(rim.bounds);
         let (shape, needs, dependence) = match axis_eligible {
             Some((axis_record, is_sharp))
-                if self.placement_clip_shape_within(op.placement(), rim.bounds)?
+                if self.placement_clip_shape_within(op.placement(), region)?
                     == PlacementClipShape::BoxOnly =>
             {
-                let packed = self.store_axis_rrect(rim.caster, axis_record, is_sharp)?;
+                let packed = self.store_axis_rrect(rim.cutout, axis_record, is_sharp)?;
                 (
                     encoding.axis_cut_shape(packed.at),
                     rim_clip.needs.and(paint),
-                    AxisPlacementDependence::RequiresBoxPlacementClip(rim.bounds),
+                    AxisPlacementDependence::RequiresBoxPlacementClip(region),
                 )
             }
             eligible => {
-                let outline_at = self.outline(rim.caster)?.at;
+                let outline_at = self.outline(rim.cutout)?.at;
                 let dependence = if eligible.is_some() {
-                    AxisPlacementDependence::BlockedByCurvedPlacementClip(rim.bounds)
+                    AxisPlacementDependence::BlockedByCurvedPlacementClip(region)
                 } else {
                     AxisPlacementDependence::None
                 };

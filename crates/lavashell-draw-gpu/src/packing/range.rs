@@ -19,6 +19,7 @@ pub(crate) struct RangePack {
     pub(super) axis_rrect_at: HashMap<ShapeId, PackedAxisRrect>,
     pub(super) clips_at: HashMap<ClipStack, ClipLists>,
     pub(super) filtered_clips_at: HashMap<Vec<u32>, u32>,
+    pub(super) empty_outlines_at: Option<u32>,
     pub(super) placement_at: HashMap<Placement, u32>,
     pub(super) header: Vec<Placement>,
     header_records: usize,
@@ -34,6 +35,7 @@ impl RangePack {
         self.axis_rrect_at.clear();
         self.clips_at.clear();
         self.filtered_clips_at.clear();
+        self.empty_outlines_at = None;
         self.placement_at.clear();
         self.header.clear();
         self.header_records = 0;

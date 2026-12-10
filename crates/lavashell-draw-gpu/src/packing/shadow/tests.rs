@@ -3,9 +3,9 @@ use crate::error::GpuDrawError;
 use crate::packing::geometry::{covered_hole, rect_area};
 use crate::packing::test_support::{assert_pairwise_disjoint, pack_specialized, quad_rect};
 use lavashell_draw::{
-    AffineTransform, AtlasFormat, CornerRadii, NonNegativeScalar, PixelRect, PositiveScalar,
-    RoundedRect, RoundedRectShape, RoundedShadow, SHADOW_REACH_SIGMAS, ShadowInterior,
-    WorkingColor,
+    AffineTransform, AtlasFormat, Clip, ClipShape, ClipSide, CornerRadii, NonNegativeScalar,
+    PixelRect, PositiveScalar, RoundedRect, RoundedRectShape, RoundedShadow, SHADOW_REACH_SIGMAS,
+    ShadowInterior, WorkingColor,
 };
 use lavashell_draw_shaders::MenuGroup;
 use lavashell_draw_shaders::shader_codes::{MaskSampling, ShaderCode, ShapeKind};
@@ -271,6 +271,208 @@ fn curved_clipped_cached_cut_shadow_falls_back_to_cutout_on_the_rim() -> Result<
     assert!(packed.runs[0].1.iter().all(|instance| {
         instance.shape[0] == ShapeKind::Cutout.code()
             && instance.shape[3] == MaskSampling::Bilinear.code()
+    }));
+    Ok(())
+}
+
+#[test]
+fn outside_clipped_cached_drop_shadow_routes_outer_and_rim_to_rects_with_axis_cutout()
+-> Result<(), GpuDrawError> {
+    let card_rect = PixelRect::from_edges(120.0, 120.0, 320.0, 240.0)?;
+    let card = RoundedRect::new(card_rect, CornerRadii::uniform(16.0)?);
+    let caster_rect = PixelRect::from_edges(120.0, 128.0, 320.0, 248.0)?;
+    let shadow = RoundedShadow {
+        caster: RoundedRect::new(caster_rect, CornerRadii::uniform(16.0)?),
+        sigma: PositiveScalar::new(24.0)?,
+        color: WorkingColor::from_srgb_u8(0, 0, 0, 140),
+        interior: ShadowInterior::Drawn,
+    };
+    let outside = Clip {
+        shape: ClipShape::RoundedRect(card),
+        side: ClipSide::Outside,
+    };
+    let packed = pack_specialized(512, |leaf| {
+        leaf.clipped(outside, |clipped| clipped.rounded_shadow(shadow));
+        Ok(())
+    })?;
+    assert_eq!(packed.groups(), [MenuGroup::Rects.group()]);
+    assert_eq!(packed.mask_upload_formats, [AtlasFormat::R16F]);
+    let cutout_box = card_rect.covered_pixels();
+    let hole = covered_hole(&RoundedRectShape::new(card, AffineTransform::IDENTITY)?);
+    let mut all_rects = Vec::new();
+    let mut outer_count = 0_usize;
+    let mut rim_count = 0_usize;
+    for instance in &packed.runs[0].1 {
+        assert_eq!(instance.clips, [0; 4]);
+        assert_eq!(instance.shape[3], MaskSampling::Bilinear.code());
+        let rect = quad_rect(instance.quad)?;
+        if instance.shape[0] == ShapeKind::Glyph.code() {
+            assert!(!rect.overlaps(cutout_box));
+            outer_count += 1;
+        } else {
+            assert_eq!(instance.shape[0], ShapeKind::AxisCutout.code());
+            assert_eq!(rect.intersect(cutout_box), Some(rect));
+            assert!(hole.is_some_and(|hole| !rect.overlaps(hole)));
+            rim_count += 1;
+        }
+        all_rects.push(rect);
+    }
+    assert!(outer_count > 0);
+    assert!(rim_count > 0);
+    assert_pairwise_disjoint(&all_rects);
+    let full_quad = shadow_quad(
+        caster_rect,
+        24.0,
+        PixelRect::from_edges(0.0, 0.0, 512.0, 512.0)?,
+    )?;
+    let total_area: f64 = all_rects.iter().copied().map(rect_area).sum();
+    let expected_area = rect_area(full_quad) - hole.map_or(0.0, rect_area);
+    assert_eq!(total_area, expected_area);
+    Ok(())
+}
+
+#[test]
+fn outside_clipped_uncached_drop_shadow_routes_outer_to_pure_shadows_and_rim_to_shadows()
+-> Result<(), GpuDrawError> {
+    let card_rect = PixelRect::from_edges(100.0, 100.0, 300.0, 220.0)?;
+    let card = RoundedRect::new(card_rect, CornerRadii::uniform(16.0)?);
+    let caster_rect = PixelRect::from_edges(100.0, 104.0, 300.0, 224.0)?;
+    let shadow = RoundedShadow {
+        caster: RoundedRect::new(caster_rect, CornerRadii::uniform(16.0)?),
+        sigma: PositiveScalar::new(2.0)?,
+        color: WorkingColor::from_srgb_u8(0, 0, 0, 140),
+        interior: ShadowInterior::Drawn,
+    };
+    let outside = Clip {
+        shape: ClipShape::RoundedRect(card),
+        side: ClipSide::Outside,
+    };
+    let packed = pack_specialized(512, |leaf| {
+        leaf.clipped(outside, |clipped| clipped.rounded_shadow(shadow));
+        Ok(())
+    })?;
+    assert_eq!(
+        packed.groups(),
+        [MenuGroup::PureShadows.group(), MenuGroup::Shadows.group()]
+    );
+    for instance in &packed.runs[0].1 {
+        assert_eq!(instance.clips, [0; 4]);
+        assert_eq!(instance.shape[0], ShapeKind::Shadow.code());
+        assert_eq!(instance.shape[3], ShadowInterior::Drawn.code());
+    }
+    for instance in &packed.runs[1].1 {
+        assert_eq!(instance.clips, [0; 4]);
+        assert_eq!(instance.shape[0], ShapeKind::Shadow.code());
+        assert_eq!(instance.shape[3], ShadowInterior::Cut.code());
+    }
+    Ok(())
+}
+
+#[test]
+fn outside_clipped_drop_shadow_preserves_sharp_clip_bounds_with_empty_outline_header()
+-> Result<(), GpuDrawError> {
+    let card = RoundedRect::new(
+        PixelRect::from_edges(120.0, 120.0, 320.0, 240.0)?,
+        CornerRadii::uniform(16.0)?,
+    );
+    let shadow = RoundedShadow {
+        caster: RoundedRect::new(
+            PixelRect::from_edges(120.0, 128.0, 320.0, 248.0)?,
+            CornerRadii::uniform(16.0)?,
+        ),
+        sigma: PositiveScalar::new(24.0)?,
+        color: WorkingColor::from_srgb_u8(0, 0, 0, 140),
+        interior: ShadowInterior::Drawn,
+    };
+    let sharp = RoundedRect::sharp(PixelRect::from_edges(90.5, 90.25, 350.5, 290.75)?);
+    let outside = Clip {
+        shape: ClipShape::RoundedRect(card),
+        side: ClipSide::Outside,
+    };
+    let packed = pack_specialized(512, |leaf| {
+        leaf.clipped(sharp, |inside| {
+            inside.clipped(outside, |clipped| clipped.rounded_shadow(shadow));
+        });
+        Ok(())
+    })?;
+    assert_eq!(packed.groups(), [MenuGroup::Rects.group()]);
+    assert_ne!(packed.runs[0].1.len(), 0);
+    for instance in &packed.runs[0].1 {
+        assert_eq!(instance.clips[1], 0);
+        assert_eq!(instance.clips[2], 1);
+        assert_eq!(packed.word_at(instance.clips[3]), Some([0, 0, 0, 0]));
+        assert_eq!(instance.clip_bounds, [90.5, 90.25, 350.5, 290.75]);
+    }
+    Ok(())
+}
+
+#[test]
+fn outside_clipped_drop_shadow_handles_enclosing_unenclosed_and_rotated_clips()
+-> Result<(), GpuDrawError> {
+    let card = RoundedRect::new(
+        PixelRect::from_edges(140.0, 140.0, 280.0, 240.0)?,
+        CornerRadii::uniform(16.0)?,
+    );
+    let shadow = RoundedShadow {
+        caster: RoundedRect::new(
+            PixelRect::from_edges(140.0, 146.0, 280.0, 246.0)?,
+            CornerRadii::uniform(16.0)?,
+        ),
+        sigma: PositiveScalar::new(24.0)?,
+        color: WorkingColor::from_srgb_u8(0, 0, 0, 140),
+        interior: ShadowInterior::Drawn,
+    };
+    let outside = Clip {
+        shape: ClipShape::RoundedRect(card),
+        side: ClipSide::Outside,
+    };
+    let enclosing_clip = RoundedRect::new(
+        PixelRect::from_edges(10.0, 10.0, 500.0, 500.0)?,
+        CornerRadii::uniform(20.0)?,
+    );
+    let enclosed = pack_specialized(512, |leaf| {
+        leaf.clipped(enclosing_clip, |inside| {
+            inside.clipped(outside.clone(), |clipped| clipped.rounded_shadow(shadow));
+        });
+        Ok(())
+    })?;
+    assert_eq!(enclosed.groups(), [MenuGroup::Rects.group()]);
+
+    let unenclosed_clip = RoundedRect::new(
+        PixelRect::from_edges(110.0, 110.0, 310.0, 280.0)?,
+        CornerRadii::uniform(40.0)?,
+    );
+    let fallback = pack_specialized(512, |leaf| {
+        leaf.clipped(unenclosed_clip, |inside| {
+            inside.clipped(outside.clone(), |clipped| clipped.rounded_shadow(shadow));
+        });
+        Ok(())
+    })?;
+    assert_eq!(fallback.groups(), [MenuGroup::Clipped.group()]);
+    assert!(fallback.runs[0].1.iter().all(|instance| {
+        instance.shape[0] == ShapeKind::Glyph.code() && instance.clips[2] == 1
+    }));
+
+    let rotated_cutout = pack_specialized(512, |leaf| {
+        let turn = AffineTransform::translation(210.0, 190.0)?
+            .concat(AffineTransform::rotation(0.25)?)?
+            .concat(AffineTransform::translation(-210.0, -190.0)?)?;
+        let unrotate = turn.inverse()?;
+        leaf.transformed(turn, |turned| {
+            turned.clipped(outside, |clipped| {
+                clipped.transformed(unrotate, |upright| upright.rounded_shadow(shadow));
+            });
+        });
+        Ok(())
+    })?;
+    assert_eq!(
+        rotated_cutout.groups(),
+        [MenuGroup::Rects.group(), MenuGroup::Curves.group()]
+    );
+    assert!(rotated_cutout.runs[1].1.iter().all(|instance| {
+        instance.shape[0] == ShapeKind::Cutout.code()
+            && instance.shape[3] == MaskSampling::Bilinear.code()
+            && instance.clips == [0; 4]
     }));
     Ok(())
 }

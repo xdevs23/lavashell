@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod axis_routing;
+
 use super::*;
 use crate::frame_slots::FrameCompletion;
 use crate::pipelines::WORKING_FORMAT;

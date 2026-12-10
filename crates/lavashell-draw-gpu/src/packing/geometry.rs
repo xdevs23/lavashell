@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod quads;
 
-use super::axis_rrect::{AxisPackOutcome, AxisPieceDomain, AxisPlacementDependence};
+use super::axis_rrect::{
+    AxisPackOutcome, AxisPieceDomain, AxisPlacementDependence, AxisRrectGeometry,
+};
 use super::needs::PieceNeeds;
-use super::outlines::PackedClip;
+use super::outlines::{ClipRegion, PackedClip};
 use super::runs::{PieceSource, RunPiece};
 use super::{Packing, RangeId, order_pieces, premultiplied};
 use crate::error::GpuDrawError;
@@ -13,8 +15,7 @@ use crate::steps::{ImageTexture, PassClear, PassStart, Step};
 use crate::word_space::{narrow_to_f32, rect_edges};
 use lavashell_draw::{
     AffineTransform, Brush, DeviceProgramRead, ExecutionPlan, GeometryPass, Paint, PixelRect,
-    PrimitiveOp, PrimitivePaint, PrimitiveShape, ShadowInterior, ShapeId, TargetStart,
-    UnitInterval,
+    PrimitiveOp, PrimitivePaint, PrimitiveShape, ShapeId, TargetStart, UnitInterval,
 };
 use lavashell_draw_shaders::records::{InstanceRecord, Words};
 use lavashell_draw_shaders::shader_codes::{BrushKind, ShaderCode, ShapeKind};
@@ -103,10 +104,13 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                     }
                     continue;
                 }
+                let local_shape = self.op_axis_shape(op);
                 for piece in op_pieces {
-                    let drawn = op.placement().visible(piece.bounds);
-                    let placement_needs = match drawn {
-                        Some(drawn) => self.clip_needs_within(op.placement().clip(), drawn)?,
+                    let placed = ClipRegion::with_axis_shape(piece.bounds, local_shape)
+                        .placed_by(op.placement());
+                    let drawn = placed.map(|region| region.quad);
+                    let placement_needs = match placed {
+                        Some(region) => self.clip_needs_within(op.placement().clip(), region)?,
                         None => PieceNeeds::default(),
                     };
                     pieces.add(
@@ -139,6 +143,17 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         Ok(())
     }
 
+    fn op_axis_shape(&mut self, op: &PrimitiveOp) -> Option<AxisRrectGeometry> {
+        match op.shape() {
+            PrimitiveShape::RoundedRect(id) => AxisRrectGeometry::of(&self.shape(*id)),
+            PrimitiveShape::Band { outer, .. } => AxisRrectGeometry::of(&self.shape(*outer)),
+            PrimitiveShape::Field(..)
+            | PrimitiveShape::Path(..)
+            | PrimitiveShape::Shadow { .. }
+            | PrimitiveShape::Glyphs(..) => None,
+        }
+    }
+
     pub(super) fn op_pieces(
         &mut self,
         op: &PrimitiveOp,
@@ -146,14 +161,15 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let Some(quad) = op.visible_local_bounds().map(PixelRect::covered_pixels) else {
             return Ok(Vec::new());
         };
-        let clip = self.clip_within(op.clip(), quad)?;
+        if let PrimitiveShape::Shadow { caster, params } = op.shape()
+            && let Some(pieces) = self.try_cut_shadow_pieces(op, *caster, params, quad)?
+        {
+            return Ok(pieces);
+        }
+        let drawn_shape = self.op_axis_shape(op);
+        let clip = self.clip_within(op.clip(), ClipRegion::with_axis_shape(quad, drawn_shape))?;
         let clip_holes = self.clip_cutout_holes(op.clip()).to_vec();
         let axis_outcome = match op.shape() {
-            PrimitiveShape::Shadow { caster, params }
-                if params.interior() == ShadowInterior::Cut =>
-            {
-                return self.cut_shadow_pieces(op, *caster, params, quad, clip, &clip_holes);
-            }
             PrimitiveShape::Path(path) => {
                 if let Some(pieces) =
                     self.try_cached_path_pieces(op, path, quad, clip, &clip_holes)?
@@ -173,8 +189,8 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         };
         let fallback_dependence = match axis_outcome {
             AxisPackOutcome::Packed(pieces) => return Ok(pieces),
-            AxisPackOutcome::BlockedByCurvedClips => {
-                AxisPlacementDependence::BlockedByCurvedPlacementClip(quad)
+            AxisPackOutcome::BlockedByCurvedClips(region) => {
+                AxisPlacementDependence::BlockedByCurvedPlacementClip(region)
             }
             AxisPackOutcome::Ineligible => AxisPlacementDependence::None,
         };
@@ -183,7 +199,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             && !matches!(op.paint(), PrimitivePaint::Program(_))
         {
             return Ok(self
-                .rounded_rect_pieces(op, *shape, quad, clip)?
+                .rounded_rect_pieces(op, *shape, quad, clip, drawn_shape)?
                 .into_iter()
                 .map(|piece| piece.with_axis_placement(fallback_dependence))
                 .collect());
@@ -263,6 +279,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         shape: ShapeId,
         quad: PixelRect,
         clip: PackedClip,
+        drawn_shape: Option<AxisRrectGeometry>,
     ) -> Result<Vec<OpPiece<Sampling>>, GpuDrawError> {
         let outline = self.outline(shape)?;
         let interior = (outline.is_rounded())
@@ -304,7 +321,10 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         }
         let rim_quads = edge_quads(quad, interior);
         if let Some(rim_bounds) = rim_quads.iter().copied().reduce(PixelRect::union) {
-            let rim_clip = self.clip_within(op.clip(), rim_bounds)?;
+            let rim_clip = self.clip_within(
+                op.clip(),
+                ClipRegion::with_axis_shape(rim_bounds, drawn_shape),
+            )?;
             let rim_record = record_with_clip(template.record, rim_clip);
             let rim_needs = rim_clip.needs.and(paint).and(outline.fill_needs());
             if let Some(piece) = self.shape_piece(
