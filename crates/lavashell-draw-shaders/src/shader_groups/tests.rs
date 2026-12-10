@@ -101,3 +101,32 @@ fn needs_go_to_the_cheapest_serving_member_and_to_the_smaller_one_when_costs_are
         MenuGroup::Full
     );
 }
+
+#[test]
+fn the_specialized_partition_enables_every_menu_group_and_routes_each_need_to_its_class() {
+    let specialized = Partition::specialized();
+    assert_eq!(specialized.members(), MenuGroups::all());
+    for needs in ShaderFeatures::subsets() {
+        assert_eq!(
+            specialized.menu_of(needs),
+            MenuGroup::class_of(needs),
+            "{needs:?}"
+        );
+    }
+    assert_eq!(
+        specialized.menu_of(ShaderFeatures::new([Edges, Crossings, Paths])),
+        MenuGroup::Paths
+    );
+    assert_eq!(
+        specialized.menu_of(ShaderFeatures::new([Edges, Clips, Crossings, Paths])),
+        MenuGroup::Paths
+    );
+    assert_eq!(
+        specialized.menu_of(ShaderFeatures::new([Edges, Clips, Crossings, Gradient])),
+        MenuGroup::ClippedGradients
+    );
+    assert_eq!(
+        specialized.menu_of(ShaderFeatures::new([Edges, Crossings, Paths, Gradient])),
+        MenuGroup::Full
+    );
+}

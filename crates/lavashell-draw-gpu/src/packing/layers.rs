@@ -8,7 +8,7 @@ use crate::word_space::narrow_to_f32;
 use crate::workload::DrawnShading;
 use lavashell_draw::{
     BackdropBlurPass, BlendMode, BlurPyramidPlan, CompositePass, GroupLayer, OpenedGroup,
-    PixelRange, Placement, UnitInterval,
+    PixelRange, PixelRect, Placement, UnitInterval,
 };
 use lavashell_draw_shaders::records::InstanceRecord;
 use lavashell_draw_shaders::shader_codes::{BrushKind, LayerTint, ShaderCode, ShapeKind};
@@ -20,7 +20,9 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             return Ok(());
         };
         let region = self.outline(backdrop.region())?;
-        let clip = self.clip(backdrop.clip())?;
+        let local = local_edges(&written, backdrop.placement());
+        let local_quad = PixelRect::from_edges(local[0], local[1], local[2], local[3])?;
+        let clip = self.clip_within(backdrop.clip(), local_quad)?;
         let placement = self.placement(backdrop.placement())?;
         let placement_clip = self.clip(backdrop.placement().clip())?;
         let (tint, color) = match backdrop.tint() {
@@ -28,7 +30,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             None => (LayerTint::Plain, [0.0; 4]),
         };
         let instances = self.push_instances([InstanceRecord {
-            quad: narrow_to_f32(local_edges(&written, backdrop.placement()))?,
+            quad: narrow_to_f32(local)?,
             clip_bounds: clip.bounds,
             color,
             shape: region.filled(),
@@ -73,12 +75,14 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let filter = (composite.program())
             .map(|call| self.filter_run(call, &bounds))
             .transpose()?;
-        let clip = self.clip(composite.clip())?;
+        let local = local_edges(&bounds, composite.placement());
+        let local_quad = PixelRect::from_edges(local[0], local[1], local[2], local[3])?;
+        let clip = self.clip_within(composite.clip(), local_quad)?;
         let placement = self.placement(composite.placement())?;
         let placement_clip = self.clip(composite.placement().clip())?;
         let opacity = group.opacity().get();
         let instances = self.push_instances([InstanceRecord {
-            quad: narrow_to_f32(local_edges(&bounds, composite.placement()))?,
+            quad: narrow_to_f32(local)?,
             clip_bounds: clip.bounds,
             color: [0.0; 4],
             shape: [ShapeKind::InsideClips.code(), 0, 0, 0],

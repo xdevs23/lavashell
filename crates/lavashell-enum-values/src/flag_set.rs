@@ -21,7 +21,7 @@ macro_rules! flag_set {
             $values_visibility const ALL;
         }
 
-        const _: () = assert!($flag::ALL.len() <= u8::BITS as usize);
+        const _: () = assert!($flag::ALL.len() <= u16::BITS as usize);
 
         #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
         $visibility struct $set($crate::FlagBits<$flag>);
@@ -70,7 +70,7 @@ macro_rules! flag_set {
 }
 
 pub struct FlagBits<F> {
-    bits: u8,
+    bits: u16,
     flags: PhantomData<F>,
 }
 
@@ -141,18 +141,18 @@ pub trait FlagSet: FlagStorage {
 
 impl<S: FlagStorage> FlagSet for S {}
 
-fn set_of<S: FlagStorage>(bits: u8) -> S {
+fn set_of<S: FlagStorage>(bits: u16) -> S {
     S::from_flag_bits(FlagBits {
         bits,
         flags: PhantomData,
     })
 }
 
-fn bits_of<S: FlagStorage>(set: S) -> u8 {
+fn bits_of<S: FlagStorage>(set: S) -> u16 {
     set.flag_bits().bits
 }
 
-fn bit_of<S: FlagStorage>(flag: S::Flag) -> u8 {
+fn bit_of<S: FlagStorage>(flag: S::Flag) -> u16 {
     (S::FLAGS.iter())
         .position(|&listed| listed == flag)
         .map_or(0, |at| 1 << at)

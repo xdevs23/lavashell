@@ -268,6 +268,7 @@ fn smaller_groups_much_faster() -> Result<CostTable, DeviceTestFailure> {
             MenuGroup::Curves => 250,
             MenuGroup::Shadows | MenuGroup::Gradients | MenuGroup::Fields => 400,
             MenuGroup::Clipped => 600,
+            MenuGroup::Paths | MenuGroup::ClippedGradients => 700,
             MenuGroup::Full => 1000,
         };
         for class in MenuGroup::ALL {
@@ -323,6 +324,7 @@ fn every_menu_partition_draws_the_working_pixels_the_full_group_draws()
     let cache = PipelineCache::new(&device, None)?;
     let mut backend = VulkanDrawBackend::new(&cache, &ProgramLayer::default())?;
     let plan = every_class_scene()?;
+    backend.route_by(Arc::new(Partition::full()));
     let full = working(&mut backend, &plan)?;
     let smallest_serving = |_menu, _needs| Some(0);
     for members in MenuGroups::partitions() {
@@ -357,7 +359,7 @@ fn a_stored_calibration_routes_the_first_frame_by_its_partition_without_probing(
 }
 
 #[test]
-fn a_calibration_stored_by_another_driver_is_measured_again_from_the_full_group_after_one_frame()
+fn a_calibration_stored_by_another_driver_is_measured_again_from_the_specialized_partition_after_one_frame()
 -> Result<(), DeviceTestFailure> {
     let mut stored = started_over(ShaderProbes::Allowed, |properties| {
         let another_driver = vk::PhysicalDeviceProperties {
@@ -372,7 +374,7 @@ fn a_calibration_stored_by_another_driver_is_measured_again_from_the_full_group_
     })?;
     assert_eq!(
         *stored.backend.resources.routing.partition,
-        Partition::full()
+        Partition::specialized()
     );
     assert!(matches!(
         calibration_of(&mut stored.backend),
@@ -469,11 +471,14 @@ fn submitted(
 }
 
 #[test]
-fn a_backend_without_a_stored_calibration_draws_its_first_frame_with_the_full_group_and_then_probes()
+fn a_backend_without_a_stored_calibration_draws_its_first_frame_with_the_specialized_partition_and_then_probes()
 -> Result<(), DeviceTestFailure> {
     let device = open_test_device()?;
     let mut backend = without_a_stored_calibration(&device, ShaderProbes::Allowed)?;
-    assert_eq!(*backend.resources.routing.partition, Partition::full());
+    assert_eq!(
+        *backend.resources.routing.partition,
+        Partition::specialized()
+    );
     assert!(matches!(
         calibration_of(&mut backend),
         Some(CalibrationState::BeforeAFinishedFrame)
@@ -515,13 +520,16 @@ fn a_backend_without_a_stored_calibration_starts_probing_only_once_one_of_its_fr
 }
 
 #[test]
-fn a_backend_forbidden_to_probe_without_a_stored_calibration_keeps_the_full_group_and_never_probes()
+fn a_backend_forbidden_to_probe_without_a_stored_calibration_keeps_the_specialized_partition_and_never_probes()
 -> Result<(), DeviceTestFailure> {
     let device = open_test_device()?;
     let mut backend = without_a_stored_calibration(&device, ShaderProbes::Forbidden)?;
     drawn(&mut backend, &every_class_scene()?)?;
     drawn(&mut backend, &every_class_scene()?)?;
-    assert_eq!(*backend.resources.routing.partition, Partition::full());
+    assert_eq!(
+        *backend.resources.routing.partition,
+        Partition::specialized()
+    );
     assert!(calibration_of(&mut backend).is_none());
     Ok(())
 }

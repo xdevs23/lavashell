@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_draw::{
-    CornerRadii, DrawError, ExecutionPlan, FieldArea, FieldMember, FillRule, FramePlanner,
-    FrameSession, GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops,
-    InterpolationSpace, LARGEST_FRAMEBUFFER_PX, LeafDraft, NonNegativeScalar, Paint, PathCommand,
-    PathContour, PathData, PixelExtent, PixelRect, PositiveScalar, RoundedBox, RoundedRect,
-    RoundedShadow, ShadowInterior, TimingLabel, UnionField, UnitInterval, VectorPoint,
+    AffineTransform, CornerRadii, DrawError, ExecutionPlan, FieldArea, FieldMember, FillRule,
+    FramePlanner, FrameSession, GradientExtend, GradientKind, GradientSpec, GradientStop,
+    GradientStops, InterpolationSpace, LARGEST_FRAMEBUFFER_PX, LeafDraft, NonNegativeScalar, Paint,
+    PathCommand, PathContour, PathData, PixelExtent, PixelRect, PositiveScalar, RoundedBox,
+    RoundedRect, RoundedShadow, ShadowInterior, TimingLabel, UnionField, UnitInterval, VectorPoint,
     WorkingColor,
 };
 use lavashell_draw_shaders::MenuGroup;
@@ -76,7 +76,7 @@ impl ProbeScene {
                         if step % 2 == 0 {
                             piece.record(leaf, rect)?;
                         } else {
-                            piece.record_full_class_band(leaf, rect)?;
+                            piece.record_full_class_field(leaf, rect)?;
                         }
                     }
                 }
@@ -221,22 +221,15 @@ impl ClassPiece {
         })
     }
 
-    fn record_full_class_band(
+    fn record_full_class_field(
         &self,
         leaf: &mut LeafDraft,
         rect: PixelRect,
     ) -> Result<(), DrawError> {
-        let inset = rect.width().min(rect.height()) / 4.0;
-        let inner = PixelRect::from_edges(
-            rect.min_x() + inset,
-            rect.min_y() + inset,
-            rect.max_x() - inset,
-            rect.max_y() - inset,
-        )?;
-        let corners = CornerRadii::uniform(inset / 2.0)?;
-        leaf.fill_band(
-            RoundedRect::new(rect, corners),
-            RoundedRect::new(inner, corners),
+        let radius = rect.width().min(rect.height()) / 8.0;
+        leaf.fill_field(
+            fused_pair(rect, radius)?,
+            FieldArea::INSIDE,
             self.gradient.clone(),
         );
         Ok(())
@@ -245,6 +238,18 @@ impl ClassPiece {
     fn record(&self, leaf: &mut LeafDraft, rect: PixelRect) -> Result<(), DrawError> {
         let radius = rect.width().min(rect.height()) / 8.0;
         let rounded = RoundedRect::new(rect, CornerRadii::uniform(radius)?);
+        let inset_clip = || -> Result<RoundedRect, DrawError> {
+            let inset = radius / 2.0;
+            Ok(RoundedRect::new(
+                PixelRect::from_edges(
+                    rect.min_x() + inset,
+                    rect.min_y() + inset,
+                    rect.max_x() - inset,
+                    rect.max_y() - inset,
+                )?,
+                CornerRadii::uniform(radius)?,
+            ))
+        };
         match self.class {
             MenuGroup::Rects => leaf.fill_rounded_rect(RoundedRect::sharp(rect), translucent()),
             MenuGroup::Curves => leaf.fill_rounded_rect(rounded, translucent()),
@@ -259,22 +264,34 @@ impl ClassPiece {
                 leaf.fill_field(fused_pair(rect, radius)?, FieldArea::INSIDE, translucent());
             }
             MenuGroup::Clipped => {
-                let inset = radius / 2.0;
-                let clip = RoundedRect::new(
-                    PixelRect::from_edges(
-                        rect.min_x() + inset,
-                        rect.min_y() + inset,
-                        rect.max_x() - inset,
-                        rect.max_y() - inset,
-                    )?,
-                    CornerRadii::uniform(radius)?,
-                );
-                leaf.clipped(clip, |inside| {
+                leaf.clipped(inset_clip()?, |inside| {
                     inside.fill_rounded_rect(rounded, translucent());
                 });
             }
+            MenuGroup::Paths => {
+                leaf.transformed(
+                    AffineTransform::translation(rect.min_x(), rect.min_y())?,
+                    |inside| {
+                        inside.fill_path(Arc::clone(&self.path), FillRule::NonZero, translucent());
+                    },
+                );
+            }
+            MenuGroup::ClippedGradients => {
+                leaf.clipped(inset_clip()?, |inside| {
+                    inside.fill_rounded_rect(rounded, self.gradient.clone());
+                });
+            }
             MenuGroup::Full => {
-                leaf.fill_path(Arc::clone(&self.path), FillRule::NonZero, translucent());
+                leaf.transformed(
+                    AffineTransform::translation(rect.min_x(), rect.min_y())?,
+                    |inside| {
+                        inside.fill_path(
+                            Arc::clone(&self.path),
+                            FillRule::NonZero,
+                            self.gradient.clone(),
+                        );
+                    },
+                );
             }
         }
         Ok(())

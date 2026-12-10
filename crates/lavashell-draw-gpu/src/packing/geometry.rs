@@ -130,7 +130,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let Some(quad) = op.visible_local_bounds().map(PixelRect::covered_pixels) else {
             return Ok(Vec::new());
         };
-        let clip = self.clip(op.clip())?;
+        let clip = self.clip_within(op.clip(), quad)?;
         let shape_hole = shape_hole_id(op.shape())
             .map(|id| self.outline(id))
             .transpose()?

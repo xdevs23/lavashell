@@ -61,7 +61,7 @@ impl VulkanDrawBackend {
         cache: &Arc<PipelineCache>,
         programs: &ProgramLayer,
     ) -> Result<Self, VulkanDrawError> {
-        let routing = ShaderRouting::fixed(Arc::new(Partition::full()));
+        let routing = ShaderRouting::fixed(Arc::new(Partition::specialized()));
         Self::routed(Pipelines::new(cache, programs)?, routing)
     }
 
@@ -77,7 +77,10 @@ impl VulkanDrawBackend {
     }
 
     pub(crate) fn probing(pipelines: Pipelines) -> Result<Self, VulkanDrawError> {
-        Self::routed(pipelines, ShaderRouting::fixed(Arc::new(Partition::full())))
+        Self::routed(
+            pipelines,
+            ShaderRouting::fixed(Arc::new(Partition::specialized())),
+        )
     }
 
     fn routed(pipelines: Pipelines, routing: ShaderRouting) -> Result<Self, VulkanDrawError> {

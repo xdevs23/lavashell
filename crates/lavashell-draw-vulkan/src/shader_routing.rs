@@ -99,12 +99,10 @@ impl ShaderRouting {
         probes: ShaderProbes,
     ) -> Self {
         let restored = store.restore(stored);
-        let partition = Arc::new(
-            (restored.as_ref())
-                .map_or_else(Partition::full, |StoredCalibration { costs, members }| {
-                    costs.partition(*members)
-                }),
-        );
+        let partition = Arc::new((restored.as_ref()).map_or_else(
+            Partition::specialized,
+            |StoredCalibration { costs, members }| costs.partition(*members),
+        ));
         let state = match (restored, probes) {
             (_, ShaderProbes::Forbidden) => return Self::fixed(partition),
             (Some(StoredCalibration { costs, .. }), ShaderProbes::Allowed) => {
@@ -286,8 +284,8 @@ impl ProbeLink {
             Ok(copied) => copied,
             Err(failure) => {
                 log::warn!(
-                    "the draw backend keeps its full shaders, since the pipeline cache for \
-                     calibrating its shader groups cannot be created; the cause: {}",
+                    "the draw backend keeps its current shader groups, since the pipeline cache \
+                     for calibrating its shader groups cannot be created; the cause: {}",
                     message_chain(&failure)
                 );
                 return None;
@@ -310,8 +308,8 @@ impl ProbeLink {
             }),
             Err(failure) => {
                 log::warn!(
-                    "the draw backend keeps its full shaders, since the thread that calibrates \
-                     its shader groups cannot start; the cause: {}",
+                    "the draw backend keeps its current shader groups, since the thread that \
+                     calibrates its shader groups cannot start; the cause: {}",
                     message_chain(&failure)
                 );
                 None

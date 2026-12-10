@@ -21,6 +21,7 @@ pub(super) struct PackedOutline {
     pub(super) at: u32,
     fill: OutlineFill,
     pub(super) hole: Option<PixelRect>,
+    inscribed_bands: [Option<PixelRect>; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,11 +30,36 @@ enum OutlineFill {
     Rounded,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RoundedClip {
+    outline_at: u32,
+    bands: [Option<PixelRect>; 2],
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ClipLists {
     at: [u32; 2],
     needs: PieceNeeds,
+    outline_needs: PieceNeeds,
+    rounded: Vec<RoundedClip>,
     cutout_holes: Vec<PixelRect>,
+}
+
+enum FilteredRoundedClips {
+    None {
+        outlines_at: u32,
+        outline_needs: PieceNeeds,
+    },
+    All {
+        at: [u32; 2],
+        count: usize,
+        needs: PieceNeeds,
+    },
+    Subset {
+        outlines: Vec<u32>,
+        outlines_at: u32,
+        outline_needs: PieceNeeds,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -47,6 +73,7 @@ struct OutlineRecords {
     header: CountedRecordHeader,
     pieces: Vec<OutlinePieceRecord>,
     bands: Vec<[f32; 4]>,
+    inscribed_bands: [Option<PixelRect>; 2],
 }
 
 impl PackedOutline {
@@ -91,7 +118,8 @@ fn piece_record(piece: &OutlinePiece) -> Result<OutlinePieceRecord, GpuDrawError
 impl OutlineRecords {
     fn of(shape: &RoundedRectShape) -> Result<Self, GpuDrawError> {
         let outline = ConvexOutline::of(shape);
-        let bands = (shape.inscribed_bands()?.into_iter().flatten())
+        let inscribed_bands = shape.inscribed_bands()?;
+        let bands = (inscribed_bands.into_iter().flatten())
             .map(|band| narrow_to_f32(rect_edges(band)))
             .collect::<Result<Vec<_>, DrawError>>()?;
         let pieces = (outline.pieces().iter())
@@ -105,6 +133,7 @@ impl OutlineRecords {
             header,
             pieces,
             bands,
+            inscribed_bands,
         })
     }
 
@@ -113,6 +142,56 @@ impl OutlineRecords {
         match self.bands.as_slice() {
             [band] if band.map(f32::to_bits) == bounds => OutlineFill::Sharp,
             _ => OutlineFill::Rounded,
+        }
+    }
+}
+
+fn encloses(outer: PixelRect, inner: PixelRect) -> bool {
+    outer.min_x() <= inner.min_x()
+        && outer.min_y() <= inner.min_y()
+        && inner.max_x() <= outer.max_x()
+        && inner.max_y() <= outer.max_y()
+}
+
+fn encloses_any(bands: [Option<PixelRect>; 2], rect: PixelRect) -> bool {
+    bands.into_iter().flatten().any(|band| encloses(band, rect))
+}
+
+fn clip_bounds(clip: ClipStack) -> Result<[f32; 4], DrawError> {
+    match clip.bounds() {
+        Some(bounds) => narrow_to_f32(rect_edges(bounds)),
+        None => Ok(THE_WHOLE_PLANE),
+    }
+}
+
+impl ClipLists {
+    fn filter_for(&self, effective: PixelRect) -> FilteredRoundedClips {
+        let [all_rounded_at, outlines_at] = self.at;
+        let total = self.rounded.len();
+        let kept_count = (self.rounded.iter())
+            .filter(|entry| !encloses_any(entry.bands, effective))
+            .count();
+        if kept_count == 0 {
+            FilteredRoundedClips::None {
+                outlines_at,
+                outline_needs: self.outline_needs,
+            }
+        } else if kept_count == total {
+            FilteredRoundedClips::All {
+                at: [all_rounded_at, outlines_at],
+                count: total,
+                needs: self.needs,
+            }
+        } else {
+            let outlines = (self.rounded.iter())
+                .filter(|entry| !encloses_any(entry.bands, effective))
+                .map(|entry| entry.outline_at)
+                .collect();
+            FilteredRoundedClips::Subset {
+                outlines,
+                outlines_at,
+                outline_needs: self.outline_needs,
+            }
         }
     }
 }
@@ -135,6 +214,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             at,
             fill: records.fill(),
             hole: super::geometry::covered_hole(&shape),
+            inscribed_bands: records.inscribed_bands,
         };
         self.range().outline_at.extend([(id, packed)]);
         Ok(packed)
@@ -170,30 +250,102 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let Some(clip) = clip else {
             return Ok(PackedClip::default());
         };
-        let (at, needs) = if let Some(lists) = self.range().clips_at.get(&clip) {
-            (lists.at, lists.needs)
+        let (at, count, needs) = if let Some(lists) = self.range_ref().clips_at.get(&clip) {
+            (lists.at, lists.rounded.len(), lists.needs)
         } else {
-            let (rounded_at, rounded) = self.rounded_clips(clip)?;
-            let (outlines_at, outlines, cutout_holes) = self.outline_clips(clip)?;
-            let lists = ClipLists {
-                at: [rounded_at, outlines_at],
-                needs: rounded.and(outlines).clipped(),
-                cutout_holes,
-            };
-            let packed = (lists.at, lists.needs);
+            let lists = self.build_clip_lists(clip)?;
+            let packed = (lists.at, lists.rounded.len(), lists.needs);
             self.range().clips_at.extend([(clip, lists)]);
             packed
         };
-        let bounds = match clip.bounds() {
-            Some(bounds) => narrow_to_f32(rect_edges(bounds))?,
-            None => THE_WHOLE_PLANE,
-        };
-        let [at, outlines_at] = at;
+        let [rounded_at, outlines_at] = at;
         Ok(PackedClip {
-            words: [at, entry_count(clip.shape_ids().len())?, 1, outlines_at],
-            bounds,
+            words: [rounded_at, entry_count(count)?, 1, outlines_at],
+            bounds: clip_bounds(clip)?,
             needs,
         })
+    }
+
+    pub(super) fn clip_within(
+        &mut self,
+        clip: Option<ClipStack>,
+        quad: PixelRect,
+    ) -> Result<PackedClip, GpuDrawError> {
+        let Some(clip) = clip else {
+            return Ok(PackedClip::default());
+        };
+        let effective = clip
+            .bounds()
+            .and_then(|bounds| quad.intersect(bounds))
+            .unwrap_or(quad);
+        let bounds_enclose_quad = clip.bounds().is_none_or(|bounds| encloses(bounds, quad));
+        let filtered = if let Some(lists) = self.range_ref().clips_at.get(&clip) {
+            lists.filter_for(effective)
+        } else {
+            let lists = self.build_clip_lists(clip)?;
+            let filtered = lists.filter_for(effective);
+            self.range().clips_at.extend([(clip, lists)]);
+            filtered
+        };
+        match filtered {
+            FilteredRoundedClips::None {
+                outlines_at,
+                outline_needs,
+            } => {
+                if outline_needs == PieceNeeds::default() && bounds_enclose_quad {
+                    return Ok(PackedClip::default());
+                }
+                Ok(PackedClip {
+                    words: [0, 0, 1, outlines_at],
+                    bounds: clip_bounds(clip)?,
+                    needs: outline_needs.clipped(),
+                })
+            }
+            FilteredRoundedClips::All {
+                at: [rounded_at, outlines_at],
+                count,
+                needs,
+            } => Ok(PackedClip {
+                words: [rounded_at, entry_count(count)?, 1, outlines_at],
+                bounds: clip_bounds(clip)?,
+                needs,
+            }),
+            FilteredRoundedClips::Subset {
+                outlines,
+                outlines_at,
+                outline_needs,
+            } => {
+                let count = entry_count(outlines.len())?;
+                let rounded_at = self.filtered_rounded_clips(outlines)?;
+                let rounded_needs = PieceNeeds::regions(ShaderFeature::Edges, count);
+                Ok(PackedClip {
+                    words: [rounded_at, count, 1, outlines_at],
+                    bounds: clip_bounds(clip)?,
+                    needs: rounded_needs.and(outline_needs).clipped(),
+                })
+            }
+        }
+    }
+
+    fn build_clip_lists(&mut self, clip: ClipStack) -> Result<ClipLists, GpuDrawError> {
+        let (rounded_at, rounded_needs, rounded) = self.rounded_clips(clip)?;
+        let (outlines_at, outline_needs, cutout_holes) = self.outline_clips(clip)?;
+        Ok(ClipLists {
+            at: [rounded_at, outlines_at],
+            needs: rounded_needs.and(outline_needs).clipped(),
+            outline_needs,
+            rounded,
+            cutout_holes,
+        })
+    }
+
+    fn filtered_rounded_clips(&mut self, outlines: Vec<u32>) -> Result<u32, GpuDrawError> {
+        if let Some(&at) = self.range_ref().filtered_clips_at.get(&outlines) {
+            return Ok(at);
+        }
+        let at = (self.range().words).extend(outlines.iter().map(|&outline| [outline, 0, 0, 0]))?;
+        self.range().filtered_clips_at.extend([(outlines, at)]);
+        Ok(at)
     }
 
     pub(super) fn clip_cutout_holes(&self, clip: Option<ClipStack>) -> &[PixelRect] {
@@ -228,14 +380,26 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         })
     }
 
-    fn rounded_clips(&mut self, clip: ClipStack) -> Result<(u32, PieceNeeds), GpuDrawError> {
-        let outlines = (clip.shape_ids())
-            .map(|id| Ok(self.outline(id)?.at))
-            .collect::<Result<Vec<_>, GpuDrawError>>()?;
-        let needs = PieceNeeds::regions(ShaderFeature::Edges, entry_count(outlines.len())?);
+    fn rounded_clips(
+        &mut self,
+        clip: ClipStack,
+    ) -> Result<(u32, PieceNeeds, Vec<RoundedClip>), GpuDrawError> {
+        let mut rounded = Vec::with_capacity(clip.shape_ids().len());
+        for id in clip.shape_ids() {
+            let outline = self.outline(id)?;
+            rounded.push(RoundedClip {
+                outline_at: outline.at,
+                bands: outline.inscribed_bands,
+            });
+        }
+        let needs = if rounded.is_empty() {
+            PieceNeeds::default()
+        } else {
+            PieceNeeds::regions(ShaderFeature::Edges, entry_count(rounded.len())?)
+        };
         let at =
-            (self.range().words).extend(outlines.into_iter().map(|outline| [outline, 0, 0, 0]))?;
-        Ok((at, needs))
+            (self.range().words).extend(rounded.iter().map(|entry| [entry.outline_at, 0, 0, 0]))?;
+        Ok((at, needs, rounded))
     }
 
     fn outline_clips(

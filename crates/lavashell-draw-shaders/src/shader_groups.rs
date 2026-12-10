@@ -24,6 +24,8 @@ flag_set!(
         Gradients,
         Fields,
         Clipped,
+        Paths,
+        ClippedGradients,
         Full,
     }
     pub const ALL;
@@ -94,7 +96,7 @@ impl fmt::Debug for ShaderGroup {
 impl MenuGroup {
     #[must_use]
     pub fn group(self) -> ShaderGroup {
-        use ShaderFeature::{Clips, Crossings, Edges, Fields, Gradient, Shadow};
+        use ShaderFeature::{Clips, Crossings, Edges, Fields, Gradient, Paths, Shadow};
         ShaderGroup(match self {
             Self::Rects => ShaderFeatures::default(),
             Self::Curves => ShaderFeatures::new([Edges]),
@@ -102,11 +104,14 @@ impl MenuGroup {
             Self::Gradients => ShaderFeatures::new([Edges, Gradient]),
             Self::Fields => ShaderFeatures::new([Edges, Fields]),
             Self::Clipped => ShaderFeatures::new([Edges, Clips, Crossings]),
+            Self::Paths => ShaderFeatures::new([Edges, Paths, Clips, Crossings]),
+            Self::ClippedGradients => ShaderFeatures::new([Edges, Gradient, Clips, Crossings]),
             Self::Full => ShaderFeatures::all(),
         })
     }
 
-    const fn rank_from_the_smallest(self) -> u8 {
+    #[must_use]
+    pub const fn rank_from_the_smallest(self) -> u8 {
         match self {
             Self::Rects => 0,
             Self::Curves => 1,
@@ -114,7 +119,9 @@ impl MenuGroup {
             Self::Gradients => 3,
             Self::Fields => 4,
             Self::Clipped => 5,
-            Self::Full => 6,
+            Self::Paths => 6,
+            Self::ClippedGradients => 7,
+            Self::Full => 8,
         }
     }
 
@@ -128,6 +135,8 @@ impl MenuGroup {
             Self::Clipped => 5,
             Self::Full => 6,
             Self::Fields => 7,
+            Self::Paths => 8,
+            Self::ClippedGradients => 9,
         }
     }
 
@@ -158,6 +167,11 @@ impl Partition {
             members: MenuGroups::new([MenuGroup::Full]),
             menus: SubsetTable::filled(MenuGroup::Full),
         }
+    }
+
+    #[must_use]
+    pub fn specialized() -> Self {
+        Self::of(MenuGroups::all(), |_menu, _needs| Some(0))
     }
 
     pub fn of(

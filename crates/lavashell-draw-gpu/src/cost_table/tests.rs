@@ -2,7 +2,7 @@
 use super::*;
 use crate::workload::DrawnShading;
 use lavashell_draw::{BlendMode, PixelRange};
-use lavashell_draw_shaders::ShaderFeature::{Crossings, Edges, Paths, Shadow};
+use lavashell_draw_shaders::ShaderFeature::{Clips, Crossings, Edges, Gradient, Paths, Shadow};
 use lavashell_draw_shaders::{BlendRoute, Brushing};
 use lavashell_enum_values::FlagSet;
 
@@ -51,8 +51,8 @@ fn shadows() -> ShaderFeatures {
     ShaderFeatures::new([Edges, Shadow])
 }
 
-fn paths() -> ShaderFeatures {
-    ShaderFeatures::new([Edges, Crossings, Paths])
+fn full_only() -> ShaderFeatures {
+    ShaderFeatures::new([Edges, Crossings, Paths, Gradient])
 }
 
 fn mixed_workload() -> WorkloadTracker {
@@ -60,12 +60,12 @@ fn mixed_workload() -> WorkloadTracker {
     drawn(&mut workload, rects(), 1000);
     drawn(&mut workload, curves(), 700);
     drawn(&mut workload, shadows(), 400);
-    drawn(&mut workload, paths(), 300);
+    drawn(&mut workload, full_only(), 300);
     for _ in 0..200 {
         workload.count_adjacent(rects(), curves());
     }
     for _ in 0..100 {
-        workload.count_adjacent(curves(), paths());
+        workload.count_adjacent(curves(), full_only());
     }
     workload
 }
@@ -92,13 +92,14 @@ fn a_device_drawing_smaller_groups_much_faster_splits_them_off()
                 Duration::from_micros(400)
             }
             MenuGroup::Clipped => Duration::from_micros(600),
+            MenuGroup::Paths | MenuGroup::ClippedGradients => Duration::from_micros(700),
             MenuGroup::Full => Duration::from_millis(1),
         },
         Duration::from_nanos(100),
     )?;
     let chosen = steep.cheaper_partition(&Partition::full(), &mixed_workload());
     let menus = chosen.map(|partition| {
-        [rects(), curves(), shadows(), paths()].map(|needs| partition.menu_of(needs))
+        [rects(), curves(), shadows(), full_only()].map(|needs| partition.menu_of(needs))
     });
     assert_eq!(
         menus,
@@ -126,6 +127,8 @@ fn a_partition_saving_less_than_five_percent_of_the_modelled_cost_is_not_taken()
                 | MenuGroup::Gradients
                 | MenuGroup::Fields
                 | MenuGroup::Clipped
+                | MenuGroup::Paths
+                | MenuGroup::ClippedGradients
                 | MenuGroup::Full => Duration::from_micros(1000),
             },
             Duration::ZERO,
@@ -169,16 +172,56 @@ fn pixels_only_the_full_group_serves_count_towards_the_cost_a_partition_has_to_s
             | MenuGroup::Gradients
             | MenuGroup::Fields
             | MenuGroup::Clipped
+            | MenuGroup::Paths
+            | MenuGroup::ClippedGradients
             | MenuGroup::Full => Duration::from_micros(1000),
         },
         Duration::ZERO,
     )?;
     let mut workload = WorkloadTracker::default();
     drawn(&mut workload, rects(), 1000);
-    drawn(&mut workload, paths(), 1000);
+    drawn(&mut workload, full_only(), 1000);
     assert_eq!(
         rects_cheaper.cheaper_partition(&Partition::full(), &workload),
         None
+    );
+    Ok(())
+}
+
+#[test]
+fn cheaper_paths_and_clipped_gradients_split_off_from_the_full_group()
+-> Result<(), std::num::TryFromIntError> {
+    let paths_needs = ShaderFeatures::new([Edges, Crossings, Paths]);
+    let clipped_gradient_needs = ShaderFeatures::new([Edges, Clips, Crossings, Gradient]);
+    let costs = table(
+        |group, _| match group {
+            MenuGroup::Paths => Duration::from_micros(300),
+            MenuGroup::ClippedGradients => Duration::from_micros(350),
+            MenuGroup::Rects
+            | MenuGroup::Curves
+            | MenuGroup::Shadows
+            | MenuGroup::Gradients
+            | MenuGroup::Fields
+            | MenuGroup::Clipped
+            | MenuGroup::Full => Duration::from_millis(1),
+        },
+        Duration::from_nanos(100),
+    )?;
+    let mut workload = WorkloadTracker::default();
+    drawn(&mut workload, paths_needs, 800);
+    drawn(&mut workload, clipped_gradient_needs, 800);
+    drawn(&mut workload, full_only(), 300);
+    let chosen = costs.cheaper_partition(&Partition::full(), &workload);
+    let menus = chosen.map(|partition| {
+        [paths_needs, clipped_gradient_needs, full_only()].map(|needs| partition.menu_of(needs))
+    });
+    assert_eq!(
+        menus,
+        Some([
+            MenuGroup::Paths,
+            MenuGroup::ClippedGradients,
+            MenuGroup::Full,
+        ])
     );
     Ok(())
 }

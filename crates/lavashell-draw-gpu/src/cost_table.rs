@@ -118,16 +118,76 @@ impl CostTable {
         workload: &WorkloadTracker,
     ) -> Option<Partition> {
         let current_cost = self.modelled_cost(current, workload);
-        let (best_cost, _members, best) = MenuGroups::partitions()
+        let probe_pixels = u128::from(self.probe_pixels.get());
+        let pixels: Vec<(usize, u64)> = (workload.pixels())
+            .map(|(needs, count)| {
+                (
+                    usize::from(MenuGroup::class_of(needs).rank_from_the_smallest()),
+                    count,
+                )
+            })
+            .collect();
+        let adjacent: Vec<(usize, usize, u64)> = (workload.adjacent())
+            .map(|(earlier, later, count)| {
+                (
+                    usize::from(MenuGroup::class_of(earlier).rank_from_the_smallest()),
+                    usize::from(MenuGroup::class_of(later).rank_from_the_smallest()),
+                    count,
+                )
+            })
+            .collect();
+        let (best_cost, _members, best_members) = MenuGroups::partitions()
             .map(|members| {
-                let partition = self.partition(members);
-                let cost = self.modelled_cost(&partition, workload);
-                (cost, partition.members().iter().count(), partition)
+                let cost = self.modelled_cost_of(members, probe_pixels, &pixels, &adjacent);
+                (cost, members.iter().count(), members)
             })
             .min_by_key(|&(cost, members, _)| (cost, members))?;
         let kept = 100 - PERCENT_OF_THE_COST_A_SWITCH_HAS_TO_SAVE;
         let saves_enough = best_cost < current_cost && best_cost * 100 <= current_cost * kept;
-        (best != *current && saves_enough).then_some(best)
+        if !saves_enough {
+            return None;
+        }
+        let best = self.partition(best_members);
+        (best != *current).then_some(best)
+    }
+
+    fn modelled_cost_of(
+        &self,
+        members: MenuGroups,
+        probe_pixels: u128,
+        pixels: &[(usize, u64)],
+        adjacent: &[(usize, usize, u64)],
+    ) -> u128 {
+        let mut menus = [MenuGroup::Full; MenuGroup::ALL.len()];
+        let mut drawing = [None; MenuGroup::ALL.len()];
+        for class in MenuGroup::ALL {
+            let slot = usize::from(class.rank_from_the_smallest());
+            let features = class.group().features();
+            let cheapest = (members.iter())
+                .filter(|menu| menu.group().serves(features))
+                .filter_map(|menu| {
+                    let nanos = self.drawing_of(menu, class)?.as_nanos();
+                    Some((nanos, menu.rank_from_the_smallest(), menu))
+                })
+                .min();
+            if let Some((nanos, _rank, menu)) = cheapest {
+                menus[slot] = menu;
+                drawing[slot] = Some(nanos);
+            }
+        }
+        let draw_cost: u128 = (pixels.iter())
+            .filter_map(|&(slot, count)| {
+                let nanos = drawing[slot]?;
+                Some(u128::from(count) * nanos / probe_pixels)
+            })
+            .sum();
+        let switch_cost: u128 = (adjacent.iter())
+            .map(|&(earlier, later, count)| {
+                let switch = self.switch_nanos(menus[earlier], menus[later]);
+                u128::from(count) * switch
+            })
+            .sum();
+        draw_cost + switch_cost
     }
 }
 

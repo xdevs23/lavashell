@@ -74,11 +74,15 @@ pub(super) struct SurfacePacker {
 
 impl SurfacePacker {
     pub(super) fn new(side: u32) -> Result<Self, GpuDrawError> {
+        Self::with_partition(side, Partition::full())
+    }
+
+    pub(super) fn with_partition(side: u32, partition: Partition) -> Result<Self, GpuDrawError> {
         let atlas_host = UnlimitedAtlasHost { side };
         let atlas = GlyphAtlas::new(&atlas_host);
         Ok(Self {
             frame: FrameData::new(mask_staging()?),
-            partition: Partition::full(),
+            partition,
             atlas_host,
             atlas,
             space: InstanceSpace::new(()),
