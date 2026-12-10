@@ -4,7 +4,7 @@ use lavashell_core::frame::{
     FrameClock, FrameDemand, FrameMetrics, FrameTime, FrameTimer, PresentationTracker,
     PresentedFrame, ThreadCpuClockError,
 };
-use lavashell_platform::FrameOutcome;
+use lavashell_platform::{DisplayFrameTiming, FrameOutcome};
 use std::time::Duration;
 
 const PENDING_RETRY_WITHOUT_REFRESH: Duration = Duration::from_millis(16);
@@ -40,10 +40,36 @@ enum Trigger {
     ViewChange,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum DisplayAnchor {
+    DisplayFrame { output_refresh: Option<Duration> },
+    Presented { refresh: Option<Duration> },
+}
+
+impl Default for DisplayAnchor {
+    fn default() -> Self {
+        Self::DisplayFrame {
+            output_refresh: None,
+        }
+    }
+}
+
+impl DisplayAnchor {
+    fn refresh(self) -> Option<Duration> {
+        match self {
+            Self::DisplayFrame { output_refresh } => output_refresh,
+            Self::Presented { refresh } => refresh,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Pacing {
     clock: FrameClock,
     telemetry: PresentationTracker,
+    anchor: DisplayAnchor,
+    render_cpu_cost: Duration,
+    display_lead: Duration,
     stage: Stage,
     deadline: Option<Duration>,
     wanted: Option<ViewState>,
@@ -93,6 +119,11 @@ impl Pacing {
     }
 
     pub fn lose_window(&mut self) {
+        self.anchor = DisplayAnchor::DisplayFrame {
+            output_refresh: self.anchor.refresh(),
+        };
+        self.display_lead = Duration::ZERO;
+        self.clock.set_render_cost(self.render_cpu_cost);
         self.stage = Stage::Windowless;
         self.wanted = None;
         self.undrawn = true;
@@ -118,6 +149,16 @@ impl Pacing {
     }
 
     pub fn output_refresh(&mut self, refresh: Option<Duration>) {
+        let normalized = refresh.filter(|interval| !interval.is_zero());
+        match &mut self.anchor {
+            DisplayAnchor::DisplayFrame { output_refresh } => *output_refresh = normalized,
+            DisplayAnchor::Presented { refresh: known } if *known != normalized => {
+                self.anchor = DisplayAnchor::DisplayFrame {
+                    output_refresh: normalized,
+                };
+            }
+            DisplayAnchor::Presented { .. } => {}
+        }
         self.clock.set_output_refresh(refresh);
     }
 
@@ -165,7 +206,8 @@ impl Pacing {
         match outcome {
             FrameOutcome::Shown => {
                 if let Ok(cost) = cost {
-                    self.clock.set_render_cost(cost);
+                    self.render_cpu_cost = cost;
+                    self.clock.set_render_cost(cost.max(self.display_lead));
                 }
                 self.stage = if display_ready {
                     Stage::Ready
@@ -199,7 +241,11 @@ impl Pacing {
         &mut self,
         redraw: RedrawPolicy,
         now: Duration,
+        timing: Option<DisplayFrameTiming>,
     ) -> Option<(FrameKind, FrameTime)> {
+        if let Some(timing) = timing {
+            self.apply_display_frame_timing(timing, now);
+        }
         match &mut self.stage {
             stage @ Stage::Shown => *stage = Stage::Ready,
             Stage::Drawing { display_ready, .. } => *display_ready = true,
@@ -217,10 +263,17 @@ impl Pacing {
         time: Option<Duration>,
         refresh: Option<Duration>,
     ) -> Option<FrameMetrics> {
+        let normalized = refresh.filter(|interval| !interval.is_zero());
         let Some(time) = time else {
+            self.anchor = DisplayAnchor::DisplayFrame {
+                output_refresh: normalized,
+            };
             self.clock.set_output_refresh(refresh);
             self.telemetry.reset();
             return None;
+        };
+        self.anchor = DisplayAnchor::Presented {
+            refresh: normalized,
         };
         self.clock
             .set_presentation_delay(time.saturating_sub(frame.now));
@@ -230,6 +283,21 @@ impl Pacing {
             animation_time: frame.presentation,
             presentation_time: time,
         })
+    }
+
+    fn apply_display_frame_timing(&mut self, timing: DisplayFrameTiming, now: Duration) {
+        let refresh = self.anchor.refresh();
+        self.display_lead = display_frame_lead(timing, refresh);
+        self.clock
+            .set_render_cost(self.render_cpu_cost.max(self.display_lead));
+        if let DisplayAnchor::DisplayFrame { output_refresh } = self.anchor {
+            if let Some(expected) = timing.expected_presentation {
+                self.clock
+                    .set_presentation_delay(expected.saturating_sub(now));
+            }
+            let anchor = display_frame_anchor(timing, output_refresh, now);
+            self.clock.record_presentation(anchor, output_refresh);
+        }
     }
 
     pub fn wake(&self, now: Duration) -> Option<Duration> {
@@ -336,6 +404,43 @@ impl Pacing {
         let shown = self.clock.predict(now);
         self.next_change.is_some_and(|change| change <= shown)
     }
+}
+
+fn display_frame_lead(timing: DisplayFrameTiming, refresh: Option<Duration>) -> Duration {
+    let Some((expected, refresh)) = timing
+        .expected_presentation
+        .zip(refresh.filter(|interval| !interval.is_zero()))
+    else {
+        return Duration::ZERO;
+    };
+    expected
+        .saturating_sub(timing.frame_time)
+        .saturating_sub(refresh)
+}
+
+fn display_frame_anchor(
+    timing: DisplayFrameTiming,
+    refresh: Option<Duration>,
+    now: Duration,
+) -> Duration {
+    let Some((expected, refresh)) = timing
+        .expected_presentation
+        .zip(refresh.filter(|interval| !interval.is_zero()))
+    else {
+        return timing.frame_time;
+    };
+    if expected <= now {
+        return expected;
+    }
+    let cycles = expected
+        .saturating_sub(now)
+        .as_nanos()
+        .div_ceil(refresh.as_nanos());
+    u32::try_from(cycles)
+        .ok()
+        .and_then(|cycles| refresh.checked_mul(cycles))
+        .and_then(|offset| expected.checked_sub(offset))
+        .unwrap_or(timing.frame_time)
 }
 
 fn next_refresh_after(frame: FrameTime) -> Option<Duration> {

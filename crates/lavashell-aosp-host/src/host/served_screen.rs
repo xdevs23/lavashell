@@ -23,8 +23,9 @@ use lavashell_core::prelude::{PixelSize, Size};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::window::{Edges, WindowState};
 use lavashell_platform::{
-    AccessibilityRequest, CreateRefusal, InputSerial, InputSerials, OutputEvent, OutputId,
-    PlatformEvent, PointerDevice, Role, SurfaceAttachment, SurfaceEvent, SurfaceSpec, TimingEvent,
+    AccessibilityRequest, CreateRefusal, DisplayFrameTiming, InputSerial, InputSerials,
+    OutputEvent, OutputId, PlatformEvent, PointerDevice, Role, SurfaceAttachment, SurfaceEvent,
+    SurfaceSpec, TimingEvent,
 };
 use std::collections::BTreeSet;
 use std::sync::mpsc;
@@ -316,10 +317,20 @@ impl<P: NativeApi> ServedScreen<P> {
     pub(crate) fn frame_requested(
         &self,
         requested: &BTreeSet<SurfaceId>,
+        timing: Option<DisplayFrameTiming>,
         reports: &AospReports<P>,
     ) {
-        if (self.surface.id()).is_some_and(|surface| requested.contains(&surface)) {
-            self.frame(reports);
+        if let Some(shown) = self.surface.shown()
+            && requested.contains(&shown.id())
+        {
+            let event = match timing {
+                Some(timing) => TimingEvent::DisplayReadyAt {
+                    surface: shown.id(),
+                    timing,
+                },
+                None => TimingEvent::DisplayReady(shown.id()),
+            };
+            reports.time(event);
         }
     }
 
@@ -445,7 +456,7 @@ impl<P: NativeApi> ServedScreen<P> {
         };
         let native = &host_window.native;
         let size = window_size(native)?;
-        let control = self.timing.control(native, *surface);
+        let control = self.timing.control(native, *surface, &reports.scheduler);
         let attach = spec.attach(*surface, P::vulkan_window(&native.window), control);
         reports.attach(SurfaceAttachment::Attach(Box::new(attach)));
         let window = display_filling_window(&spec.role);

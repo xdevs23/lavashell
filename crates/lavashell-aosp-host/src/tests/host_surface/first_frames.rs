@@ -284,7 +284,7 @@ impl StandInDisplay {
     fn deliver_requested_frame(&mut self) -> Result<(), FirstFrameError> {
         match (self.requested.take_woken()).map_err(FirstFrameError::ReadRequestEvent)? {
             NextFrameCallback::Post => {
-                self.delivery.deliver(self.requested.take_due());
+                self.delivery.deliver(self.requested.take_due(), None);
                 Ok(())
             }
             unrequested @ (NextFrameCallback::AlreadyPosted | NextFrameCallback::Unneeded) => {

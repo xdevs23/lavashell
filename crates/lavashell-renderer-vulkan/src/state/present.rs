@@ -65,11 +65,13 @@ impl<C: SurfaceControl> AttachedSurface<C> {
             (painter.plan_frame(paint, request, || target.contents(physical)))
                 .map_err(FrameError::Plan)
                 .and_then(|plan| {
+                    let tracked_frame = control.tracks_presentation().then_some(frame.time);
                     let drawn = gpu.draw_in(
                         target,
                         backend,
                         physical,
                         frame.present_at,
+                        tracked_frame,
                         |backend, target| {
                             for (id, image) in bound {
                                 target.bind_external(id, image);
@@ -89,6 +91,9 @@ impl<C: SurfaceControl> AttachedSurface<C> {
                 })
         }
         .inspect_err(|_| paint.invalidate());
+        for feedback in target.take_presentation_feedback() {
+            control.presented(feedback);
+        }
         let draw_failures = painter.take_draw_failures();
         let outcome = outcome?;
         control.after_present(outcome);

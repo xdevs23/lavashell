@@ -2,6 +2,7 @@
 use super::{AospError, HostMessage};
 use crate::native_api::NativeApi;
 use lavashell_core::surface::SurfaceId;
+use lavashell_platform::DisplayFrameTiming;
 use std::collections::BTreeSet;
 use std::sync::mpsc;
 
@@ -14,8 +15,8 @@ impl<P: NativeApi> Clone for DisplayFrameDelivery<P> {
 }
 
 impl<P: NativeApi> DisplayFrameDelivery<P> {
-    pub fn deliver(&self, requested: BTreeSet<SurfaceId>) {
-        self.send(HostMessage::DisplayFrame(requested));
+    pub fn deliver(&self, requested: BTreeSet<SurfaceId>, timing: Option<DisplayFrameTiming>) {
+        self.send(HostMessage::DisplayFrame { requested, timing });
     }
 
     pub fn fail(&self, error: AospError) {

@@ -217,6 +217,10 @@ pub enum Error {
     PresentTime(#[source] TryFromIntError),
     #[error("cannot present a swapchain image")]
     Present(#[source] vk::Result),
+    #[error("cannot read the refresh cycle duration of a swapchain")]
+    RefreshCycleDuration(#[source] vk::Result),
+    #[error("cannot read the past presentation timings of a swapchain")]
+    PastPresentationTimings(#[source] vk::Result),
 }
 
 impl NamesNextStep for Error {
@@ -257,7 +261,9 @@ impl NamesNextStep for Error {
             | Self::CreateSwapchain(result)
             | Self::SwapchainImages(result)
             | Self::Acquire(result)
-            | Self::Present(result) => next_step_after(*result),
+            | Self::Present(result)
+            | Self::RefreshCycleDuration(result)
+            | Self::PastPresentationTimings(result) => next_step_after(*result),
             Self::DuplicateDescriptor(_) => NextStep::FreeSystemResources,
             Self::ForeignWithoutFormat
             | Self::ForeignWithoutExternalFormat

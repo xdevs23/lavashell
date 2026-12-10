@@ -50,7 +50,9 @@ pub use clipboard::{
     ClipboardEvent, ClipboardRequest, FormatId, ReceiveId, ReceiveRefusal, SelectionId,
     SelectionRefusal,
 };
-pub use control::{CommitOutcome, FrameOutcome, PresentFrame, SurfaceControl};
+pub use control::{
+    CommitOutcome, FrameOutcome, PresentFrame, PresentationFeedback, SurfaceControl,
+};
 pub use drag::{
     DragDevice, DragReceiveRefusal, DragRefusal, DragSourceEvent, DragSourceId, DragSourceRequest,
     DragTargetEvent, DragTargetRequest,
@@ -94,7 +96,7 @@ pub use surface::{
 };
 pub use surface_renderer::{Drawn, Reattach, SurfaceRenderer};
 pub use text_input::TextInputRequest;
-pub use timing::TimingEvent;
+pub use timing::{DisplayFrameTiming, TimingEvent};
 #[cfg(not(unix))]
 pub use transfer_end::open_transfer_pipe;
 pub use transfer_end::{TransferReadEnd, TransferWriteEnd};

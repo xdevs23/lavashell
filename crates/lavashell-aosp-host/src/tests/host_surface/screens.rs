@@ -221,9 +221,10 @@ fn button_presses_on_two_screens_are_reported_with_different_serials() -> Result
 #[test]
 fn a_display_frame_makes_ready_only_the_surface_that_requested_it() -> Result<(), TestError> {
     let (mut host, _car) = shown_on_both_screens()?;
-    host.handle(HostMessage::DisplayFrame(BTreeSet::from(
-        [first_surface()?],
-    )))?;
+    host.handle(HostMessage::DisplayFrame {
+        requested: BTreeSet::from([first_surface()?]),
+        timing: None,
+    })?;
     assert_eq!(host.sent()?, [Sent::DisplayReady(first_surface()?)]);
     Ok(())
 }

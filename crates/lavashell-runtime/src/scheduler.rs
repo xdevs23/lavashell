@@ -237,7 +237,13 @@ impl FrameScheduler {
             TimingEvent::DisplayReady(surface) => {
                 let redraw = self.redraw;
                 return (self.surfaces.get_mut(&surface))
-                    .and_then(|pacing| pacing.display_ready(redraw, now))
+                    .and_then(|pacing| pacing.display_ready(redraw, now, None))
+                    .map(|frame| (surface, frame));
+            }
+            TimingEvent::DisplayReadyAt { surface, timing } => {
+                let redraw = self.redraw;
+                return (self.surfaces.get_mut(&surface))
+                    .and_then(|pacing| pacing.display_ready(redraw, now, Some(timing)))
                     .map(|frame| (surface, frame));
             }
             TimingEvent::Presented {

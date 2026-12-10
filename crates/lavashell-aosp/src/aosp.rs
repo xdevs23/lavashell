@@ -80,7 +80,7 @@ impl Platform for Aosp {
 fn start_display_frames(delivery: DisplayFrameDelivery<Ndk>) -> Result<DisplayFrames, AospError> {
     let failures = delivery.clone();
     Ok(DisplayFrames::start(
-        move |requested| delivery.deliver(requested),
+        move |requested, timing| delivery.deliver(requested, timing),
         move |error| failures.fail(error.into()),
     )?)
 }

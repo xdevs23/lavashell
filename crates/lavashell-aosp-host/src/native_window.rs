@@ -1,10 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::display_frame_requests::DisplayFrameRequest;
 use crate::native_api::NativeApi;
+use lavashell_actor::Outlet;
 use lavashell_core::prelude::{FrameTime, PixelSize};
-use lavashell_platform::{PresentFrame, SurfaceControl};
+use lavashell_core::surface::SurfaceId;
+use lavashell_platform::{PresentFrame, PresentationFeedback, SurfaceControl, TimingEvent};
 use std::convert::Infallible;
 use std::time::Duration;
+
+#[derive(Clone)]
+pub(crate) struct PresentationReporting {
+    surface: SurfaceId,
+    scheduler: Outlet<TimingEvent>,
+}
+
+impl PresentationReporting {
+    pub(crate) fn new(surface: SurfaceId, scheduler: Outlet<TimingEvent>) -> Self {
+        Self { surface, scheduler }
+    }
+
+    fn report(&self, feedback: PresentationFeedback) {
+        if self
+            .scheduler
+            .push(TimingEvent::Presented {
+                surface: self.surface,
+                frame: feedback.frame,
+                time: Some(feedback.time),
+                refresh: feedback.refresh,
+                flags: feedback.flags,
+            })
+            .is_err()
+        {
+            log::debug!("the ended run did not read presentation feedback");
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Presentation {
@@ -32,11 +62,16 @@ pub struct NativeWindow<P: NativeApi> {
     pub(crate) window: P::Window,
     presentation: Presentation,
     display_frame: Option<DisplayFrameRequest>,
+    presentation_reporting: Option<PresentationReporting>,
 }
 
 impl<P: NativeApi> Clone for NativeWindow<P> {
     fn clone(&self) -> Self {
-        self.presenting(self.presentation, self.display_frame.clone())
+        self.presenting(
+            self.presentation,
+            self.display_frame.clone(),
+            self.presentation_reporting.clone(),
+        )
     }
 }
 
@@ -47,6 +82,7 @@ impl<P: NativeApi> NativeWindow<P> {
             window,
             presentation: Presentation::AtOnce,
             display_frame: None,
+            presentation_reporting: None,
         }
     }
 
@@ -54,11 +90,13 @@ impl<P: NativeApi> NativeWindow<P> {
         &self,
         presentation: Presentation,
         display_frame: Option<DisplayFrameRequest>,
+        presentation_reporting: Option<PresentationReporting>,
     ) -> Self {
         Self {
             window: self.window.clone(),
             presentation,
             display_frame,
+            presentation_reporting,
         }
     }
 
@@ -81,6 +119,16 @@ impl<P: NativeApi> SurfaceControl for NativeWindow<P> {
 
     fn presentation_time(&self, frame: &FrameTime) -> Option<Duration> {
         self.presentation.time(frame)
+    }
+
+    fn tracks_presentation(&self) -> bool {
+        self.presentation_reporting.is_some()
+    }
+
+    fn presented(&mut self, feedback: PresentationFeedback) {
+        if let Some(reporting) = &self.presentation_reporting {
+            reporting.report(feedback);
+        }
     }
 
     fn before_present(&mut self, _frame: &PresentFrame) {

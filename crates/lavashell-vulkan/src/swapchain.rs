@@ -21,6 +21,7 @@ use std::time::Duration;
 pub(crate) struct SwapchainHandle {
     raw: vk::SwapchainKHR,
     functions: ash::khr::swapchain::Device,
+    display_timing: Option<ash::google::display_timing::Device>,
     device: Arc<Device>,
     surface: Arc<Surface>,
 }
@@ -55,6 +56,18 @@ pub enum Acquisition {
 pub enum Presented {
     Shown(Fit),
     OutOfDate,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresentTiming {
+    pub present_id: u32,
+    pub desired_present_time: Option<Duration>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PastPresentationTiming {
+    pub present_id: u32,
+    pub actual_present_time: Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -117,9 +130,13 @@ impl Swapchain {
         // request supported by the surface. ash 0.38 offers vkCreateSwapchainKHR only as an unsafe function.
         let raw =
             unsafe { functions.create_swapchain(&info, None) }.map_err(Error::CreateSwapchain)?;
+        let display_timing = device.contains(ash::google::display_timing::NAME).then(|| {
+            ash::google::display_timing::Device::new(device.instance().ash(), device.ash())
+        });
         let owner = Arc::new(SwapchainHandle {
             raw,
             functions,
+            display_timing,
             device: device.clone(),
             surface: surface.clone(),
         });
@@ -209,7 +226,7 @@ impl Swapchain {
     pub fn present(
         &mut self,
         drawing: FinishedDrawing,
-        time: Option<Duration>,
+        timing: Option<PresentTiming>,
     ) -> Result<(Presented, Arc<Submission>), Error> {
         let FinishedDrawing { mut image, drawing } = drawing;
         if !Arc::ptr_eq(&image.owner, &self.owner) {
@@ -217,17 +234,23 @@ impl Swapchain {
         }
         self.release_acquired()?;
         let device = &self.owner.device;
-        if time.is_some() {
-            device.require(&[ash::google::display_timing::NAME])?;
-        }
-        let nanoseconds = time.map(|time| u64::try_from(time.as_nanos()));
-        let times =
-            (nanoseconds.transpose().map_err(Error::PresentTime)?).map(|desired_present_time| {
-                [vk::PresentTimeGOOGLE {
-                    present_id: 0,
+        let times = match timing {
+            Some(PresentTiming {
+                present_id,
+                desired_present_time,
+            }) => {
+                device.require(&[ash::google::display_timing::NAME])?;
+                let desired_present_time = match desired_present_time {
+                    Some(time) => u64::try_from(time.as_nanos()).map_err(Error::PresentTime)?,
+                    None => 0,
+                };
+                Some([vk::PresentTimeGOOGLE {
+                    present_id,
                     desired_present_time,
-                }]
-            });
+                }])
+            }
+            None => None,
+        };
         let fence = Fence::new(device)?;
         let completion = Arc::new(device.signal()?);
         image.drop_waits = false;
@@ -266,6 +289,80 @@ impl Swapchain {
             _drawing: drawing,
         });
         outcome.map(|outcome| (outcome, completion))
+    }
+
+    #[must_use]
+    pub fn supports_display_timing(&self) -> bool {
+        self.owner.display_timing.is_some()
+    }
+
+    pub fn refresh_cycle_duration(&mut self) -> Result<Option<Duration>, Error> {
+        let Some(display_timing) = &self.owner.display_timing else {
+            return Ok(None);
+        };
+        // SAFETY: The swapchain is live, borrowed exclusively via `&mut self` (satisfying Vulkan external
+        // synchronization on `swapchain`), and its device has VK_GOOGLE_display_timing enabled, as checked when
+        // creating `display_timing`. ash 0.38 offers vkGetRefreshCycleDurationGOOGLE only as an unsafe function.
+        let properties = unsafe { display_timing.get_refresh_cycle_duration(self.owner.raw) }
+            .map_err(Error::RefreshCycleDuration)?;
+        Ok((properties.refresh_duration != 0)
+            .then(|| Duration::from_nanos(properties.refresh_duration)))
+    }
+
+    pub fn take_past_presentation_timings(&mut self) -> Result<Vec<PastPresentationTiming>, Error> {
+        let Some(display_timing) = &self.owner.display_timing else {
+            return Ok(Vec::new());
+        };
+        let get_past = display_timing.fp().get_past_presentation_timing_google;
+        let device = display_timing.device();
+        let swapchain = self.owner.raw;
+        let mut collected = Vec::new();
+        let mut buffer = Vec::new();
+        loop {
+            let mut count = 0_u32;
+            // SAFETY: The swapchain is live, borrowed exclusively via `&mut self` (satisfying Vulkan external
+            // synchronization on `swapchain`), and its device has VK_GOOGLE_display_timing enabled, as checked when
+            // creating `display_timing`. Passing a null array queries the count of available records; ash 0.38's
+            // wrapper overwrites partial results on VK_INCOMPLETE, so the raw function pointer is called directly.
+            let status =
+                unsafe { get_past(device, swapchain, &raw mut count, std::ptr::null_mut()) };
+            match status {
+                vk::Result::SUCCESS => {}
+                vk::Result::ERROR_OUT_OF_DATE_KHR => return Ok(collected),
+                error => return Err(Error::PastPresentationTimings(error)),
+            }
+            let Ok(expected) = usize::try_from(count) else {
+                return Err(Error::PastPresentationTimings(vk::Result::ERROR_UNKNOWN));
+            };
+            if expected == 0 {
+                return Ok(collected);
+            }
+            buffer.resize(expected, vk::PastPresentationTimingGOOGLE::default());
+            let mut written = count;
+            // SAFETY: The swapchain is live, borrowed exclusively via `&mut self`, and its device has
+            // VK_GOOGLE_display_timing enabled. `buffer` holds `written` initialized elements, so the driver writes
+            // at most `written` entries and updates `written` with the count written.
+            let status =
+                unsafe { get_past(device, swapchain, &raw mut written, buffer.as_mut_ptr()) };
+            match status {
+                vk::Result::SUCCESS | vk::Result::INCOMPLETE => {
+                    let written = usize::try_from(written)
+                        .unwrap_or(buffer.len())
+                        .min(buffer.len());
+                    collected.extend(buffer.drain(..written).map(|timing| {
+                        PastPresentationTiming {
+                            present_id: timing.present_id,
+                            actual_present_time: Duration::from_nanos(timing.actual_present_time),
+                        }
+                    }));
+                    if status == vk::Result::SUCCESS {
+                        return Ok(collected);
+                    }
+                }
+                vk::Result::ERROR_OUT_OF_DATE_KHR => return Ok(collected),
+                error => return Err(Error::PastPresentationTimings(error)),
+            }
+        }
     }
 
     fn unused_semaphores(&mut self) -> Result<FrameSemaphores, Error> {

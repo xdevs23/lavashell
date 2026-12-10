@@ -27,6 +27,7 @@ mod tests;
 
 use crate::Error;
 use ash::vk;
+use lavashell_core::frame::FrameTime;
 use lavashell_core::prelude::PixelSize;
 use lavashell_draw::DrawError;
 use lavashell_enum_values::FlagSet;
@@ -109,13 +110,14 @@ impl VulkanRenderer {
         backend: &mut PresentingBackend,
         size: PixelSize,
         time: Option<Duration>,
+        tracked_frame: Option<FrameTime>,
         draw: impl FnOnce(&mut PresentingBackend, &mut RenderTarget) -> Result<T, DrawError>,
     ) -> Result<DrawnFrame<T>, Error> {
         if !target.belongs_to(&self.device) {
             return Err(Error::ForeignTarget);
         }
         let time = self.presentation_time(time)?;
-        let drawn = target.draw(backend, size, time, draw)?;
+        let drawn = target.draw(backend, size, time, tracked_frame, draw)?;
         if !self.finished_a_frame && matches!(drawn, DrawnFrame::Drawn { .. }) {
             target.finish_frames()?;
             self.finished_a_frame = true;

@@ -49,8 +49,8 @@ use lavashell_core::platform::AnimationSpeed;
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw_fonts::FontSource;
 use lavashell_platform::{
-    Capability, InputRequest, InputSerials, OutputId, PlatformLinks, PlatformRequest, Reports,
-    StreamTask,
+    Capability, DisplayFrameTiming, InputRequest, InputSerials, OutputId, PlatformLinks,
+    PlatformRequest, Reports, StreamTask,
 };
 use lavashell_renderer::Painter;
 use lavashell_renderer_vulkan::VulkanBackend;
@@ -83,8 +83,14 @@ pub(crate) enum HostMessage<P: NativeApi> {
     Screen(OutputId, ScreenMessage<P>),
     Motion(OutputId, MotionEvent),
     Key(OutputId, KeyInput),
-    TimelineFrame { clock: SteppedClock, at: Duration },
-    DisplayFrame(BTreeSet<SurfaceId>),
+    TimelineFrame {
+        clock: SteppedClock,
+        at: Duration,
+    },
+    DisplayFrame {
+        requested: BTreeSet<SurfaceId>,
+        timing: Option<DisplayFrameTiming>,
+    },
     Failed(AospError),
     ConfigurationChanged(HostConfiguration),
     AnimationSpeedChanged(AnimationSpeed),
@@ -155,6 +161,7 @@ impl<P: NativeApi> HostLink<P> {
         let presentation = channel.frames.presentation();
         let timing = WindowTiming {
             presentation,
+            reports_presentation: channel.frames.follows_display(),
             display_frames,
         };
         let drawn_families = Arc::clone(&channel.drawn_families);
@@ -270,8 +277,8 @@ impl<P: NativeApi> HostState<P> {
                 clock.advance_to(at);
                 self.screens.frame_main(reports);
             }
-            HostMessage::DisplayFrame(requested) => {
-                self.screens.frame_requested(&requested, reports);
+            HostMessage::DisplayFrame { requested, timing } => {
+                self.screens.frame_requested(&requested, timing, reports);
             }
             HostMessage::Failed(error) => return Err(error),
             HostMessage::ConfigurationChanged(configuration) => {

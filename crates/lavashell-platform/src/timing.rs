@@ -4,9 +4,19 @@ use lavashell_core::frame::{FrameTime, FrameTimer, PresentationFlags};
 use lavashell_core::surface::SurfaceId;
 use std::time::Duration;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplayFrameTiming {
+    pub frame_time: Duration,
+    pub expected_presentation: Option<Duration>,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum TimingEvent {
     DisplayReady(SurfaceId),
+    DisplayReadyAt {
+        surface: SurfaceId,
+        timing: DisplayFrameTiming,
+    },
     Presented {
         surface: SurfaceId,
         frame: FrameTime,
@@ -29,7 +39,9 @@ impl Merge for TimingEvent {
 
     fn effect(&self) -> MergeEffect<SurfaceId> {
         match *self {
-            Self::DisplayReady(surface) => MergeEffect::Overwrites(surface),
+            Self::DisplayReady(surface) | Self::DisplayReadyAt { surface, .. } => {
+                MergeEffect::Overwrites(surface)
+            }
             Self::Presented { .. } | Self::Discarded { .. } | Self::TimedBy { .. } => {
                 MergeEffect::Appends
             }

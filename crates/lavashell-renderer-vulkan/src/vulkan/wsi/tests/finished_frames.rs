@@ -21,7 +21,7 @@ fn draw_empty_frame(
     backend: &mut PresentingBackend,
 ) -> Result<FrameOutcome, TestError> {
     let plan = ExecutionPlan::empty(PixelExtent::new(SURFACE.width, SURFACE.height)?);
-    let drawn = gpu.draw_in(target, backend, SURFACE, None, |backend, target| {
+    let drawn = gpu.draw_in(target, backend, SURFACE, None, None, |backend, target| {
         backend.execute_plan(target, &plan)
     })?;
     match drawn {
@@ -58,9 +58,14 @@ fn a_device_whose_first_frame_failed_before_it_was_submitted_has_not_finished_a_
     let mut gpu = drawing_renderer(&HeadlessPresentation::with_surfaces())?;
     let mut target = gpu.surface_target(Arc::new(HeadlessWindow), SurfaceAlpha::Opaque)?;
     let mut backend = presenting_backend(&gpu)?;
-    let failed = gpu.draw_in(&mut target, backend.as_mut(), SURFACE, None, |_, _| {
-        Err::<(), _>(DrawError::TransformOverflow)
-    });
+    let failed = gpu.draw_in(
+        &mut target,
+        backend.as_mut(),
+        SURFACE,
+        None,
+        None,
+        |_, _| Err::<(), _>(DrawError::TransformOverflow),
+    );
     assert!(matches!(
         failed,
         Err(Error::DrawFrame(DrawError::TransformOverflow))

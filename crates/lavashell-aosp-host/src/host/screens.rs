@@ -10,8 +10,8 @@ use lavashell_core::frame::FrameDemand;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::view::Cursor;
 use lavashell_platform::{
-    AccessibilityRequest, CreateRefusal, OutputId, PlatformEvent, PointerDevice, SurfaceRequest,
-    SurfaceSpec, TextInputRequest,
+    AccessibilityRequest, CreateRefusal, DisplayFrameTiming, OutputId, PlatformEvent,
+    PointerDevice, SurfaceRequest, SurfaceSpec, TextInputRequest,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc;
@@ -163,10 +163,11 @@ impl<P: NativeApi> Screens<P> {
     pub(super) fn frame_requested(
         &self,
         requested: &BTreeSet<SurfaceId>,
+        timing: Option<DisplayFrameTiming>,
         reports: &AospReports<P>,
     ) {
         for screen in self.served.values() {
-            screen.frame_requested(requested, reports);
+            screen.frame_requested(requested, timing, reports);
         }
     }
 

@@ -214,3 +214,25 @@ fn the_render_target_of_a_swapchain_image_takes_one_frame_and_presents_only_afte
     ));
     Ok(())
 }
+
+#[test]
+fn display_timing_queries_return_empty_and_timed_present_requires_the_extension()
+-> Result<(), TestError> {
+    let (_errors, mut swapchain) = headless_swapchain()?;
+    assert!(!swapchain.supports_display_timing());
+    assert_eq!(swapchain.refresh_cycle_duration()?, None);
+    assert_eq!(swapchain.take_past_presentation_timings()?, []);
+    let image = acquired(&mut swapchain)?;
+    let drawing = presentable(&image)?.submit_for_presentation(image)?;
+    assert!(matches!(
+        swapchain.present(
+            drawing,
+            Some(PresentTiming {
+                present_id: 1,
+                desired_present_time: None,
+            })
+        ),
+        Err(Error::MissingExtension(name)) if name == ash::google::display_timing::NAME
+    ));
+    Ok(())
+}

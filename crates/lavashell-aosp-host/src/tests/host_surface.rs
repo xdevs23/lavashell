@@ -21,7 +21,7 @@ use lavashell_actor::{
 };
 use lavashell_core::FlagSet;
 use lavashell_core::animation::PlaybackRate;
-use lavashell_core::frame::{FrameDemand, FrameTimer};
+use lavashell_core::frame::{FrameDemand, FrameTimer, PresentationFlags};
 use lavashell_core::local::{HostLocal, LocalKey, LocalReport};
 use lavashell_core::output::{MonitorInfo, OutputRequest};
 use lavashell_core::platform::{
@@ -38,9 +38,9 @@ use lavashell_core::view::{Cursor, TouchSample};
 use lavashell_core::window::{Edges, WindowCapabilities, WindowState};
 use lavashell_ids::IdsExhausted;
 use lavashell_platform::{
-    AccessibilityEvent, CreateRefusal, DeviceEvent, InputRequest, OutputEvent, OutputId,
-    PlatformEvent, PlatformLinks, PlatformRequest, PointerDevice, Reports, Role, StreamTask,
-    SurfaceAppearance, SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest,
+    AccessibilityEvent, CreateRefusal, DeviceEvent, DisplayFrameTiming, InputRequest, OutputEvent,
+    OutputId, PlatformEvent, PlatformLinks, PlatformRequest, PointerDevice, Reports, Role,
+    StreamTask, SurfaceAppearance, SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest,
     SurfaceSpec, TimingEvent, WatchEvent, WatchRequest, WindowPlacement, WindowRole,
 };
 use lavashell_test_fixtures::{
@@ -108,6 +108,14 @@ enum Sent {
     Accessibility(AccessibilityEvent),
     WatchesEnded,
     DisplayReady(SurfaceId),
+    DisplayReadyAt(SurfaceId, DisplayFrameTiming),
+    Presented {
+        surface: SurfaceId,
+        sequence: u64,
+        time: Option<Duration>,
+        refresh: Option<Duration>,
+        flags: PresentationFlags,
+    },
     TimedBy(SurfaceId, FrameTimer),
     Attach(SurfaceId),
     Presenting(Option<Duration>),
@@ -182,8 +190,24 @@ fn reports_sent_to(sender: &Sender<Sent>, kept: &KeptReports) -> AospReports {
         }),
         scheduler: sender.outlet(|event: TimingEvent| match event {
             TimingEvent::DisplayReady(surface) => Sent::DisplayReady(surface),
+            TimingEvent::DisplayReadyAt { surface, timing } => {
+                Sent::DisplayReadyAt(surface, timing)
+            }
+            TimingEvent::Presented {
+                surface,
+                frame,
+                time,
+                refresh,
+                flags,
+            } => Sent::Presented {
+                surface,
+                sequence: frame.sequence,
+                time,
+                refresh,
+                flags,
+            },
             TimingEvent::TimedBy { surface, timer } => Sent::TimedBy(surface, timer),
-            _ => Sent::Unexpected,
+            TimingEvent::Discarded { .. } => Sent::Unexpected,
         }),
         renderer: sender.outlet(
             |attachment: SurfaceAttachment<NativeWindow, _>| match attachment {
@@ -214,6 +238,7 @@ impl Host {
         let added = AddedScreens::new(display);
         let timing = WindowTiming {
             presentation: Presentation::AtFrameTime,
+            reports_presentation: false,
             display_frames: None,
         };
         let mut state = HostState::new(timing, added.clone(), Arc::default(), move |message| {
@@ -1074,9 +1099,10 @@ fn an_animation_speed_change_during_a_run_reports_the_speed_and_the_motion() -> 
 #[test]
 fn a_display_frame_requested_by_the_shown_surface_makes_it_ready() -> Result<(), TestError> {
     let mut host = shown()?;
-    host.handle(HostMessage::DisplayFrame(BTreeSet::from(
-        [first_surface()?],
-    )))?;
+    host.handle(HostMessage::DisplayFrame {
+        requested: BTreeSet::from([first_surface()?]),
+        timing: None,
+    })?;
     assert_eq!(host.sent()?, [Sent::DisplayReady(first_surface()?)]);
     Ok(())
 }
@@ -1112,6 +1138,7 @@ fn presentation_of_the_attached_window(presentation: Presentation) -> Result<Vec
     let added = AddedScreens::new(display(Density::ONE));
     let timing = WindowTiming {
         presentation,
+        reports_presentation: presentation == Presentation::AtOnce,
         display_frames: None,
     };
     let mut state = HostState::new(timing, added, Arc::default(), drop);
