@@ -105,6 +105,10 @@ impl Device {
 }
 
 impl TimestampClock {
+    pub fn duration_of_ticks(&self, ticks: u64) -> Result<Duration, Error> {
+        Ticks(ticks).duration(self.period)
+    }
+
     fn elapsed(&self, start: Ticks, stop: Ticks) -> Result<Duration, Error> {
         Ticks::spanned(self.mask, start, stop)?.duration(self.period)
     }

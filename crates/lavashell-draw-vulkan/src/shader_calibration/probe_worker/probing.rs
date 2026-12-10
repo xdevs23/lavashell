@@ -1,23 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod convergence;
+mod table;
+
 use super::ProbeFailure;
-use crate::shader_calibration::probe_scenes::{
-    PredictedProbeTime, ProbeFit, ProbeScene, ProbeSize,
-};
+use crate::shader_calibration::probe_scenes::{ProbeScene, ProbeSize};
+use convergence::{ClearStats, QuadStats};
 use lavashell_draw_gpu::CostTable;
 use lavashell_draw_shaders::{MenuGroup, MenuGroups, Partition};
 use lavashell_enum_values::FlagSet;
 use lavashell_enum_values::enum_with_values;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::iter;
-use std::num::{NonZeroU64, TryFromIntError};
+use std::mem;
+use std::num::TryFromIntError;
 use std::time::Duration;
+use table::build_cost_table;
 
-pub(super) const COMPILE_BUDGET: Duration = Duration::from_secs(4);
-pub(super) const GPU_BUDGET: Duration = Duration::from_secs(1);
-pub(super) const MEASURED_ROUNDS: u32 = 3;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FrameTiming {
+    pub(super) gpu: Duration,
+    pub(super) wall: Option<Duration>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum ProbePair {
+pub(super) enum ProbePair {
     Drawing { group: MenuGroup, class: MenuGroup },
     Switching { group: MenuGroup },
 }
@@ -32,27 +38,80 @@ enum_with_values! {
     const ALL;
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct ProbeFrame {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PairFrame {
     pair: ProbePair,
     side: Side,
 }
 
-enum Phase {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameKind {
+    Clear,
+    Pair(PairFrame),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ProbeFrame {
+    kind: FrameKind,
+    size: ProbeSize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MeasureStep {
+    Clear,
+    Pair(PairFrame),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClearingState {
     Warming,
-    Measuring(ProbeSize),
+    FirstSample,
+    SecondSample(Duration),
+}
+
+struct SizingWorkload {
+    scene: ProbeScene,
+    representative: PairFrame,
+    current_size: ProbeSize,
+    peak_size: ProbeSize,
+    peak_time: Duration,
+    rechecking: bool,
+}
+
+struct MeasuringState {
+    target_time: Duration,
+    sizes: HashMap<ProbeScene, ProbeSize>,
+    schedule: Vec<MeasureStep>,
+    next: usize,
+    clear_stats: ClearStats,
+    stats: HashMap<ProbePair, QuadStats>,
+}
+
+enum Phase {
+    Clearing(ClearingState),
+    Warming {
+        clear_time: Duration,
+        schedule: Vec<PairFrame>,
+        next: usize,
+        fastest: HashMap<ProbeScene, (PairFrame, Duration)>,
+    },
+    Sizing {
+        target_time: Duration,
+        sizes: HashMap<ProbeScene, ProbeSize>,
+        queue: VecDeque<SizingWorkload>,
+        active: SizingWorkload,
+    },
+    Measuring(MeasuringState),
+    Done,
 }
 
 pub(super) struct Probing {
+    clock_floor: Duration,
     phase: Phase,
-    schedule: Vec<ProbeFrame>,
-    next: usize,
-    samples: HashMap<(ProbePair, Side), Vec<Duration>>,
-    gpu_spent: Duration,
 }
 
 impl ProbePair {
-    fn every() -> impl Iterator<Item = Self> {
+    pub(super) fn every() -> impl Iterator<Item = Self> {
         let split = || (MenuGroup::ALL.into_iter()).filter(|&group| group != MenuGroup::Full);
         let drawing = split().flat_map(move |group| {
             (MenuGroup::ALL.into_iter())
@@ -87,246 +146,308 @@ impl ProbePair {
     }
 }
 
-fn warm_up() -> Vec<ProbeFrame> {
-    (ProbePair::every())
-        .flat_map(|pair| Side::ALL.map(|side| ProbeFrame { pair, side }))
-        .collect()
-}
-
-fn round() -> impl Iterator<Item = ProbeFrame> {
-    (ProbePair::every()).flat_map(|pair| {
-        [Side::Split, Side::Full, Side::Full, Side::Split].map(|side| ProbeFrame { pair, side })
-    })
-}
-
 impl ProbeFrame {
+    const fn clear() -> Self {
+        Self {
+            kind: FrameKind::Clear,
+            size: ProbeSize::initial_for(ProbeScene::Clear),
+        }
+    }
+
+    const fn pair(frame: PairFrame, size: ProbeSize) -> Self {
+        Self {
+            kind: FrameKind::Pair(frame),
+            size,
+        }
+    }
+
     pub(super) const fn scene(self) -> ProbeScene {
-        self.pair.scene()
+        match self.kind {
+            FrameKind::Clear => ProbeScene::Clear,
+            FrameKind::Pair(frame) => frame.pair.scene(),
+        }
+    }
+
+    pub(super) const fn size(self) -> ProbeSize {
+        self.size
     }
 
     pub(super) fn partition(self) -> Partition {
-        self.pair.partition(self.side)
+        match self.kind {
+            FrameKind::Clear => Partition::full(),
+            FrameKind::Pair(frame) => frame.pair.partition(frame.side),
+        }
     }
 }
 
-fn mean(samples: &[Duration]) -> Result<Option<Duration>, TryFromIntError> {
-    let count = u32::try_from(samples.len())?;
-    Ok((count > 0).then(|| samples.iter().sum::<Duration>() / count))
+pub(super) fn all_probe_scenes() -> impl Iterator<Item = ProbeScene> {
+    let classes = MenuGroup::ALL.into_iter().map(ProbeScene::Class);
+    let staircases = (MenuGroup::ALL.into_iter())
+        .filter(|&group| group != MenuGroup::Full)
+        .map(ProbeScene::Staircase);
+    classes.chain(staircases)
 }
 
-fn nanos(time: Duration) -> Result<i128, TryFromIntError> {
-    i128::try_from(time.as_nanos())
+fn warm_up() -> Vec<PairFrame> {
+    (ProbePair::every())
+        .flat_map(|pair| Side::ALL.map(|side| PairFrame { pair, side }))
+        .collect()
+}
+
+fn round_schedule(
+    include_clear: bool,
+    pairs: impl IntoIterator<Item = ProbePair>,
+) -> Vec<MeasureStep> {
+    let clear = include_clear.then_some(MeasureStep::Clear).into_iter();
+    let quads = (pairs.into_iter()).flat_map(|pair| {
+        [Side::Split, Side::Full, Side::Full, Side::Split]
+            .map(|side| MeasureStep::Pair(PairFrame { pair, side }))
+    });
+    clear.chain(quads).collect()
+}
+
+fn work_of(scene: ProbeScene, size: ProbeSize) -> u64 {
+    match scene {
+        ProbeScene::Class(_) => size.class_pixels(),
+        ProbeScene::Clear | ProbeScene::Staircase(_) => u64::from(size.layers),
+    }
+}
+
+fn hit_plateau(workload: &SizingWorkload) -> bool {
+    let ratio = 100 / CostTable::COST_SAVINGS_PERCENT;
+    u128::from(work_of(workload.scene, workload.current_size))
+        >= u128::from(work_of(workload.scene, workload.peak_size)) * ratio
+}
+
+fn start_measuring(target_time: Duration, sizes: HashMap<ProbeScene, ProbeSize>) -> Phase {
+    Phase::Measuring(MeasuringState {
+        target_time,
+        sizes,
+        schedule: round_schedule(true, ProbePair::every()),
+        next: 0,
+        clear_stats: ClearStats::default(),
+        stats: HashMap::new(),
+    })
+}
+
+fn step_sizing(
+    active: &mut SizingWorkload,
+    timing: FrameTiming,
+    target_time: Duration,
+) -> Result<Option<ProbeSize>, ProbeFailure> {
+    let work_ratio = u128::from(work_of(active.scene, active.current_size))
+        / u128::from(work_of(active.scene, active.peak_size)).max(1);
+    let spike_limit = active
+        .peak_time
+        .as_nanos()
+        .saturating_mul(work_ratio.saturating_mul(2));
+    if !active.rechecking && !active.peak_time.is_zero() && timing.gpu.as_nanos() > spike_limit {
+        active.rechecking = true;
+        return Ok(None);
+    }
+    active.rechecking = false;
+    if timing.gpu >= target_time {
+        return Ok(Some(active.current_size));
+    }
+    if timing.gpu > active.peak_time {
+        active.peak_time = timing.gpu;
+        active.peak_size = active.current_size;
+    }
+    if active.peak_time.is_zero() && timing.wall.is_some_and(|wall| wall >= target_time) {
+        return Err(ProbeFailure::ZeroFrameTime);
+    }
+    if hit_plateau(active) {
+        return if active.peak_time.is_zero() {
+            Err(ProbeFailure::ZeroFrameTime)
+        } else {
+            Ok(Some(active.peak_size))
+        };
+    }
+    if let Some(next_size) = active.current_size.grown() {
+        active.current_size = next_size;
+        return Ok(None);
+    }
+    if active.peak_time.is_zero() {
+        return Err(ProbeFailure::ZeroFrameTime);
+    }
+    Ok(Some(active.peak_size))
+}
+
+impl MeasuringState {
+    fn record(&mut self, timing: FrameTiming) -> Result<Option<CostTable>, ProbeFailure> {
+        let Some(&step) = self.schedule.get(self.next) else {
+            return Ok(None);
+        };
+        self.next += 1;
+        match step {
+            MeasureStep::Clear => self.clear_stats.record(timing.gpu),
+            MeasureStep::Pair(frame) => {
+                if timing.gpu.is_zero() {
+                    return Err(ProbeFailure::ZeroFrameTime);
+                }
+                self.stats
+                    .entry(frame.pair)
+                    .or_default()
+                    .record(frame.side, timing.gpu)?;
+            }
+        }
+        if self.next == self.schedule.len() {
+            let needs_clear = !self.clear_stats.is_converged(self.target_time);
+            let unconverged: Vec<_> = ProbePair::every()
+                .filter(|pair| !self.stats.get(pair).is_some_and(QuadStats::is_converged))
+                .collect();
+            if !needs_clear && unconverged.is_empty() {
+                return build_cost_table(&self.sizes, &self.clear_stats, &self.stats).map(Some);
+            }
+            self.schedule = round_schedule(needs_clear, unconverged);
+            self.next = 0;
+        }
+        Ok(None)
+    }
 }
 
 impl Probing {
-    pub(super) fn new() -> Self {
+    pub(super) fn clock_floor_ticks() -> Result<u64, TryFromIntError> {
+        u64::try_from(10 * (100 / CostTable::COST_SAVINGS_PERCENT))
+    }
+
+    pub(super) fn new(clock_floor: Duration) -> Self {
         Self {
-            phase: Phase::Warming,
-            schedule: warm_up(),
-            next: 0,
-            samples: HashMap::new(),
-            gpu_spent: Duration::ZERO,
+            clock_floor: clock_floor.max(Duration::from_nanos(1)),
+            phase: Phase::Clearing(ClearingState::Warming),
         }
     }
 
     pub(super) fn next_frame(&self) -> Option<ProbeFrame> {
-        self.schedule.get(self.next).copied()
+        match &self.phase {
+            Phase::Clearing(_) => Some(ProbeFrame::clear()),
+            Phase::Warming { schedule, next, .. } => schedule
+                .get(*next)
+                .copied()
+                .map(|frame| ProbeFrame::pair(frame, ProbeSize::initial_for(frame.pair.scene()))),
+            Phase::Sizing { active, .. } => {
+                Some(ProbeFrame::pair(active.representative, active.current_size))
+            }
+            Phase::Measuring(measuring) => match measuring.schedule.get(measuring.next).copied()? {
+                MeasureStep::Clear => Some(ProbeFrame::clear()),
+                MeasureStep::Pair(frame) => {
+                    let size = measuring.sizes.get(&frame.pair.scene()).copied()?;
+                    Some(ProbeFrame::pair(frame, size))
+                }
+            },
+            Phase::Done => None,
+        }
     }
 
     pub(super) fn record(
         &mut self,
-        time: Duration,
-        building: Duration,
+        timing: FrameTiming,
     ) -> Result<Option<CostTable>, ProbeFailure> {
-        let Some(frame) = self.next_frame() else {
-            return Ok(None);
-        };
-        if time.is_zero() {
-            return Err(ProbeFailure::ZeroFrameTime);
-        }
-        self.next += 1;
-        self.gpu_spent += time;
-        let samples = self.samples.entry((frame.pair, frame.side)).or_default();
-        samples.push(time);
-        if building > COMPILE_BUDGET {
-            return Err(ProbeFailure::CompileBudget { spent: building });
-        }
-        let over_budget = self.gpu_spent > GPU_BUDGET;
-        let slow_frame = time > GPU_BUDGET / MEASURED_ROUNDS;
-        let finished_schedule = self.next == self.schedule.len();
-        match self.phase {
-            Phase::Warming => {
-                if over_budget {
-                    return Err(ProbeFailure::GpuBudget {
-                        spent: self.gpu_spent,
-                    });
-                }
-                if slow_frame {
-                    return Err(ProbeFailure::FrameBeyondRoundBudget { spent: time });
-                }
-                if finished_schedule {
-                    self.measure().map(|()| None)
-                } else {
-                    Ok(None)
-                }
-            }
-            Phase::Measuring(_) => {
-                if self.completed_rounds() == 0 {
-                    if over_budget {
-                        return Err(ProbeFailure::GpuBudget {
-                            spent: self.gpu_spent,
-                        });
-                    }
-                    if slow_frame {
-                        return Err(ProbeFailure::FrameBeyondRoundBudget { spent: time });
+        match &mut self.phase {
+            Phase::Clearing(state) => {
+                match *state {
+                    ClearingState::Warming => *state = ClearingState::FirstSample,
+                    ClearingState::FirstSample => *state = ClearingState::SecondSample(timing.gpu),
+                    ClearingState::SecondSample(first) => {
+                        self.phase = Phase::Warming {
+                            clear_time: first.min(timing.gpu),
+                            schedule: warm_up(),
+                            next: 0,
+                            fastest: HashMap::new(),
+                        };
                     }
                 }
-                if over_budget || slow_frame || finished_schedule {
-                    self.cost_table().map(Some)
-                } else {
-                    Ok(None)
-                }
+                Ok(None)
             }
+            Phase::Warming {
+                clear_time,
+                schedule,
+                next,
+                fastest,
+            } => {
+                let Some(&frame) = schedule.get(*next) else {
+                    return Ok(None);
+                };
+                *next += 1;
+                let scene = frame.pair.scene();
+                let should_replace = fastest
+                    .get(&scene)
+                    .is_none_or(|&(_, best)| timing.gpu < best);
+                if should_replace {
+                    fastest.extend([(scene, (frame, timing.gpu))]);
+                }
+                if *next == schedule.len() {
+                    let clear_time = *clear_time;
+                    let fastest = mem::take(fastest);
+                    self.finish_warming(clear_time, &fastest)?;
+                }
+                Ok(None)
+            }
+            Phase::Sizing {
+                target_time,
+                sizes,
+                queue,
+                active,
+            } => {
+                if let Some(chosen) = step_sizing(active, timing, *target_time)? {
+                    sizes.extend([(active.scene, chosen)]);
+                    if let Some(next_workload) = queue.pop_front() {
+                        *active = next_workload;
+                    } else {
+                        let target_time = *target_time;
+                        let sizes = mem::take(sizes);
+                        self.phase = start_measuring(target_time, sizes);
+                    }
+                }
+                Ok(None)
+            }
+            Phase::Measuring(measuring) => {
+                let table = measuring.record(timing)?;
+                if table.is_some() {
+                    self.phase = Phase::Done;
+                }
+                Ok(table)
+            }
+            Phase::Done => Ok(None),
         }
     }
 
-    pub(super) const fn size(&self) -> ProbeSize {
-        match self.phase {
-            Phase::Warming => ProbeSize::WARMING,
-            Phase::Measuring(size) => size,
+    fn finish_warming(
+        &mut self,
+        clear_time: Duration,
+        fastest: &HashMap<ProbeScene, (PairFrame, Duration)>,
+    ) -> Result<(), ProbeFailure> {
+        let target_time = clear_time.saturating_mul(2).max(self.clock_floor);
+        let mut sizes = HashMap::new();
+        let mut queue = VecDeque::new();
+        for scene in all_probe_scenes() {
+            let &(representative, warm_time) =
+                fastest.get(&scene).ok_or(ProbeFailure::MissingSamples)?;
+            let initial = ProbeSize::initial_for(scene);
+            sizes.extend([(scene, initial)]);
+            if warm_time < target_time
+                && let Some(next_size) = initial.grown()
+            {
+                queue.push_back(SizingWorkload {
+                    scene,
+                    representative,
+                    current_size: next_size,
+                    peak_size: initial,
+                    peak_time: warm_time,
+                    rechecking: false,
+                });
+            }
         }
-    }
-
-    fn measure(&mut self) -> Result<(), ProbeFailure> {
-        let schedule: Vec<_> = (0..MEASURED_ROUNDS).flat_map(|_round| round()).collect();
-        let left = GPU_BUDGET
-            .checked_sub(self.gpu_spent)
-            .ok_or(ProbeFailure::GpuBudget {
-                spent: self.gpu_spent,
-            })?;
-        let warmed = |frame: &ProbeFrame| {
-            (self.samples.get(&(frame.pair, frame.side)))
-                .and_then(|samples| samples.last().copied())
-                .ok_or(ProbeFailure::MissingSamples)
-        };
-        let rounds = (schedule.iter()).try_fold(
-            PredictedProbeTime {
-                classes_at_warming: Duration::ZERO,
-                staircases_per_layer: Duration::ZERO,
-                slowest_class_at_warming: Duration::ZERO,
-                slowest_staircase_per_layer: Duration::ZERO,
+        self.phase = match queue.pop_front() {
+            Some(active) => Phase::Sizing {
+                target_time,
+                sizes,
+                queue,
+                active,
             },
-            |so_far, frame| {
-                let time = warmed(frame)?;
-                Ok::<_, ProbeFailure>(match frame.pair {
-                    ProbePair::Drawing { .. } => PredictedProbeTime {
-                        classes_at_warming: so_far.classes_at_warming + time,
-                        slowest_class_at_warming: so_far.slowest_class_at_warming.max(time),
-                        ..so_far
-                    },
-                    ProbePair::Switching { .. } => PredictedProbeTime {
-                        staircases_per_layer: so_far.staircases_per_layer + time,
-                        slowest_staircase_per_layer: so_far.slowest_staircase_per_layer.max(time),
-                        ..so_far
-                    },
-                })
-            },
-        )?;
-        let one_round = PredictedProbeTime {
-            classes_at_warming: rounds.classes_at_warming / MEASURED_ROUNDS,
-            staircases_per_layer: rounds.staircases_per_layer / MEASURED_ROUNDS,
-            ..rounds
+            None => start_measuring(target_time, sizes),
         };
-        let frame_budget = left / u32::try_from(Self::frames_per_round())?;
-        let fitted = match ProbeSize::within(left, frame_budget, rounds)? {
-            fit @ (ProbeFit::Size(_) | ProbeFit::SingleFrameExceedsBudget) => fit,
-            ProbeFit::StaircasesExceedBudget | ProbeFit::ClassesExceedBudget => {
-                ProbeSize::within(left, frame_budget, one_round)?
-            }
-        };
-        let size = match fitted {
-            ProbeFit::Size(size) => size,
-            ProbeFit::StaircasesExceedBudget => {
-                return Err(ProbeFailure::RoundBeyondBudget {
-                    staircases: one_round.staircases_per_layer,
-                    left,
-                });
-            }
-            ProbeFit::ClassesExceedBudget => {
-                return Err(ProbeFailure::ClassesBeyondBudget {
-                    classes: one_round.classes_at_warming,
-                    staircases: one_round.staircases_per_layer,
-                    left,
-                });
-            }
-            ProbeFit::SingleFrameExceedsBudget => {
-                return Err(ProbeFailure::FrameBeyondBudget {
-                    slowest_class: rounds.slowest_class_at_warming,
-                    slowest_staircase: rounds.slowest_staircase_per_layer,
-                    frame_budget,
-                });
-            }
-        };
-        self.phase = Phase::Measuring(size);
-        self.schedule = schedule;
-        self.next = 0;
-        self.samples.clear();
         Ok(())
-    }
-
-    fn frames_per_round() -> usize {
-        round().count()
-    }
-
-    fn completed_rounds(&self) -> usize {
-        self.next / Self::frames_per_round()
-    }
-
-    fn mean_of(&self, pair: ProbePair, side: Side) -> Result<Duration, ProbeFailure> {
-        let kept = self.completed_rounds() * 2;
-        let samples = self
-            .samples
-            .get(&(pair, side))
-            .map_or(&[][..], Vec::as_slice);
-        mean(&samples[..kept.min(samples.len())])?.ok_or(ProbeFailure::MissingSamples)
-    }
-
-    fn cost_table(&self) -> Result<CostTable, ProbeFailure> {
-        let size = self.size();
-        let probe_pixels = NonZeroU64::try_from(size.class_pixels())?;
-        let mut table = CostTable::new(probe_pixels);
-        let mut full_by_class: HashMap<MenuGroup, Vec<Duration>> = HashMap::new();
-        for pair in ProbePair::every() {
-            if let ProbePair::Drawing { group, class } = pair {
-                table.set_drawing(group, class, self.mean_of(pair, Side::Split)?);
-                let full = self.mean_of(pair, Side::Full)?;
-                full_by_class.entry(class).or_default().push(full);
-            }
-        }
-        for (class, times) in &full_by_class {
-            let full = mean(times)?.ok_or(ProbeFailure::MissingSamples)?;
-            table.set_drawing(MenuGroup::Full, *class, full);
-        }
-        let class_pixels = i128::from(size.staircase_class_pixels());
-        let switches = i128::from(size.staircase_switches().max(1));
-        for pair in ProbePair::every() {
-            let ProbePair::Switching { group } = pair else {
-                continue;
-            };
-            let drawn = |by: MenuGroup| {
-                table
-                    .drawing_of(by, group)
-                    .ok_or(ProbeFailure::MissingSamples)
-            };
-            let pixel_delta = class_pixels
-                * (nanos(drawn(group)?)? - nanos(drawn(MenuGroup::Full)?)?)
-                / i128::from(probe_pixels.get());
-            let alternating = nanos(self.mean_of(pair, Side::Split)?)?;
-            let together = nanos(self.mean_of(pair, Side::Full)?)?;
-            let per_switch = ((alternating - together - pixel_delta) / switches).max(0);
-            table.set_switching(group, Duration::from_nanos(u64::try_from(per_switch)?));
-        }
-        Ok(table)
     }
 }
 

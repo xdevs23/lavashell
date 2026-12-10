@@ -6,8 +6,6 @@ use std::collections::HashMap;
 use std::num::NonZeroU64;
 use std::time::Duration;
 
-const PERCENT_OF_THE_COST_A_SWITCH_HAS_TO_SAVE: u128 = 5;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CostTable {
     probe_pixels: NonZeroU64,
@@ -16,6 +14,8 @@ pub struct CostTable {
 }
 
 impl CostTable {
+    pub const COST_SAVINGS_PERCENT: u128 = 5;
+
     #[must_use]
     pub fn new(probe_pixels: NonZeroU64) -> Self {
         Self {
@@ -142,7 +142,7 @@ impl CostTable {
                 (cost, members.iter().count(), members)
             })
             .min_by_key(|&(cost, members, _)| (cost, members))?;
-        let kept = 100 - PERCENT_OF_THE_COST_A_SWITCH_HAS_TO_SAVE;
+        let kept = 100 - Self::COST_SAVINGS_PERCENT;
         let saves_enough = best_cost < current_cost && best_cost * 100 <= current_cost * kept;
         if !saves_enough {
             return None;

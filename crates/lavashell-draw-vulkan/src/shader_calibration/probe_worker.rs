@@ -12,8 +12,9 @@ use lavashell_actor::{Actor, Closed, Flow, Merge, MergeEffect, Sender};
 use lavashell_draw::{DrawError, ExecutionPlan};
 use lavashell_draw_gpu::CostTable;
 use lavashell_draw_shaders::Partition;
+use lavashell_error_chain::message_chain;
 use lavashell_vulkan::{Commands, Device, GraphicsPipeline, Image, ImageDescription, RenderTarget};
-use probing::{COMPILE_BUDGET, GPU_BUDGET, MEASURED_ROUNDS, ProbeFrame, Probing};
+use probing::{FrameTiming, ProbeFrame, Probing};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::num::TryFromIntError;
@@ -47,43 +48,6 @@ pub(crate) enum ProbeReply {
 pub(crate) enum ProbeFailure {
     #[error("a probe frame cannot be drawn")]
     Draw(#[from] DrawError),
-    #[error(
-        "building the probe pipelines took {spent:?}, beyond the {COMPILE_BUDGET:?} a calibration may spend"
-    )]
-    CompileBudget { spent: Duration },
-    #[error(
-        "the GPU spent {spent:?} on probes before one measured round finished, beyond the {GPU_BUDGET:?} a calibration may spend"
-    )]
-    GpuBudget { spent: Duration },
-    #[error(
-        "a single probe frame took the GPU {spent:?}, beyond the {round_budget:?} budget of one measured round",
-        round_budget = GPU_BUDGET / MEASURED_ROUNDS
-    )]
-    FrameBeyondRoundBudget { spent: Duration },
-    #[error(
-        "the slowest probe frame ({slowest_class:?} for a warm-up class, {slowest_staircase:?} for one staircase layer) cannot fit within the {frame_budget:?} per-frame budget"
-    )]
-    FrameBeyondBudget {
-        slowest_class: Duration,
-        slowest_staircase: Duration,
-        frame_budget: Duration,
-    },
-    #[error(
-        "one measured round would take the GPU {staircases:?} on its staircases alone, where \
-         {left:?} of the {GPU_BUDGET:?} a calibration may spend are left"
-    )]
-    RoundBeyondBudget {
-        staircases: Duration,
-        left: Duration,
-    },
-    #[error(
-        "one measured round would take the GPU {classes:?} on warm-up classes plus {staircases:?} on staircases, where even the smallest probe squares exceed the {left:?} left of {GPU_BUDGET:?}"
-    )]
-    ClassesBeyondBudget {
-        classes: Duration,
-        staircases: Duration,
-        left: Duration,
-    },
     #[error("the device times its frames but reported no time for a probe frame")]
     MissingTiming,
     #[error(
@@ -108,7 +72,7 @@ const PROBE_RESTING: vk::ImageLayout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL
 struct ProbeSession {
     probing: Probing,
     target: RenderTarget,
-    plans: HashMap<(ProbeScene, ProbeSize), ExecutionPlan>,
+    plans: HashMap<ProbeScene, (ProbeSize, ExecutionPlan)>,
 }
 
 pub(crate) struct ProbeWorker {
@@ -158,11 +122,38 @@ fn probe_target(device: &Arc<Device>) -> Result<RenderTarget, VulkanDrawError> {
     Ok(target)
 }
 
+fn clock_floor(device: &Arc<Device>) -> Result<Duration, ProbeFailure> {
+    let min_ticks = Probing::clock_floor_ticks()?;
+    let nanosecond_floor = Duration::from_nanos(min_ticks);
+    match device.timestamp_clock() {
+        Ok(clock) => match clock.duration_of_ticks(min_ticks) {
+            Ok(duration) => Ok(duration.max(nanosecond_floor)),
+            Err(failure) => {
+                log::info!(
+                    "the draw backend uses nanosecond timing resolution for shader calibration, \
+                     since the GPU timestamp period cannot be scaled: {}",
+                    message_chain(&failure)
+                );
+                Ok(nanosecond_floor)
+            }
+        },
+        Err(failure) => {
+            log::info!(
+                "the draw backend calibrates its shader groups with submission wall times, since \
+                 GPU timestamps are unavailable: {}",
+                message_chain(&failure)
+            );
+            Ok(nanosecond_floor)
+        }
+    }
+}
+
 impl ProbeSession {
-    fn new(device: &Arc<Device>) -> Result<Self, DrawError> {
+    fn new(device: &Arc<Device>) -> Result<Self, ProbeFailure> {
+        let clock_floor = clock_floor(device)?;
         Ok(Self {
-            probing: Probing::new(),
-            target: probe_target(device)?,
+            probing: Probing::new(clock_floor),
+            target: probe_target(device).map_err(DrawError::from)?,
             plans: HashMap::new(),
         })
     }
@@ -171,23 +162,36 @@ impl ProbeSession {
         &mut self,
         backend: &mut VulkanDrawBackend,
         frame: ProbeFrame,
-    ) -> Result<Duration, ProbeFailure> {
+    ) -> Result<FrameTiming, ProbeFailure> {
         backend.route_by(Arc::new(frame.partition()));
-        let size = self.probing.size();
-        let plan = match self.plans.entry((frame.scene(), size)) {
-            Entry::Occupied(planned) => planned.into_mut(),
-            Entry::Vacant(missing) => missing.insert(frame.scene().plan(size)?),
+        let scene = frame.scene();
+        let size = frame.size();
+        let plan = match self.plans.entry(scene) {
+            Entry::Occupied(existing) if existing.get().0 == size => &existing.into_mut().1,
+            Entry::Occupied(mut existing) => {
+                *existing.get_mut() = (size, scene.plan(size)?);
+                &existing.into_mut().1
+            }
+            Entry::Vacant(missing) => &missing.insert((size, scene.plan(size)?)).1,
         };
         let drawn = backend.draw_frame(&mut self.target, plan, FrameCompletion::Awaited)?;
+        let wall = drawn.submitted_until_finished;
         match drawn.completed.timings {
             Ok(timings) => (timings.finished.iter())
                 .filter(|finished| finished.frame == timings.drawn)
                 .flat_map(|finished| &finished.passes)
                 .find(|pass| pass.label == PROBE_FRAME)
-                .map(|pass| pass.elapsed)
+                .map(|pass| FrameTiming {
+                    gpu: pass.elapsed,
+                    wall,
+                })
                 .ok_or(ProbeFailure::MissingTiming),
             Err(_untimed_frames_take_the_time_from_submission_until_finished) => {
-                (drawn.submitted_until_finished).ok_or(ProbeFailure::UnawaitedFrame)
+                let elapsed = wall.ok_or(ProbeFailure::UnawaitedFrame)?;
+                Ok(FrameTiming {
+                    gpu: elapsed,
+                    wall: Some(elapsed),
+                })
             }
         }
     }
@@ -223,8 +227,7 @@ impl ProbeWorker {
             return Ok(Flow::Continue);
         };
         let time = session.draw(&mut self.backend, frame)?;
-        let building = self.backend.pipelines().time_spent_building();
-        let Some(table) = session.probing.record(time, building)? else {
+        let Some(table) = session.probing.record(time)? else {
             return Ok(Flow::Continue);
         };
         if let Some(finished) = self.session.take() {

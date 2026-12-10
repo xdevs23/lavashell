@@ -6,6 +6,7 @@ use lavashell_actor::{Receiver, mailbox};
 use lavashell_draw::{BlendMode, ProgramLayer};
 use lavashell_draw_shaders::{BlendRoute, Brushing, ShaderGroup};
 use lavashell_vulkan::PipelineCache;
+use probing::{ProbePair, all_probe_scenes};
 
 #[derive(Debug, thiserror::Error)]
 enum CalibrationTestFailure {
@@ -21,6 +22,8 @@ enum CalibrationTestFailure {
     NoSession,
     #[error("the warm-up ended before the probing measured anything")]
     WarmUpEnded,
+    #[error("calibration finished without replying with a cost table")]
+    NoCalibrationReply,
 }
 
 fn started_worker(
@@ -40,26 +43,73 @@ fn no_reply_arrived(replies: &Receiver<ProbeReply>) -> bool {
 }
 
 #[test]
-fn every_frame_of_the_warm_up_draws_on_a_device_and_reports_the_time_it_took()
+fn every_clear_and_warm_up_frame_draws_on_a_device_and_retains_one_plan_per_scene()
 -> Result<(), CalibrationTestFailure> {
     let (mut worker, replies) = started_worker(false)?;
+    let min_ticks = Probing::clock_floor_ticks().map_err(ProbeFailure::from)?;
+    let clock = worker.backend.resources.device.timestamp_clock()?;
+    assert!(clock.duration_of_ticks(min_ticks)? > Duration::ZERO);
+
     let ProbeWorker {
         backend, session, ..
     } = &mut worker;
     let session = session.as_mut().ok_or(CalibrationTestFailure::NoSession)?;
-    while session.probing.size() == ProbeSize::WARMING {
+    let mut clear_frames = 0_usize;
+    while session
+        .probing
+        .next_frame()
+        .is_some_and(|frame| frame.scene() == ProbeScene::Clear)
+    {
         let frame = (session.probing.next_frame()).ok_or(CalibrationTestFailure::WarmUpEnded)?;
-        let time = session.draw(backend, frame)?;
-        assert!(time > Duration::ZERO);
-        let frame_time_inside_any_budget = Duration::from_nanos(1);
-        let building_time_is_not_the_subject = Duration::ZERO;
-        let warming = (session.probing).record(
-            frame_time_inside_any_budget,
-            building_time_is_not_the_subject,
-        )?;
-        assert!(warming.is_none());
+        let timing = session.draw(backend, frame)?;
+        assert!(timing.wall.is_some());
+        let recorded = session.probing.record(FrameTiming {
+            gpu: Duration::from_micros(10),
+            wall: timing.wall,
+        })?;
+        assert!(recorded.is_none());
+        clear_frames += 1;
     }
+    assert_eq!(clear_frames, 3);
+
+    let warm_up_frames = ProbePair::every().count() * 2;
+    for _ in 0..warm_up_frames {
+        let frame = (session.probing.next_frame()).ok_or(CalibrationTestFailure::WarmUpEnded)?;
+        let timing = session.draw(backend, frame)?;
+        assert!(timing.gpu > Duration::ZERO);
+        let recorded = session.probing.record(FrameTiming {
+            gpu: Duration::from_micros(10),
+            wall: timing.wall,
+        })?;
+        assert!(recorded.is_none());
+    }
+
+    let grown_frame = (session.probing.next_frame()).ok_or(CalibrationTestFailure::WarmUpEnded)?;
+    assert_ne!(
+        grown_frame.size(),
+        ProbeSize::initial_for(grown_frame.scene())
+    );
+    assert!(session.draw(backend, grown_frame)?.gpu > Duration::ZERO);
+    let distinct_scenes = 1 + all_probe_scenes().count();
+    assert_eq!(session.plans.len(), distinct_scenes);
     assert!(no_reply_arrived(&replies));
+    Ok(())
+}
+
+#[test]
+fn real_device_calibration_completes_and_prices_every_served_class()
+-> Result<(), CalibrationTestFailure> {
+    let (mut worker, replies) = started_worker(false)?;
+    while worker.session.is_some() {
+        assert_eq!(worker.handle(ProbeRequest::Tick)?, Flow::Continue);
+    }
+    let Ok(arrived) = replies.take_arrived() else {
+        return Err(CalibrationTestFailure::NoCalibrationReply);
+    };
+    let Some(ProbeReply::Calibrated(table)) = arrived.into_iter().next() else {
+        return Err(CalibrationTestFailure::NoCalibrationReply);
+    };
+    assert!(table.prices_every_served_class());
     Ok(())
 }
 

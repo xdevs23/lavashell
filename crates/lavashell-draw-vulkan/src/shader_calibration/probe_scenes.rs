@@ -2,18 +2,15 @@
 use lavashell_draw::{
     AffineTransform, CornerRadii, DrawError, ExecutionPlan, FieldArea, FieldMember, FillRule,
     FramePlanner, FrameSession, GradientExtend, GradientKind, GradientSpec, GradientStop,
-    GradientStops, InterpolationSpace, LARGEST_FRAMEBUFFER_PX, LeafDraft, NonNegativeScalar, Paint,
-    PathCommand, PathContour, PathData, PixelExtent, PixelRect, PositiveScalar, RoundedBox,
-    RoundedRect, RoundedShadow, ShadowInterior, TimingLabel, UnionField, UnitInterval, VectorPoint,
+    GradientStops, InterpolationSpace, LeafDraft, NonNegativeScalar, Paint, PathCommand,
+    PathContour, PathData, PixelExtent, PixelRect, PositiveScalar, RoundedBox, RoundedRect,
+    RoundedShadow, ShadowInterior, TimingLabel, UnionField, UnitInterval, VectorPoint,
     WorkingColor,
 };
 use lavashell_draw_shaders::MenuGroup;
-use std::num::TryFromIntError;
 use std::sync::Arc;
-use std::time::Duration;
 
 pub(super) const PROBE_SIDE: u32 = 256;
-pub(super) const SMALLEST_CLASS_SIDE: u32 = 16;
 const STAIRCASE_STEPS: u32 = 64;
 const STAIRCASE_QUAD_SIDE: u32 = 8;
 const STAIRCASE_STRIDE: u32 = 3;
@@ -25,24 +22,9 @@ pub(super) struct ProbeSize {
     pub(super) layers: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct PredictedProbeTime {
-    pub(super) classes_at_warming: Duration,
-    pub(super) staircases_per_layer: Duration,
-    pub(super) slowest_class_at_warming: Duration,
-    pub(super) slowest_staircase_per_layer: Duration,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ProbeFit {
-    Size(ProbeSize),
-    StaircasesExceedBudget,
-    ClassesExceedBudget,
-    SingleFrameExceedsBudget,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum ProbeScene {
+    Clear,
     Class(MenuGroup),
     Staircase(MenuGroup),
 }
@@ -68,6 +50,7 @@ impl ProbeScene {
 
     fn record(self, leaf: &mut LeafDraft, size: ProbeSize) -> Result<(), DrawError> {
         match self {
+            Self::Clear => {}
             Self::Class(class) => {
                 let length = f64::from(size.class_side);
                 let piece = ClassPiece::of(class, length)?;
@@ -97,75 +80,44 @@ impl ProbeScene {
 }
 
 impl ProbeSize {
-    pub(super) const WARMING: Self = Self {
+    pub(super) const INITIAL: Self = Self {
         class_side: 64,
         layers: 1,
     };
 
-    pub(super) const LARGEST: Self = Self {
+    pub(super) const INITIAL_STAIRCASE: Self = Self {
         class_side: PROBE_SIDE,
-        layers: LARGEST_FRAMEBUFFER_PX / PROBE_SIDE,
+        layers: 1,
     };
 
-    pub(super) fn within(
-        budget: Duration,
-        frame_budget: Duration,
-        predicted: PredictedProbeTime,
-    ) -> Result<ProbeFit, TryFromIntError> {
-        let budget = budget.as_nanos();
-        let frame_budget = frame_budget.as_nanos();
-        let classes = predicted.classes_at_warming.as_nanos();
-        let staircases = predicted.staircases_per_layer.as_nanos();
-        let slowest_class = predicted.slowest_class_at_warming.as_nanos();
-        let slowest_staircase = predicted.slowest_staircase_per_layer.as_nanos();
-        let Some(for_classes) = budget.checked_sub(staircases).filter(|left| *left > 0) else {
-            return Ok(ProbeFit::StaircasesExceedBudget);
-        };
-        let warming = u128::from(Self::WARMING.class_pixels());
-        let whole = u128::from(PROBE_SIDE) * u128::from(PROBE_SIDE);
-        let smallest = u128::from(SMALLEST_CLASS_SIDE) * u128::from(SMALLEST_CLASS_SIDE);
-        let in_one_layer = (for_classes * warming).checked_div(classes);
-        let total_affordable = (in_one_layer.filter(|pixels| *pixels < whole)).or_else(|| {
-            (budget * warming * whole).checked_div(classes * whole + staircases * warming)
-        });
-        let class_frame_affordable = (frame_budget * warming).checked_div(slowest_class);
-        let staircase_frame_affordable = frame_budget
-            .checked_div(slowest_staircase)
-            .map(|layers| layers.saturating_mul(whole));
-        let frame_affordable = [class_frame_affordable, staircase_frame_affordable]
-            .into_iter()
-            .flatten()
-            .min();
-        if frame_affordable.is_some_and(|pixels| pixels < smallest) {
-            return Ok(ProbeFit::SingleFrameExceedsBudget);
+    pub(super) const fn initial_for(scene: ProbeScene) -> Self {
+        match scene {
+            ProbeScene::Class(_) => Self::INITIAL,
+            ProbeScene::Clear | ProbeScene::Staircase(_) => Self::INITIAL_STAIRCASE,
         }
-        if total_affordable.is_some_and(|pixels| pixels < smallest) {
-            return Ok(ProbeFit::ClassesExceedBudget);
-        }
-        let affordable = [total_affordable, frame_affordable]
-            .into_iter()
-            .flatten()
-            .min();
-        Self::fitting(affordable).map(ProbeFit::Size)
     }
 
-    fn fitting(affordable: Option<u128>) -> Result<Self, TryFromIntError> {
-        let largest = Self::LARGEST.class_pixels();
-        let pixels = affordable.map_or(Ok(largest), |pixels| {
-            u64::try_from(pixels.min(u128::from(largest)))
-        })?;
-        let whole = u64::from(PROBE_SIDE) * u64::from(PROBE_SIDE);
-        Ok(if pixels >= whole {
-            Self {
-                class_side: PROBE_SIDE,
-                layers: u32::try_from(pixels / whole)?,
-            }
+    pub(super) const fn grown(self) -> Option<Self> {
+        if self.class_side < PROBE_SIDE {
+            let widened = self.class_side.saturating_mul(2);
+            let class_side = if widened < PROBE_SIDE {
+                widened
+            } else {
+                PROBE_SIDE
+            };
+            Some(Self {
+                class_side,
+                layers: self.layers,
+            })
         } else {
-            Self {
-                class_side: u32::try_from(pixels.isqrt())?,
-                layers: 1,
+            match self.layers.checked_mul(2) {
+                Some(layers) => Some(Self {
+                    class_side: PROBE_SIDE,
+                    layers,
+                }),
+                None => None,
             }
-        })
+        }
     }
 
     pub(super) fn class_pixels(self) -> u64 {

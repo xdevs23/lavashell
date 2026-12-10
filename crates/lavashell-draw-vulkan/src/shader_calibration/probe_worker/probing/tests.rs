@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::*;
-use crate::shader_calibration::probe_scenes::{PROBE_SIDE, SMALLEST_CLASS_SIDE};
+mod robustness;
 
-const STAIRCASE_LAYER: Duration = Duration::from_millis(1);
+use super::*;
+use crate::shader_calibration::probe_scenes::PROBE_SIDE;
+use std::collections::HashSet;
 
 #[derive(Debug, thiserror::Error)]
 enum ProbingTestFailure {
@@ -14,328 +15,25 @@ enum ProbingTestFailure {
     MissingEntry(MenuGroup),
 }
 
-fn split_once_full_twice_as_long(frame: ProbeFrame, size: ProbeSize) -> Duration {
-    let split = Duration::from_nanos(size.class_pixels());
-    let alternating = STAIRCASE_LAYER * size.layers;
-    match (frame.pair, frame.side) {
-        (ProbePair::Drawing { .. }, Side::Split) => split,
-        (ProbePair::Drawing { .. }, Side::Full) => split * 2,
-        (ProbePair::Switching { .. }, Side::Split) => alternating * 2,
-        (ProbePair::Switching { .. }, Side::Full) => alternating,
-    }
+fn gpu_only(gpu: Duration) -> FrameTiming {
+    FrameTiming { gpu, wall: None }
 }
 
 fn fed(
     probing: &mut Probing,
-    drawn_in: impl Fn(ProbeFrame, ProbeSize) -> Duration,
+    mut drawn_in: impl FnMut(ProbeFrame, bool) -> FrameTiming,
 ) -> Result<CostTable, ProbingTestFailure> {
     while let Some(frame) = probing.next_frame() {
-        if let Some(table) = probing.record(drawn_in(frame, probing.size()), Duration::ZERO)? {
+        let measuring = matches!(probing.phase, Phase::Measuring(_));
+        if let Some(table) = probing.record(drawn_in(frame, measuring))? {
             return Ok(table);
         }
     }
     Err(ProbingTestFailure::NoTable)
 }
 
-fn warm_up_and_frame_budget(
-    probing: &mut Probing,
-    drawn_in: impl Fn(ProbeFrame, ProbeSize) -> Duration,
-) -> Result<Duration, ProbingTestFailure> {
-    while probing.size() == ProbeSize::WARMING {
-        let Some(frame) = probing.next_frame() else {
-            return Err(ProbingTestFailure::NoTable);
-        };
-        let table = probing.record(drawn_in(frame, probing.size()), Duration::ZERO)?;
-        assert!(table.is_none());
-    }
-    let left = GPU_BUDGET
-        .checked_sub(probing.gpu_spent)
-        .ok_or(ProbeFailure::GpuBudget {
-            spent: probing.gpu_spent,
-        })?;
-    let frames_per_round =
-        u32::try_from(Probing::frames_per_round()).map_err(ProbeFailure::from)?;
-    Ok(left / frames_per_round)
-}
-
 #[test]
-fn probing_fed_times_within_its_budget_prices_each_group_on_every_class_it_serves_at_its_split_time_and_every_switch()
--> Result<(), ProbingTestFailure> {
-    let mut probing = Probing::new();
-    let table = fed(&mut probing, split_once_full_twice_as_long)?;
-    let split = Duration::from_nanos(probing.size().class_pixels());
-    for pair in ProbePair::every() {
-        match pair {
-            ProbePair::Drawing {
-                group: MenuGroup::Full,
-                class,
-            } => assert_eq!(table.drawing_of(MenuGroup::Full, class), Some(split * 2)),
-            ProbePair::Drawing { group, class } => {
-                assert_eq!(table.drawing_of(group, class), Some(split), "{pair:?}");
-                assert_eq!(table.drawing_of(MenuGroup::Full, class), Some(split * 2));
-            }
-            ProbePair::Switching { group } => {
-                assert!(table.switching_of(group).is_some(), "{pair:?}");
-            }
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn a_measured_frame_that_overruns_the_gpu_budget_before_the_first_round_ends_stops_the_probing() {
-    let mut probing = Probing::new();
-    let fed = fed(&mut probing, |frame, size| match size {
-        ProbeSize::WARMING => split_once_full_twice_as_long(frame, size),
-        ProbeSize { .. } => GPU_BUDGET,
-    });
-    assert!(
-        matches!(fed, Err(ProbingTestFailure::Probe(ProbeFailure::GpuBudget { spent })) if spent > GPU_BUDGET),
-        "{fed:?}"
-    );
-}
-
-#[test]
-fn a_warm_up_frame_beyond_one_round_budget_stops_the_probing() {
-    let mut probing = Probing::new();
-    let over = GPU_BUDGET / MEASURED_ROUNDS + Duration::from_millis(1);
-    let recorded = probing.record(over, Duration::ZERO);
-    assert!(
-        matches!(recorded, Err(ProbeFailure::FrameBeyondRoundBudget { spent }) if spent == over),
-        "{recorded:?}"
-    );
-    assert!(probing.next < warm_up().len());
-}
-
-#[test]
-fn warm_up_frames_that_overrun_the_gpu_budget_stop_before_warm_up_ends() {
-    let mut probing = Probing::new();
-    let chunk = GPU_BUDGET / 5;
-    let fed = fed(&mut probing, |_, _| chunk);
-    assert!(
-        matches!(fed, Err(ProbingTestFailure::Probe(ProbeFailure::GpuBudget { spent })) if spent > GPU_BUDGET),
-        "{fed:?}"
-    );
-    assert_eq!(probing.size(), ProbeSize::WARMING);
-    assert!(probing.next < warm_up().len());
-}
-
-#[test]
-fn a_measured_frame_beyond_one_round_budget_stops_the_probing() {
-    let mut probing = Probing::new();
-    let over = GPU_BUDGET / MEASURED_ROUNDS + Duration::from_millis(1);
-    let fed = fed(&mut probing, |frame, size| match size {
-        ProbeSize::WARMING => split_once_full_twice_as_long(frame, size),
-        ProbeSize { .. } => over,
-    });
-    assert!(
-        matches!(fed, Err(ProbingTestFailure::Probe(ProbeFailure::FrameBeyondRoundBudget { spent })) if spent == over),
-        "{fed:?}"
-    );
-    assert_ne!(probing.size(), ProbeSize::WARMING);
-}
-
-#[test]
-fn a_compile_budget_overrun_is_not_masked_by_a_slow_frame_or_gpu_budget() {
-    let mut probing = Probing::new();
-    let recorded = probing.record(GPU_BUDGET * 2, COMPILE_BUDGET + Duration::from_millis(1));
-    assert!(
-        matches!(recorded, Err(ProbeFailure::CompileBudget { .. })),
-        "{recorded:?}"
-    );
-}
-
-#[test]
-fn a_single_slow_class_during_warm_up_bounds_the_measured_probe_size()
--> Result<(), ProbingTestFailure> {
-    let mut probing = Probing::new();
-    let slow_warming_ns = 4_000_000u64;
-    let time_of = |frame: ProbeFrame, size: ProbeSize| match frame.pair {
-        ProbePair::Drawing {
-            class: MenuGroup::Full,
-            ..
-        } => Duration::from_nanos(
-            slow_warming_ns * size.class_pixels() / ProbeSize::WARMING.class_pixels(),
-        ),
-        ProbePair::Drawing { .. } => Duration::from_micros(10),
-        ProbePair::Switching { .. } => Duration::from_micros(10) * size.layers,
-    };
-    let frame_budget = warm_up_and_frame_budget(&mut probing, time_of)?;
-    let table = fed(&mut probing, time_of)?;
-    let size = probing.size();
-    assert_eq!(size.layers, 1);
-    assert!(size.class_side < PROBE_SIDE);
-    let full_time = table
-        .drawing_of(MenuGroup::Full, MenuGroup::Full)
-        .ok_or(ProbingTestFailure::MissingEntry(MenuGroup::Full))?;
-    assert!(full_time <= frame_budget);
-    let one_wider = ProbeSize {
-        class_side: size.class_side + 1,
-        ..size
-    };
-    let wider_time = Duration::from_nanos(
-        slow_warming_ns * one_wider.class_pixels() / ProbeSize::WARMING.class_pixels(),
-    );
-    assert!(wider_time > frame_budget);
-    Ok(())
-}
-
-#[test]
-fn a_single_slow_staircase_during_warm_up_bounds_the_measured_layers()
--> Result<(), ProbingTestFailure> {
-    let mut probing = Probing::new();
-    let slow_staircase = Duration::from_millis(2);
-    let time_of = |frame: ProbeFrame, size: ProbeSize| match (frame.pair, frame.side) {
-        (
-            ProbePair::Switching {
-                group: MenuGroup::Rects,
-            },
-            Side::Split,
-        ) => slow_staircase * size.layers,
-        (
-            ProbePair::Switching {
-                group: MenuGroup::Rects,
-            },
-            Side::Full,
-        ) => (slow_staircase / 2) * size.layers,
-        (ProbePair::Switching { .. }, _) => Duration::from_micros(10) * size.layers,
-        (ProbePair::Drawing { .. }, _) => Duration::from_micros(10),
-    };
-    let frame_budget = warm_up_and_frame_budget(&mut probing, time_of)?;
-    let table = fed(&mut probing, time_of)?;
-    let switching = table
-        .switching_of(MenuGroup::Rects)
-        .ok_or(ProbingTestFailure::MissingEntry(MenuGroup::Rects))?;
-    assert!(switching > Duration::ZERO);
-    let size = probing.size();
-    assert_eq!(size.class_side, PROBE_SIDE);
-    assert_eq!(size.layers, 2);
-    assert!(slow_staircase * size.layers <= frame_budget);
-    assert!(slow_staircase * (size.layers + 1) > frame_budget);
-    Ok(())
-}
-
-#[test]
-fn a_single_staircase_slower_than_the_frame_budget_during_warm_up_stops_the_probing() {
-    let mut probing = Probing::new();
-    let staircase = Duration::from_millis(10);
-    let other = Duration::from_micros(1);
-    let fed = fed(&mut probing, |frame, size| match frame.pair {
-        ProbePair::Switching {
-            group: MenuGroup::Rects,
-        } => staircase * size.layers,
-        ProbePair::Switching { .. } => other * size.layers,
-        ProbePair::Drawing { .. } => other,
-    });
-    assert!(
-        matches!(
-            fed,
-            Err(ProbingTestFailure::Probe(ProbeFailure::FrameBeyondBudget {
-                slowest_staircase,
-                frame_budget,
-                ..
-            })) if slowest_staircase == staircase && slowest_staircase > frame_budget
-        ),
-        "{fed:?}"
-    );
-    assert_eq!(probing.size(), ProbeSize::WARMING);
-}
-
-#[test]
-fn a_single_class_too_slow_for_the_smallest_side_during_warm_up_stops_the_probing()
--> Result<(), ProbingTestFailure> {
-    let mut probing = Probing::new();
-    let slow_class_ns = 100_000_000u64;
-    let slow_class = Duration::from_nanos(slow_class_ns);
-    let other = Duration::from_micros(1);
-    let fed = fed(&mut probing, |frame, size| match frame.pair {
-        ProbePair::Drawing {
-            class: MenuGroup::Full,
-            ..
-        } => Duration::from_nanos(
-            slow_class_ns * size.class_pixels() / ProbeSize::WARMING.class_pixels(),
-        ),
-        ProbePair::Drawing { .. } => other,
-        ProbePair::Switching { .. } => other * size.layers,
-    });
-    let smallest_to_warming = u32::try_from(
-        ProbeSize::WARMING.class_pixels()
-            / (u64::from(SMALLEST_CLASS_SIDE) * u64::from(SMALLEST_CLASS_SIDE)),
-    )
-    .map_err(ProbeFailure::from)?;
-    assert!(
-        matches!(
-            fed,
-            Err(ProbingTestFailure::Probe(ProbeFailure::FrameBeyondBudget {
-                slowest_class,
-                frame_budget,
-                ..
-            })) if slowest_class == slow_class && frame_budget < slow_class / smallest_to_warming
-        ),
-        "{fed:?}"
-    );
-    assert_eq!(probing.size(), ProbeSize::WARMING);
-    Ok(())
-}
-
-#[test]
-fn a_warm_up_that_hits_the_total_budget_for_three_rounds_at_the_smallest_side_falls_back_to_one_round()
--> Result<(), ProbingTestFailure> {
-    let mut probing = Probing::new();
-    let class_at_warming_ns = 13_000_000u64;
-    let switching = Duration::from_micros(10);
-    let table = fed(&mut probing, |frame, size| match frame.pair {
-        ProbePair::Drawing { .. } => Duration::from_nanos(
-            class_at_warming_ns * size.class_pixels() / ProbeSize::WARMING.class_pixels(),
-        ),
-        ProbePair::Switching { .. } => switching * size.layers,
-    })?;
-    assert!(
-        table
-            .drawing_of(MenuGroup::Full, MenuGroup::Full)
-            .ok_or(ProbingTestFailure::MissingEntry(MenuGroup::Full))?
-            > Duration::ZERO
-    );
-    assert_eq!(probing.size().layers, 1);
-    assert_eq!(probing.completed_rounds(), 1);
-    Ok(())
-}
-
-#[test]
-fn a_warm_up_that_leaves_less_budget_than_one_round_of_staircases_takes_stops_the_probing() {
-    let mut probing = Probing::new();
-    let staircase = GPU_BUDGET / 24;
-    let fed = fed(&mut probing, |frame, _| match frame.pair {
-        ProbePair::Drawing { .. } => Duration::from_micros(1),
-        ProbePair::Switching { .. } => staircase,
-    });
-    let one_round: Duration = round()
-        .filter(|frame| matches!(frame.pair, ProbePair::Switching { .. }))
-        .map(|_| staircase)
-        .sum();
-    assert!(
-        matches!(fed, Err(ProbingTestFailure::Probe(ProbeFailure::RoundBeyondBudget { staircases, .. })) if staircases == one_round),
-        "{fed:?}"
-    );
-    assert_eq!(probing.size(), ProbeSize::WARMING);
-}
-
-#[test]
-fn pipelines_that_took_longer_to_build_than_the_compile_budget_stop_the_probing() {
-    let mut probing = Probing::new();
-    let recorded = probing.record(
-        Duration::from_micros(1),
-        COMPILE_BUDGET + Duration::from_millis(1),
-    );
-    assert!(
-        matches!(recorded, Err(ProbeFailure::CompileBudget { .. })),
-        "{recorded:?}"
-    );
-}
-
-#[test]
-fn a_round_holds_thirty_two_drawing_pairs_and_ten_switching_pairs_each_drawn_split_full_full_split()
-{
+fn schedule_starts_with_three_clear_frames_and_abba_quads_cover_all_forty_two_pairs() {
     let pairs: Vec<_> = ProbePair::every().collect();
     let drawing = (pairs.iter())
         .filter(|pair| matches!(pair, ProbePair::Drawing { .. }))
@@ -344,37 +42,350 @@ fn a_round_holds_thirty_two_drawing_pairs_and_ten_switching_pairs_each_drawn_spl
         (drawing, pairs.len() - drawing),
         (1 + 2 + 2 + 2 + 4 + 4 + 3 + 3 + 4 + 6 + 1, 10)
     );
-    let sides: Vec<_> = round().take(4).map(|frame| frame.side).collect();
+    let round = round_schedule(true, [pairs[0]]);
+    assert_eq!(round[0], MeasureStep::Clear);
+    let sides: Vec<_> = round[1..]
+        .iter()
+        .filter_map(|step| match step {
+            MeasureStep::Clear => None,
+            MeasureStep::Pair(frame) => Some(frame.side),
+        })
+        .collect();
     assert_eq!(sides, [Side::Split, Side::Full, Side::Full, Side::Split]);
-    assert_eq!(round().count(), 4 * pairs.len());
-}
 
-#[test]
-fn a_warm_up_frame_reported_to_take_no_time_stops_the_probing() {
-    let mut probing = Probing::new();
-    let recorded = probing.record(Duration::ZERO, Duration::ZERO);
-    assert!(
-        matches!(recorded, Err(ProbeFailure::ZeroFrameTime)),
-        "{recorded:?}"
+    let mut probing = Probing::new(Duration::from_micros(2));
+    for _ in 0..3 {
+        assert_eq!(
+            probing.next_frame().map(ProbeFrame::scene),
+            Some(ProbeScene::Clear)
+        );
+        assert!(matches!(
+            probing.record(gpu_only(Duration::from_micros(50))),
+            Ok(None)
+        ));
+    }
+    assert_ne!(
+        probing.next_frame().map(ProbeFrame::scene),
+        Some(ProbeScene::Clear)
     );
-    assert_eq!(probing.next, 0);
-    assert!(probing.samples.is_empty());
-    assert_eq!(probing.gpu_spent, Duration::ZERO);
 }
 
 #[test]
-fn a_measured_frame_reported_to_take_no_time_stops_the_probing() {
-    let mut probing = Probing::new();
-    let fed = fed(&mut probing, |frame, size| match size {
-        ProbeSize::WARMING => split_once_full_twice_as_long(frame, size),
-        ProbeSize { .. } => Duration::ZERO,
+fn slow_gpu_keeps_every_workload_at_initial_size_and_never_aborts_on_time()
+-> Result<(), ProbingTestFailure> {
+    let mut probing = Probing::new(Duration::from_micros(10));
+    let mut seen_sizes: HashMap<ProbeScene, HashSet<ProbeSize>> = HashMap::new();
+    let table = fed(&mut probing, |frame, _measuring| {
+        seen_sizes
+            .entry(frame.scene())
+            .or_default()
+            .extend([frame.size()]);
+        gpu_only(match frame.kind {
+            FrameKind::Clear => Duration::from_millis(50),
+            FrameKind::Pair(PairFrame {
+                pair: ProbePair::Drawing { .. },
+                side: Side::Split,
+            }) => Duration::from_millis(200),
+            FrameKind::Pair(PairFrame {
+                pair: ProbePair::Drawing { .. },
+                side: Side::Full,
+            }) => Duration::from_millis(400),
+            FrameKind::Pair(PairFrame {
+                pair: ProbePair::Switching { .. },
+                side: Side::Split,
+            }) => Duration::from_millis(600),
+            FrameKind::Pair(PairFrame {
+                pair: ProbePair::Switching { .. },
+                side: Side::Full,
+            }) => Duration::from_millis(300),
+        })
+    })?;
+    assert!(table.prices_every_served_class());
+    assert_eq!(
+        table.probe_pixels().get(),
+        ProbeSize::INITIAL.class_pixels()
+    );
+    for class in MenuGroup::ALL {
+        assert_eq!(
+            seen_sizes.get(&ProbeScene::Class(class)),
+            Some(&HashSet::from([ProbeSize::INITIAL]))
+        );
+        if class != MenuGroup::Full {
+            assert_eq!(
+                seen_sizes.get(&ProbeScene::Staircase(class)),
+                Some(&HashSet::from([ProbeSize::INITIAL_STAIRCASE]))
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn fast_workloads_step_up_incrementally_above_clear_overhead() -> Result<(), ProbingTestFailure> {
+    let clear_time = Duration::from_micros(100);
+    let mut probing = Probing::new(Duration::from_micros(2));
+    let mut rects_steps = Vec::new();
+    let table = fed(&mut probing, |frame, _measuring| {
+        if frame.scene() == ProbeScene::Class(MenuGroup::Rects)
+            && !rects_steps.contains(&frame.size())
+        {
+            rects_steps.push(frame.size());
+        }
+        gpu_only(match frame.kind {
+            FrameKind::Clear => clear_time,
+            FrameKind::Pair(PairFrame {
+                pair: ProbePair::Drawing { .. },
+                side,
+            }) => {
+                let per_pixel = match side {
+                    Side::Split => 1,
+                    Side::Full => 2,
+                };
+                clear_time + Duration::from_nanos(frame.size().class_pixels() * per_pixel)
+            }
+            FrameKind::Pair(PairFrame {
+                pair: ProbePair::Switching { .. },
+                side,
+            }) => {
+                let per_layer = match side {
+                    Side::Split => Duration::from_micros(60),
+                    Side::Full => Duration::from_micros(30),
+                };
+                clear_time + per_layer * frame.size().layers
+            }
+        })
+    })?;
+    assert!(table.prices_every_served_class());
+    assert_eq!(
+        rects_steps,
+        [
+            ProbeSize {
+                class_side: 64,
+                layers: 1,
+            },
+            ProbeSize {
+                class_side: 128,
+                layers: 1,
+            },
+            ProbeSize {
+                class_side: PROBE_SIDE,
+                layers: 1,
+            },
+            ProbeSize {
+                class_side: PROBE_SIDE,
+                layers: 2,
+            },
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn clock_floor_drives_growth_when_clear_overhead_is_small() -> Result<(), ProbingTestFailure> {
+    let clock_floor = Duration::from_micros(200);
+    let mut probing = Probing::new(clock_floor);
+    let mut rects_measured_size = ProbeSize::INITIAL;
+    let table = fed(&mut probing, |frame, measuring| {
+        gpu_only(match frame.kind {
+            FrameKind::Clear => Duration::from_micros(2),
+            FrameKind::Pair(PairFrame {
+                pair: ProbePair::Drawing { class, .. },
+                ..
+            }) => {
+                if measuring && class == MenuGroup::Rects {
+                    rects_measured_size = frame.size();
+                }
+                Duration::from_nanos(frame.size().class_pixels())
+            }
+            FrameKind::Pair(PairFrame {
+                pair: ProbePair::Switching { .. },
+                ..
+            }) => Duration::from_micros(50) * frame.size().layers,
+        })
+    })?;
+    assert!(table.prices_every_served_class());
+    assert_eq!(
+        rects_measured_size,
+        ProbeSize {
+            class_side: PROBE_SIDE,
+            layers: 4,
+        }
+    );
+    assert!(Duration::from_nanos(rects_measured_size.class_pixels()) >= clock_floor);
+    Ok(())
+}
+
+#[test]
+fn per_class_sizing_subtracts_clear_overhead_for_unbiased_drawing_and_switching_costs()
+-> Result<(), ProbingTestFailure> {
+    let clear_time = Duration::from_micros(100);
+    let switch_cost_ns = 500_u64;
+    let mut probing = Probing::new(Duration::from_micros(2));
+    let mut measured_sizes: HashMap<ProbeScene, HashSet<ProbeSize>> = HashMap::new();
+    let table = fed(&mut probing, |frame, measuring| {
+        if measuring {
+            measured_sizes
+                .entry(frame.scene())
+                .or_default()
+                .extend([frame.size()]);
+        }
+        gpu_only(match frame.kind {
+            FrameKind::Clear => clear_time,
+            FrameKind::Pair(PairFrame {
+                pair: ProbePair::Drawing { class, .. },
+                side,
+            }) => {
+                let ns_per_pixel = match (class, side) {
+                    (MenuGroup::Rects, Side::Split) => 1,
+                    (MenuGroup::Rects, Side::Full) => 3,
+                    (MenuGroup::Full, _) => 100,
+                    (_, Side::Split) => 10,
+                    (_, Side::Full) => 20,
+                };
+                clear_time + Duration::from_nanos(frame.size().class_pixels() * ns_per_pixel)
+            }
+            FrameKind::Pair(PairFrame {
+                pair: ProbePair::Switching { group },
+                side,
+            }) => {
+                let (split_pp, full_pp) = match group {
+                    MenuGroup::Rects => (1_u64, 3_u64),
+                    _ => (10_u64, 20_u64),
+                };
+                let stair_pixels = frame.size().staircase_class_pixels();
+                let switches = frame.size().staircase_switches();
+                match side {
+                    Side::Full => clear_time + Duration::from_nanos(stair_pixels * 2 * full_pp),
+                    Side::Split => {
+                        let work = stair_pixels * (split_pp + full_pp) + switches * switch_cost_ns;
+                        clear_time + Duration::from_nanos(work)
+                    }
+                }
+            }
+        })
+    })?;
+    let rects_size = measured_sizes
+        .get(&ProbeScene::Class(MenuGroup::Rects))
+        .and_then(|set| set.iter().copied().next())
+        .ok_or(ProbingTestFailure::MissingEntry(MenuGroup::Rects))?;
+    let full_size = measured_sizes
+        .get(&ProbeScene::Class(MenuGroup::Full))
+        .and_then(|set| set.iter().copied().next())
+        .ok_or(ProbingTestFailure::MissingEntry(MenuGroup::Full))?;
+    assert_eq!(
+        measured_sizes[&ProbeScene::Class(MenuGroup::Rects)].len(),
+        1
+    );
+    assert_eq!(full_size, ProbeSize::INITIAL);
+    assert!(rects_size.class_pixels() > full_size.class_pixels());
+
+    let probe_pixels = u128::from(table.probe_pixels().get());
+    assert_eq!(
+        table
+            .drawing_of(MenuGroup::Rects, MenuGroup::Rects)
+            .map(|time| time.as_nanos()),
+        Some(probe_pixels)
+    );
+    assert_eq!(
+        table
+            .drawing_of(MenuGroup::Full, MenuGroup::Rects)
+            .map(|time| time.as_nanos()),
+        Some(probe_pixels * 3)
+    );
+    assert_eq!(
+        table
+            .drawing_of(MenuGroup::Full, MenuGroup::Full)
+            .map(|time| time.as_nanos()),
+        Some(probe_pixels * 100)
+    );
+    for group in MenuGroup::ALL {
+        if group != MenuGroup::Full {
+            assert_eq!(
+                table.switching_of(group),
+                Some(Duration::from_nanos(switch_cost_ns)),
+                "{group:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn zero_ns_initial_probe_grows_until_measurable_and_succeeds() -> Result<(), ProbingTestFailure> {
+    let mut probing = Probing::new(Duration::from_micros(20));
+    let table = fed(&mut probing, |frame, _measuring| {
+        gpu_only(match frame.kind {
+            FrameKind::Clear => Duration::ZERO,
+            FrameKind::Pair(PairFrame {
+                pair: ProbePair::Drawing { .. },
+                ..
+            }) => {
+                if frame.size().class_pixels() < u64::from(PROBE_SIDE) * u64::from(PROBE_SIDE) {
+                    Duration::ZERO
+                } else {
+                    Duration::from_nanos(frame.size().class_pixels())
+                }
+            }
+            FrameKind::Pair(PairFrame {
+                pair: ProbePair::Switching { .. },
+                ..
+            }) => {
+                if frame.size().layers < 2 {
+                    Duration::ZERO
+                } else {
+                    Duration::from_micros(20) * frame.size().layers
+                }
+            }
+        })
+    })?;
+    assert!(table.prices_every_served_class());
+    Ok(())
+}
+
+#[test]
+fn stuck_zero_gpu_clock_fails_early_without_exploding_layers() {
+    let mut with_wall = Probing::new(Duration::from_micros(20));
+    let mut max_layers_with_wall = 0_u32;
+    let outcome = fed(&mut with_wall, |frame, _measuring| {
+        max_layers_with_wall = max_layers_with_wall.max(frame.size().layers);
+        FrameTiming {
+            gpu: Duration::ZERO,
+            wall: Some(Duration::from_micros(200)),
+        }
     });
-    assert!(
-        matches!(
-            fed,
-            Err(ProbingTestFailure::Probe(ProbeFailure::ZeroFrameTime))
-        ),
-        "{fed:?}"
-    );
-    assert_ne!(probing.size(), ProbeSize::WARMING);
+    assert!(matches!(
+        outcome,
+        Err(ProbingTestFailure::Probe(ProbeFailure::ZeroFrameTime))
+    ));
+    assert_eq!(max_layers_with_wall, 1);
+
+    let mut without_wall = Probing::new(Duration::from_micros(20));
+    let mut max_layers_without_wall = 0_u32;
+    let outcome = fed(&mut without_wall, |frame, _measuring| {
+        max_layers_without_wall = max_layers_without_wall.max(frame.size().layers);
+        gpu_only(Duration::ZERO)
+    });
+    assert!(matches!(
+        outcome,
+        Err(ProbingTestFailure::Probe(ProbeFailure::ZeroFrameTime))
+    ));
+    assert!(max_layers_without_wall <= 2, "{max_layers_without_wall}");
+}
+
+#[test]
+fn measured_pair_frame_reporting_zero_time_stops_with_zero_frame_time() {
+    let mut probing = Probing::new(Duration::from_micros(2));
+    let outcome = fed(&mut probing, |frame, measuring| {
+        if measuring && frame.scene() != ProbeScene::Clear {
+            return gpu_only(Duration::ZERO);
+        }
+        gpu_only(match frame.kind {
+            FrameKind::Clear => Duration::from_micros(10),
+            FrameKind::Pair(_) => Duration::from_micros(50),
+        })
+    });
+    assert!(matches!(
+        outcome,
+        Err(ProbingTestFailure::Probe(ProbeFailure::ZeroFrameTime))
+    ));
 }

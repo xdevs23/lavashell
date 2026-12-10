@@ -27,7 +27,6 @@ pub(crate) use shapes::{
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PipelineKey {
@@ -48,7 +47,6 @@ pub(crate) struct Pipelines {
     external: ExternalLayouts,
     registered: HashMap<ProgramId, Arc<ValidatedProgram>>,
     modules: HashMap<ShaderProgram, ProgramModules>,
-    building: Duration,
     built: HashMap<PipelineKey, Arc<GraphicsPipeline>>,
 }
 
@@ -196,7 +194,6 @@ impl Pipelines {
             registered,
             modules: HashMap::new(),
             built: HashMap::new(),
-            building: Duration::ZERO,
         }
     }
 
@@ -214,9 +211,7 @@ impl Pipelines {
     ) -> Result<(), DrawError> {
         for key in keys {
             if !self.built.contains_key(&key) {
-                let started = Instant::now();
                 let pipeline = self.build(key)?;
-                self.building += started.elapsed();
                 drop(self.built.insert(key, pipeline));
             }
         }
@@ -230,10 +225,6 @@ impl Pipelines {
         (keys.into_iter())
             .filter_map(|key| Some((key, Arc::clone(self.built.get(&key)?))))
             .collect()
-    }
-
-    pub(crate) const fn time_spent_building(&self) -> Duration {
-        self.building
     }
 
     pub(crate) fn is_built(&self, key: PipelineKey) -> bool {

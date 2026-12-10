@@ -211,7 +211,10 @@ impl CalibrationState {
         let changed = !replies.is_empty();
         for reply in replies {
             match reply {
-                ProbeReply::Calibrated(measured) => costs = Some(measured),
+                ProbeReply::Calibrated(measured) => {
+                    link.keep_built_pipelines();
+                    costs = Some(measured);
+                }
                 ProbeReply::Prebuilt {
                     partition: cheaper,
                     pipelines: prebuilt,

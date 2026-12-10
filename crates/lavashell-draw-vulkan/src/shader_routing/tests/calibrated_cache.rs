@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::super::*;
+use super::smaller_groups_much_faster;
+use crate::pipelines::{PipelineKey, Pipelines};
+use crate::shader_calibration::{CalibrationKey, ProbeReply};
+use crate::test_device::{DeviceTestFailure, open_test_device};
+use lavashell_actor::mailbox;
+use lavashell_draw::{BlendMode, ProgramLayer};
+use lavashell_draw_shaders::{BlendRoute, Brushing, ShaderGroup};
+use lavashell_vulkan::{MeasuredShaderCalibration, PipelineCache, ShaderProbes};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+#[test]
+fn calibrated_reply_merges_probe_pipelines_into_the_renderer_cache() -> Result<(), DeviceTestFailure>
+{
+    let device = open_test_device()?;
+    let renderer_cache = PipelineCache::new(&device, None)?;
+    let mut pipelines = Pipelines::new(&renderer_cache, &ProgramLayer::default())?;
+    let copied = renderer_cache.copied()?;
+    let mut probe_pipelines = pipelines.sharing_shapes(copied.cache());
+    let key = PipelineKey::Draw(
+        Brushing::Shape,
+        BlendRoute::SingleSource(BlendMode::SrcOver),
+        ShaderGroup::full(),
+        TargetFormat::Rgba8Srgb,
+    );
+    probe_pipelines.prepare([key])?;
+    let built_by_worker = copied.cache().pipelines_built();
+    assert_ne!(built_by_worker, 0);
+    assert_eq!(renderer_cache.pipelines_built(), 0);
+
+    let key = CalibrationKey::of(&device.physical_device().properties());
+    let measured = MeasuredShaderCalibration::default();
+    let store = CalibrationStore::new(key, measured.clone());
+    let mut routing = ShaderRouting::calibrating(store, None, ShaderProbes::Allowed);
+    let (requests_tx, requests_rx) = mailbox();
+    let (replies_tx, replies_rx) = mailbox();
+    let probe_link = ProbeLink {
+        cancelled: Arc::new(AtomicBool::new(false)),
+        built_pipelines: copied,
+        requests: Some(requests_tx),
+        replies: replies_rx,
+        handle: None,
+    };
+    let calibration = (routing.calibration.as_mut())
+        .ok_or(DeviceTestFailure::Missing("calibrating shader routing"))?;
+    calibration.state = CalibrationState::Probing(probe_link);
+
+    let costs = smaller_groups_much_faster()?;
+    let Ok(()) = replies_tx.push(ProbeReply::Calibrated(costs)) else {
+        return Err(DeviceTestFailure::Missing("open reply mailbox"));
+    };
+
+    routing.start_frame(&mut pipelines);
+
+    assert_eq!(renderer_cache.pipelines_built(), built_by_worker);
+    assert!(matches!(
+        routing
+            .calibration
+            .as_ref()
+            .map(|calibration| &calibration.state),
+        Some(CalibrationState::Calibrated { .. })
+    ));
+    assert!(measured.take().is_some());
+    assert!(requests_rx.take_arrived().is_ok());
+    Ok(())
+}
