@@ -123,14 +123,9 @@ fn primitives_strictly_inside_a_rounded_clips_inscribed_band_drop_the_clip()
     })?;
     assert_eq!(
         packed.groups(),
-        [
-            MenuGroup::Rects.group(),
-            MenuGroup::Curves.group(),
-            MenuGroup::RectGradients.group(),
-            MenuGroup::Gradients.group(),
-        ]
+        [MenuGroup::Rects.group(), MenuGroup::RectGradients.group()]
     );
-    assert_eq!(packed.clips, [[0; 4]; 11]);
+    assert_eq!(packed.clips, [[0; 4]; 3]);
     Ok(())
 }
 

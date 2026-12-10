@@ -79,6 +79,14 @@ pub struct DecodeConstants {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct AxisRrectRecord {
+    pub bounds: [f32; 4],
+    pub top_radii: [f32; 4],
+    pub bottom_radii: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct CountedRecordHeader {
     pub bounds: [f32; 4],
     pub count: [u32; 4],

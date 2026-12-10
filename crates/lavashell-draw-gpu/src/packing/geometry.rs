@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod quads;
+
+use super::axis_rrect::{AxisPackOutcome, AxisPieceDomain, AxisPlacementDependence};
 use super::needs::PieceNeeds;
 use super::outlines::PackedClip;
 use super::runs::{PieceSource, RunPiece};
@@ -10,16 +13,14 @@ use crate::steps::{ImageTexture, PassClear, PassStart, Step};
 use crate::word_space::{narrow_to_f32, rect_edges};
 use lavashell_draw::{
     AffineTransform, Brush, DeviceProgramRead, ExecutionPlan, GeometryPass, Paint, PixelRect,
-    PrimitiveOp, PrimitivePaint, PrimitiveShape, RoundedRectShape, ShadowInterior, ShapeId,
-    TargetStart, UnitInterval,
+    PrimitiveOp, PrimitivePaint, PrimitiveShape, ShadowInterior, ShapeId, TargetStart,
+    UnitInterval,
 };
 use lavashell_draw_shaders::records::{InstanceRecord, Words};
 use lavashell_draw_shaders::shader_codes::{BrushKind, ShaderCode, ShapeKind};
 use lavashell_draw_shaders::{Coverage, ShaderFeature};
-use std::f64::consts::FRAC_1_SQRT_2;
+pub(super) use quads::{covered_hole, edge_quads, instance_quads, rect_area};
 use std::ops::Range;
-
-const INSET_OF_THE_ARC_MIDPOINT_PER_RADIUS: f64 = 1.0 - FRAC_1_SQRT_2;
 
 #[derive(Clone, Debug)]
 pub(super) struct OpPiece<Sampling> {
@@ -30,6 +31,17 @@ pub(super) struct OpPiece<Sampling> {
     pub(super) image: Option<ImageTexture<Sampling>>,
     pub(super) instances: Range<u32>,
     pub(super) needs: PieceNeeds,
+    pub(super) axis_placement: AxisPlacementDependence,
+}
+
+impl<Sampling> OpPiece<Sampling> {
+    pub(super) const fn with_axis_placement(
+        mut self,
+        axis_placement: AxisPlacementDependence,
+    ) -> Self {
+        self.axis_placement = axis_placement;
+        self
+    }
 }
 
 pub(super) struct InstanceTemplate<Sampling> {
@@ -132,7 +144,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         };
         let clip = self.clip_within(op.clip(), quad)?;
         let clip_holes = self.clip_cutout_holes(op.clip()).to_vec();
-        match op.shape() {
+        let axis_outcome = match op.shape() {
             PrimitiveShape::Shadow { caster, params }
                 if params.interior() == ShadowInterior::Cut =>
             {
@@ -144,13 +156,31 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 {
                     return Ok(pieces);
                 }
+                AxisPackOutcome::Ineligible
             }
-            PrimitiveShape::RoundedRect(shape)
-                if clip_holes.is_empty() && !matches!(op.paint(), PrimitivePaint::Program(_)) =>
-            {
-                return self.rounded_rect_pieces(op, *shape, quad, clip);
-            }
-            _ => {}
+            _ => self.try_axis_shape_pieces(
+                op,
+                AxisPieceDomain {
+                    quad,
+                    clip,
+                    clip_holes: &clip_holes,
+                },
+            )?,
+        };
+        let fallback_dependence = match axis_outcome {
+            AxisPackOutcome::Packed(pieces) => return Ok(pieces),
+            AxisPackOutcome::BlockedByCurvedClips => AxisPlacementDependence::BlockedByCurvedClips,
+            AxisPackOutcome::Ineligible => AxisPlacementDependence::None,
+        };
+        if let PrimitiveShape::RoundedRect(shape) = op.shape()
+            && clip_holes.is_empty()
+            && !matches!(op.paint(), PrimitivePaint::Program(_))
+        {
+            return Ok(self
+                .rounded_rect_pieces(op, *shape, quad, clip)?
+                .into_iter()
+                .map(|piece| piece.with_axis_placement(fallback_dependence))
+                .collect());
         }
         let shape_hole = shape_hole_id(op.shape())
             .map(|id| self.outline(id))
@@ -205,6 +235,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 &quads,
                 template.needs.and(shape_needs),
             )?
+            .map(|piece| piece.with_axis_placement(fallback_dependence))
             .into_iter()
             .collect())
     }
@@ -294,6 +325,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             image,
             instances,
             needs,
+            axis_placement: AxisPlacementDependence::None,
         }))
     }
 
@@ -412,10 +444,6 @@ fn piece_source<Sampling>(
     }
 }
 
-pub(super) fn rect_area(rect: PixelRect) -> f64 {
-    rect.width() * rect.height()
-}
-
 fn shape_hole_id(shape: &PrimitiveShape) -> Option<ShapeId> {
     match shape {
         PrimitiveShape::Band { inner, .. } => Some(*inner),
@@ -425,67 +453,6 @@ fn shape_hole_id(shape: &PrimitiveShape) -> Option<ShapeId> {
         | PrimitiveShape::Shadow { .. }
         | PrimitiveShape::Glyphs(_) => None,
     }
-}
-
-pub(super) fn instance_quads(
-    quad: PixelRect,
-    shape_hole: Option<PixelRect>,
-    clip_holes: &[PixelRect],
-) -> Vec<PixelRect> {
-    let hole = (shape_hole.into_iter().chain(clip_holes.iter().copied()))
-        .filter_map(|hole| hole.intersect(quad))
-        .max_by(|a, b| rect_area(*a).total_cmp(&rect_area(*b)));
-    match hole {
-        Some(hole) => edge_quads(quad, hole),
-        None => vec![quad],
-    }
-}
-
-pub(super) fn covered_hole(inner: &RoundedRectShape) -> Option<PixelRect> {
-    let [m0, m1, m2, m3, m4, m5] = inner.transform().matrix();
-    if m1 != 0.0 || m2 != 0.0 {
-        return None;
-    }
-    let rect = inner.rect();
-    let radii = inner.radii().clockwise_from_top_left();
-    let inset = |largest_radius: f64, scale: f64| {
-        largest_radius * scale.abs() * INSET_OF_THE_ARC_MIDPOINT_PER_RADIUS + 1.0
-    };
-    let reach_x = inset(
-        radii.iter().map(|radius| radius.x()).fold(0.0, f64::max),
-        m0,
-    );
-    let reach_y = inset(
-        radii.iter().map(|radius| radius.y()).fold(0.0, f64::max),
-        m3,
-    );
-    let [x0, x1] = [m0 * rect.min_x() + m4, m0 * rect.max_x() + m4];
-    let [y0, y1] = [m3 * rect.min_y() + m5, m3 * rect.max_y() + m5];
-    let hole = PixelRect::from_edges(
-        x0.min(x1) + reach_x,
-        y0.min(y1) + reach_y,
-        x0.max(x1) - reach_x,
-        y0.max(y1) - reach_y,
-    );
-    Some(hole.ok()?.covered_pixels())
-}
-
-pub(super) fn edge_quads(quad: PixelRect, hole: PixelRect) -> Vec<PixelRect> {
-    let (left, right) = ([quad.min_x(), hole.min_x()], [hole.max_x(), quad.max_x()]);
-    let (above, below) = ([quad.min_y(), hole.min_y()], [hole.max_y(), quad.max_y()]);
-    let (across, beside) = ([quad.min_x(), quad.max_x()], [hole.min_y(), hole.max_y()]);
-    [
-        (across, above),
-        (across, below),
-        (left, beside),
-        (right, beside),
-    ]
-    .into_iter()
-    .filter_map(|([min_x, max_x], [min_y, max_y])| {
-        PixelRect::from_edges(min_x, min_y, max_x, max_y).ok()
-    })
-    .filter(|edge| !edge.is_empty())
-    .collect()
 }
 
 #[cfg(test)]

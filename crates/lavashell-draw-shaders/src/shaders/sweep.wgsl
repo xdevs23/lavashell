@@ -429,7 +429,7 @@ fn single_edge_covered_area(region: Region, domain: vec4<f32>, winding_left: i32
     return outside_area + select(span_width * (high - low) - left_area, left_area, hold_left);
 }
 
-fn covered_area(regions: Regions, pixel: vec4<f32>) -> f32 {
+fn sweep_covered_area(regions: Regions, pixel: vec4<f32>) -> f32 {
     var domain = pixel;
     let count = region_count(regions);
     for (var index = 0u; index < count; index++) {

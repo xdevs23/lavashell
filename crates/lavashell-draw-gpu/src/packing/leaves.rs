@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::axis_rrect::AxisPlacementDependence;
 use super::geometry::OpPiece;
 use super::leaf_inputs::LeafInput;
 use super::range::{HEADER_RECORDS, RangePack, stage_words};
@@ -157,6 +158,21 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let mut mapped = [None; HEADER_RECORDS];
         for (op_index, (old_op, new_op)) in packed.ops.iter().zip(ops).enumerate() {
             if !old_op.same_without_placement(new_op) {
+                return None;
+            }
+            let axis_compatible =
+                packed.pieces[op_index]
+                    .iter()
+                    .all(|piece| match piece.axis_placement {
+                        AxisPlacementDependence::None => true,
+                        AxisPlacementDependence::RequiresNoCurvedClips => {
+                            self.placement_has_no_curved_clips(new_op.placement())
+                        }
+                        AxisPlacementDependence::BlockedByCurvedClips => {
+                            !self.placement_has_no_curved_clips(new_op.placement())
+                        }
+                    });
+            if !axis_compatible {
                 return None;
             }
             if matches!(old_op.shape(), PrimitiveShape::Path(_))

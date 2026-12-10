@@ -247,7 +247,7 @@ fn clipped_domain(clips: vec4<u32>, bounds: vec4<f32>, origin: vec2<f32>) -> vec
 }
 
 fn shape_domain(shape: vec4<u32>, origin: vec2<f32>) -> vec4<f32> {
-    if (shape.x == SHAPE_RECT) {
+    if (shape.x == SHAPE_RECT || shape.x == SHAPE_AXIS_ROUNDED_RECT || shape.x == SHAPE_AXIS_BAND) {
         return outline_bounds(shape.y, origin);
     }
     return vec4<f32>(0.0, 0.0, 1.0, 1.0);

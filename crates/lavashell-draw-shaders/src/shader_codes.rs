@@ -25,6 +25,9 @@ enum_with_values! {
         Glyph,
         Field,
         Cutout,
+        AxisRoundedRect,
+        AxisBand,
+        AxisCutout,
     }
 
     const ALL;
@@ -187,6 +190,9 @@ impl ShaderCode for ShapeKind {
             Self::Rect => 6,
             Self::Field => 7,
             Self::Cutout => 8,
+            Self::AxisRoundedRect => 9,
+            Self::AxisBand => 10,
+            Self::AxisCutout => 11,
         }
     }
 }

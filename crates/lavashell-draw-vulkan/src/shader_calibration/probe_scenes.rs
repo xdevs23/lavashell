@@ -258,7 +258,7 @@ impl ClassPiece {
             ))
         };
         match self.class {
-            MenuGroup::Rects => leaf.fill_rounded_rect(RoundedRect::sharp(rect), translucent()),
+            MenuGroup::Rects => leaf.fill_rounded_rect(rounded, translucent()),
             MenuGroup::PureShadows => {
                 let shadow = RoundedShadow {
                     caster: rounded,
@@ -269,7 +269,7 @@ impl ClassPiece {
                 leaf.transformed(tilted()?, |inside| inside.rounded_shadow(shadow));
             }
             MenuGroup::RectGradients => {
-                leaf.fill_rounded_rect(RoundedRect::sharp(rect), self.gradient.clone());
+                leaf.fill_rounded_rect(rounded, self.gradient.clone());
             }
             MenuGroup::Curves => {
                 leaf.transformed(tilted()?, |inside| {

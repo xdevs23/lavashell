@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod axis_rrect;
 mod field_tiles;
 mod fields;
 mod geometry;

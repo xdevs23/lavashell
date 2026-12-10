@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Packing;
+use super::axis_rrect::AxisPlacementDependence;
 use super::geometry::{InstanceTemplate, OpPiece};
 use super::needs::PieceNeeds;
 use crate::error::{CountedValue, GpuDrawError};
@@ -185,6 +186,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             image: draw.image.clone(),
             instances: pending.first_instance..end_instance,
             needs: draw.needs,
+            axis_placement: AxisPlacementDependence::None,
         });
         Ok(())
     }
@@ -227,6 +229,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             image: draw.image.clone(),
             instances,
             needs: draw.needs.and(PieceNeeds::regions(ShaderFeature::Paths, 1)),
+            axis_placement: AxisPlacementDependence::None,
         });
         Ok(())
     }

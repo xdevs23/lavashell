@@ -51,6 +51,10 @@ const SLICES: &[Slice] = &[
         source: include_str!("shaders/regions.wgsl"),
     },
     Slice {
+        included: always,
+        source: include_str!("shaders/axis_rrect.wgsl"),
+    },
+    Slice {
         included: with_edges,
         source: include_str!("shaders/sweep.wgsl"),
     },
@@ -164,10 +168,31 @@ const DISPATCHES: &[Dispatch] = &[
         fallback: "return convex_region(area.y, outside, origin);",
     },
     Dispatch {
-        included: |features| !features.contains(Edges),
+        included: always,
         signature: "fn covered_area(regions: Regions, domain: vec4<f32>) -> f32",
         prologue: &[],
-        arms: &[],
+        arms: &[
+            Arm {
+                needs: &[],
+                guard: "regions.shape.x == SHAPE_AXIS_ROUNDED_RECT",
+                body: "return axis_rrect_area(regions.shape.y, regions.origin, domain);",
+            },
+            Arm {
+                needs: &[],
+                guard: "regions.shape.x == SHAPE_AXIS_BAND",
+                body: "return axis_band_area(regions.shape.y, regions.shape.z, regions.origin, domain);",
+            },
+            Arm {
+                needs: &[],
+                guard: "regions.shape.x == SHAPE_AXIS_CUTOUT",
+                body: "return axis_cutout_area(regions.shape.z, regions.origin, domain);",
+            },
+            Arm {
+                needs: &[Edges],
+                guard: "",
+                body: "return sweep_covered_area(regions, domain);",
+            },
+        ],
         fallback: "return domain_area(domain);",
     },
     Dispatch {
@@ -313,6 +338,10 @@ impl fmt::Display for ComposedDispatch<'_> {
         }
         let present = |arm: &&Arm| arm.needs.iter().all(|&need| self.features.contains(need));
         for Arm { guard, body, .. } in arms.iter().filter(present) {
+            if guard.is_empty() {
+                writeln!(formatter, "    {body}\n}}")?;
+                return Ok(());
+            }
             writeln!(formatter, "    if ({guard}) {{\n        {body}\n    }}")?;
         }
         writeln!(formatter, "    {fallback}\n}}")

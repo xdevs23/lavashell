@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::axis_rrect::PackedAxisRrect;
 use super::outlines::{ClipLists, PackedOutline};
 use crate::error::{CountedValue, GpuDrawError};
 use crate::staged_bytes::{SpaceWrite, StagedBytes};
@@ -15,6 +16,7 @@ pub(crate) struct RangePack {
     pub(super) words: WordSpace,
     pub(super) instances: Vec<InstanceRecord>,
     pub(super) outline_at: HashMap<ShapeId, PackedOutline>,
+    pub(super) axis_rrect_at: HashMap<ShapeId, PackedAxisRrect>,
     pub(super) clips_at: HashMap<ClipStack, ClipLists>,
     pub(super) filtered_clips_at: HashMap<Vec<u32>, u32>,
     pub(super) placement_at: HashMap<Placement, u32>,
@@ -29,6 +31,7 @@ impl RangePack {
         self.words.restart(block * BLOCK_WORDS);
         self.instances.clear();
         self.outline_at.clear();
+        self.axis_rrect_at.clear();
         self.clips_at.clear();
         self.filtered_clips_at.clear();
         self.placement_at.clear();

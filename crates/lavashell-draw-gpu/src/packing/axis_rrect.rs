@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::Packing;
+use super::geometry::{OpPiece, covered_hole, instance_quads};
+use super::needs::PieceNeeds;
+use super::outlines::PackedClip;
+use crate::error::GpuDrawError;
+use crate::frame_inputs::ExternalSamplingKey;
+use crate::word_space::{narrow_to_f32, rect_edges};
+use lavashell_draw::{
+    DrawError, PixelRect, Placement, PrimitiveOp, PrimitiveShape, RoundedRectShape, ShapeId,
+};
+use lavashell_draw_shaders::records::{AxisRrectRecord, Words};
+use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum AxisPlacementDependence {
+    #[default]
+    None,
+    RequiresNoCurvedClips,
+    BlockedByCurvedClips,
+}
+
+pub(super) enum AxisPackOutcome<Sampling> {
+    Packed(Vec<OpPiece<Sampling>>),
+    BlockedByCurvedClips,
+    Ineligible,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct AxisPieceDomain<'clip> {
+    pub(super) quad: PixelRect,
+    pub(super) clip: PackedClip,
+    pub(super) clip_holes: &'clip [PixelRect],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PackedAxisRrect {
+    pub(super) at: u32,
+    pub(super) is_sharp: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct AxisRrectGeometry {
+    bounds: [f64; 4],
+    corners: [[f64; 2]; 4],
+}
+
+impl AxisRrectGeometry {
+    pub(super) fn of(shape: &RoundedRectShape) -> Option<Self> {
+        let transform = shape.transform();
+        if !transform.is_axis_aligned() {
+            return None;
+        }
+        let bounds = rect_edges(shape.bounds());
+        let matrix = transform.matrix();
+        let (m0, m3) = (matrix[0], matrix[3]);
+        let (scale_x, scale_y) = (m0.abs(), m3.abs());
+        let [
+            mut top_left,
+            mut top_right,
+            mut bottom_right,
+            mut bottom_left,
+        ] = (shape.radii().clockwise_from_top_left()).map(|radius| {
+            if radius.is_round() {
+                [radius.x() * scale_x, radius.y() * scale_y]
+            } else {
+                [0.0, 0.0]
+            }
+        });
+        if m0 < 0.0 {
+            std::mem::swap(&mut top_left, &mut top_right);
+            std::mem::swap(&mut bottom_left, &mut bottom_right);
+        }
+        if m3 < 0.0 {
+            std::mem::swap(&mut top_left, &mut bottom_left);
+            std::mem::swap(&mut top_right, &mut bottom_right);
+        }
+        Some(Self {
+            bounds,
+            corners: [top_left, top_right, bottom_right, bottom_left],
+        })
+    }
+
+    fn from_record(record: AxisRrectRecord) -> Self {
+        let top = record.top_radii.map(f64::from);
+        let bottom = record.bottom_radii.map(f64::from);
+        Self {
+            bounds: record.bounds.map(f64::from),
+            corners: [
+                [top[0], top[1]],
+                [top[2], top[3]],
+                [bottom[0], bottom[1]],
+                [bottom[2], bottom[3]],
+            ],
+        }
+    }
+
+    pub(super) fn contains(&self, inner: &Self) -> bool {
+        let [outer_min_x, outer_min_y, outer_max_x, outer_max_y] = self.bounds;
+        let [inner_min_x, inner_min_y, inner_max_x, inner_max_y] = inner.bounds;
+        if inner_min_x < outer_min_x
+            || inner_min_y < outer_min_y
+            || inner_max_x > outer_max_x
+            || inner_max_y > outer_max_y
+        {
+            return false;
+        }
+        let insets = [
+            [inner_min_x - outer_min_x, inner_min_y - outer_min_y],
+            [outer_max_x - inner_max_x, inner_min_y - outer_min_y],
+            [outer_max_x - inner_max_x, outer_max_y - inner_max_y],
+            [inner_min_x - outer_min_x, outer_max_y - inner_max_y],
+        ];
+        (self.corners.iter().zip(inner.corners.iter()).zip(insets)).all(
+            |((&[outer_rx, outer_ry], &[inner_rx, inner_ry]), [inset_x, inset_y])| {
+                if outer_rx <= 0.0 || outer_ry <= 0.0 || inset_x >= outer_rx || inset_y >= outer_ry
+                {
+                    return true;
+                }
+                let center_x = (outer_rx - inset_x - inner_rx).max(0.0);
+                let center_y = (outer_ry - inset_y - inner_ry).max(0.0);
+                (center_x / outer_rx).hypot(center_y / outer_ry)
+                    + (inner_rx / outer_rx).max(inner_ry / outer_ry)
+                    <= 1.0
+            },
+        )
+    }
+
+    pub(super) fn record(&self) -> Result<Option<(AxisRrectRecord, bool)>, DrawError> {
+        let bounds = narrow_to_f32(self.bounds)?;
+        let width = bounds[2] - bounds[0];
+        let height = bounds[3] - bounds[1];
+        if !(width > 0.0 && height > 0.0) {
+            return Ok(None);
+        }
+        let [top_left, top_right, bottom_right, bottom_left] = self.corners;
+        let top = narrow_to_f32([top_left[0], top_left[1], top_right[0], top_right[1]])?;
+        let bottom = narrow_to_f32([
+            bottom_right[0],
+            bottom_right[1],
+            bottom_left[0],
+            bottom_left[1],
+        ])?;
+        let mut corners = [
+            canonical_f32_corner(top[0], top[1]),
+            canonical_f32_corner(top[2], top[3]),
+            canonical_f32_corner(bottom[0], bottom[1]),
+            canonical_f32_corner(bottom[2], bottom[3]),
+        ];
+        normalize_f32_corners(width, height, &mut corners);
+        let is_sharp = corners.iter().all(|&[rx, ry]| rx == 0.0 && ry == 0.0);
+        let [top_left, top_right, bottom_right, bottom_left] = corners;
+        let record = AxisRrectRecord {
+            bounds,
+            top_radii: [top_left[0], top_left[1], top_right[0], top_right[1]],
+            bottom_radii: [
+                bottom_right[0],
+                bottom_right[1],
+                bottom_left[0],
+                bottom_left[1],
+            ],
+        };
+        Ok(Some((record, is_sharp)))
+    }
+}
+
+fn canonical_f32_corner(rx: f32, ry: f32) -> [f32; 2] {
+    if rx >= f32::MIN_POSITIVE && ry >= f32::MIN_POSITIVE {
+        [rx, ry]
+    } else {
+        [0.0, 0.0]
+    }
+}
+
+fn clamp_pair_sum(first: &mut f32, second: &mut f32, limit: f32) {
+    while *first + *second > limit {
+        if *first >= *second && *first > 0.0 {
+            *first = first.next_down();
+        } else if *second > 0.0 {
+            *second = second.next_down();
+        } else {
+            break;
+        }
+    }
+}
+
+fn normalize_f32_corners(width: f32, height: f32, corners: &mut [[f32; 2]; 4]) {
+    let mut scale = 1.0_f32;
+    for sum in [corners[0][0] + corners[1][0], corners[3][0] + corners[2][0]] {
+        if sum > width {
+            scale = scale.min(width / sum);
+        }
+    }
+    for sum in [corners[0][1] + corners[3][1], corners[1][1] + corners[2][1]] {
+        if sum > height {
+            scale = scale.min(height / sum);
+        }
+    }
+    if scale < 1.0 {
+        for corner in corners.iter_mut() {
+            *corner = canonical_f32_corner(corner[0] * scale, corner[1] * scale);
+        }
+    }
+    let [top_left, top_right, bottom_right, bottom_left] = corners;
+    clamp_pair_sum(&mut top_left[0], &mut top_right[0], width);
+    clamp_pair_sum(&mut bottom_left[0], &mut bottom_right[0], width);
+    clamp_pair_sum(&mut top_left[1], &mut bottom_left[1], height);
+    clamp_pair_sum(&mut top_right[1], &mut bottom_right[1], height);
+    for corner in [top_left, top_right, bottom_right, bottom_left] {
+        *corner = canonical_f32_corner(corner[0], corner[1]);
+    }
+}
+
+impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
+    pub(super) fn placement_has_no_curved_clips(&self, placement: Placement) -> bool {
+        placement.clip().is_none_or(|clip| {
+            clip.shape_ids().len() == 0 && self.shapes.outline_clips(clip).is_empty()
+        })
+    }
+
+    pub(super) fn store_axis_rrect(
+        &mut self,
+        id: ShapeId,
+        record: AxisRrectRecord,
+        is_sharp: bool,
+    ) -> Result<PackedAxisRrect, GpuDrawError> {
+        if let Some(packed) = self.range_ref().axis_rrect_at.get(&id) {
+            return Ok(*packed);
+        }
+        let at = self.range().words.push(&record)?;
+        let packed = PackedAxisRrect { at, is_sharp };
+        self.range().axis_rrect_at.extend([(id, packed)]);
+        Ok(packed)
+    }
+
+    pub(super) fn try_axis_shape_pieces(
+        &mut self,
+        op: &PrimitiveOp,
+        domain: AxisPieceDomain<'_>,
+    ) -> Result<AxisPackOutcome<Sampling>, GpuDrawError> {
+        if domain.clip.needs != PieceNeeds::default() {
+            return Ok(AxisPackOutcome::Ineligible);
+        }
+        match op.shape() {
+            PrimitiveShape::RoundedRect(shape_id) => {
+                self.try_axis_rounded_rect_pieces(op, *shape_id, domain)
+            }
+            PrimitiveShape::Band { outer, inner } => {
+                self.try_axis_band_pieces(op, *outer, *inner, domain)
+            }
+            _ => Ok(AxisPackOutcome::Ineligible),
+        }
+    }
+
+    fn try_axis_rounded_rect_pieces(
+        &mut self,
+        op: &PrimitiveOp,
+        shape_id: ShapeId,
+        domain: AxisPieceDomain<'_>,
+    ) -> Result<AxisPackOutcome<Sampling>, GpuDrawError> {
+        let shape = self.shape(shape_id);
+        let Some(geometry) = AxisRrectGeometry::of(&shape) else {
+            return Ok(AxisPackOutcome::Ineligible);
+        };
+        let Some((record, is_sharp)) = geometry.record()? else {
+            return Ok(AxisPackOutcome::Ineligible);
+        };
+        let (kind, dependence) = if is_sharp {
+            (ShapeKind::Rect, AxisPlacementDependence::None)
+        } else if self.placement_has_no_curved_clips(op.placement()) {
+            (
+                ShapeKind::AxisRoundedRect,
+                AxisPlacementDependence::RequiresNoCurvedClips,
+            )
+        } else {
+            return Ok(AxisPackOutcome::BlockedByCurvedClips);
+        };
+        let packed = self.store_axis_rrect(shape_id, record, is_sharp)?;
+        let pieces =
+            self.pack_axis_piece(op, [kind.code(), packed.at, 0, 0], None, domain, dependence)?;
+        Ok(AxisPackOutcome::Packed(pieces))
+    }
+
+    fn try_axis_band_pieces(
+        &mut self,
+        op: &PrimitiveOp,
+        outer_id: ShapeId,
+        inner_id: ShapeId,
+        domain: AxisPieceDomain<'_>,
+    ) -> Result<AxisPackOutcome<Sampling>, GpuDrawError> {
+        let outer = self.shape(outer_id);
+        let inner = self.shape(inner_id);
+        let (Some(outer_geometry), Some(inner_geometry)) =
+            (AxisRrectGeometry::of(&outer), AxisRrectGeometry::of(&inner))
+        else {
+            return Ok(AxisPackOutcome::Ineligible);
+        };
+        if !outer_geometry.contains(&inner_geometry) {
+            return Ok(AxisPackOutcome::Ineligible);
+        }
+        let (Some((outer_record, outer_sharp)), Some((inner_record, inner_sharp))) =
+            (outer_geometry.record()?, inner_geometry.record()?)
+        else {
+            return Ok(AxisPackOutcome::Ineligible);
+        };
+        if !AxisRrectGeometry::from_record(outer_record)
+            .contains(&AxisRrectGeometry::from_record(inner_record))
+        {
+            return Ok(AxisPackOutcome::Ineligible);
+        }
+        if !self.placement_has_no_curved_clips(op.placement()) {
+            return Ok(AxisPackOutcome::BlockedByCurvedClips);
+        }
+        let outer_at = self
+            .store_axis_rrect(outer_id, outer_record, outer_sharp)?
+            .at;
+        let inner_at = self
+            .store_axis_rrect(inner_id, inner_record, inner_sharp)?
+            .at;
+        let pieces = self.pack_axis_piece(
+            op,
+            [ShapeKind::AxisBand.code(), outer_at, inner_at, 0],
+            covered_hole(&inner),
+            domain,
+            AxisPlacementDependence::RequiresNoCurvedClips,
+        )?;
+        Ok(AxisPackOutcome::Packed(pieces))
+    }
+
+    fn pack_axis_piece(
+        &mut self,
+        op: &PrimitiveOp,
+        shape: Words,
+        shape_hole: Option<PixelRect>,
+        domain: AxisPieceDomain<'_>,
+        axis_placement: AxisPlacementDependence,
+    ) -> Result<Vec<OpPiece<Sampling>>, GpuDrawError> {
+        let quads = instance_quads(domain.quad, shape_hole, domain.clip_holes);
+        if quads.is_empty() {
+            return Ok(Vec::new());
+        }
+        let template = self.instance_template(op, domain.clip)?;
+        let piece = self
+            .shape_piece(
+                shape,
+                template.record,
+                None,
+                template.image,
+                &quads,
+                template.needs,
+            )?
+            .map(|piece| piece.with_axis_placement(axis_placement));
+        Ok(piece.into_iter().collect())
+    }
+}
+
+#[cfg(test)]
+mod tests;

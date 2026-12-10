@@ -361,6 +361,46 @@ fn every_menu_partition_draws_the_working_pixels_the_full_group_draws()
 }
 
 #[test]
+fn axis_rrect_band_and_cutout_draw_identical_working_pixels_under_full_and_specialized_partitions()
+-> Result<(), DeviceTestFailure> {
+    let device = open_test_device()?;
+    let cache = PipelineCache::new(&device, None)?;
+    let mut backend = VulkanDrawBackend::new(&cache, &ProgramLayer::default())?;
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(PixelExtent::new(SIDE, SIDE)?);
+    draft.clear(WorkingColor::from_srgb_u8(20, 24, 32, 255));
+    let card = rounded([14.25, 16.5, 80.75, 62.25], 12.0)?;
+    let inner = rounded([19.25, 21.5, 75.75, 57.25], 7.0)?;
+    let pill = rounded([8.5, 66.25, 88.25, 88.75], 11.0)?;
+    let shadow = RoundedShadow {
+        caster: card,
+        sigma: PositiveScalar::new(24.0)?,
+        color: WorkingColor::from_srgb_u8(240, 230, 210, 190),
+        interior: ShadowInterior::Cut,
+    };
+    let shaded = gradient()?;
+    draft.draw(|leaf| {
+        leaf.rounded_shadow(shadow);
+        leaf.fill_rounded_rect(card, solid(60, 150, 220, 220));
+        leaf.fill_band(card, inner, solid(245, 200, 75, 210));
+        leaf.fill_rounded_rect(pill, shaded);
+    });
+    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+    let mut reader = Reader::new(&device)?;
+    let mut target = readable_working_target(&device, &mut reader)?;
+    backend.route_by(Arc::new(Partition::full()));
+    let full = read_working(&mut backend, &mut reader, &mut target, &plan);
+    let checked = full.and_then(|full| {
+        backend.route_by(Arc::new(Partition::specialized()));
+        let specialized = read_working(&mut backend, &mut reader, &mut target, &plan)?;
+        assert_eq!(specialized, full);
+        Ok(())
+    });
+    backend.retire_surface(target.key());
+    checked
+}
+
+#[test]
 fn a_stored_calibration_routes_the_first_frame_by_its_partition_without_probing()
 -> Result<(), DeviceTestFailure> {
     let members = MenuGroups::new([MenuGroup::Rects, MenuGroup::Curves, MenuGroup::Full]);
