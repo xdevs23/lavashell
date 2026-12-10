@@ -2,17 +2,16 @@
 use lavashell_core::prelude::*;
 use lavashell_draw::FrameCache;
 use lavashell_draw_text::Paragraph;
+use std::borrow::Borrow;
+use std::hash::{Hash, Hasher};
 
 #[derive(Default)]
 pub(crate) struct TextCache {
     paragraphs: FrameCache<ParagraphKey, Option<Paragraph>>,
 }
 
-#[derive(PartialEq, Eq, Hash)]
-pub(crate) struct ParagraphKey {
-    text: String,
-    family: String,
-    features: FontFeatures,
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ParagraphStyleKey {
     size: u64,
     weight: FontWeight,
     max_lines: Option<usize>,
@@ -20,8 +19,61 @@ pub(crate) struct ParagraphKey {
     line_height: Option<u64>,
     alignment: TextAlignment,
     layout_direction: LayoutDirection,
-    spans: Vec<TextSpan>,
     width: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ParagraphKeyData<Text, Family, Features, Spans> {
+    text: Text,
+    family: Family,
+    features: Features,
+    spans: Spans,
+    style: ParagraphStyleKey,
+}
+
+type ParagraphKey = ParagraphKeyData<String, String, FontFeatures, Vec<TextSpan>>;
+type ParagraphKeyRef<'a> = ParagraphKeyData<&'a str, &'a str, &'a FontFeatures, &'a [TextSpan]>;
+
+trait ParagraphLookup {
+    fn borrowed(&self) -> ParagraphKeyRef<'_>;
+}
+
+impl ParagraphLookup for ParagraphKey {
+    fn borrowed(&self) -> ParagraphKeyRef<'_> {
+        ParagraphKeyData {
+            text: &self.text,
+            family: &self.family,
+            features: &self.features,
+            spans: &self.spans,
+            style: self.style,
+        }
+    }
+}
+
+impl ParagraphLookup for ParagraphKeyRef<'_> {
+    fn borrowed(&self) -> ParagraphKeyRef<'_> {
+        *self
+    }
+}
+
+impl<'a> Borrow<dyn ParagraphLookup + 'a> for ParagraphKey {
+    fn borrow(&self) -> &(dyn ParagraphLookup + 'a) {
+        self
+    }
+}
+
+impl PartialEq for dyn ParagraphLookup + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.borrowed() == other.borrowed()
+    }
+}
+
+impl Eq for dyn ParagraphLookup + '_ {}
+
+impl Hash for dyn ParagraphLookup + '_ {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.borrowed().hash(state);
+    }
 }
 
 impl TextCache {
@@ -31,17 +83,21 @@ impl TextCache {
 
     pub fn paragraph(
         &mut self,
-        key: ParagraphKey,
+        text: &str,
+        style: &TextStyle<Dp>,
+        width: Dp,
         lay_out: impl FnOnce() -> Option<Paragraph>,
     ) -> Option<&Paragraph> {
+        let parts = ParagraphKeyRef::new(text, style, width);
+        let lookup: &dyn ParagraphLookup = &parts;
         self.paragraphs
-            .get_or_insert_with(key, |_| lay_out())
+            .get_or_insert_by(lookup, || parts.to_owned_key(), lay_out)
             .as_ref()
     }
 }
 
-impl ParagraphKey {
-    pub fn new(text: &str, style: &TextStyle<Dp>, width: Dp) -> Self {
+impl<'a> ParagraphKeyRef<'a> {
+    fn new(text: &'a str, style: &'a TextStyle<Dp>, width: Dp) -> Self {
         let TextStyle {
             size,
             color: _color_leaves_the_layout_unchanged,
@@ -56,18 +112,30 @@ impl ParagraphKey {
             spans,
         } = style;
         Self {
-            text: text.to_owned(),
-            family: family.clone(),
-            features: features.clone(),
-            size: size.get().to_bits(),
-            weight: *weight,
-            max_lines: *max_lines,
-            letter_spacing: letter_spacing.get().to_bits(),
-            line_height: line_height.map(|height| height.get().get().to_bits()),
-            alignment: *alignment,
-            layout_direction: *layout_direction,
-            spans: spans.clone(),
-            width: width.get().to_bits(),
+            text,
+            family,
+            features,
+            spans,
+            style: ParagraphStyleKey {
+                size: size.get().to_bits(),
+                weight: *weight,
+                max_lines: *max_lines,
+                letter_spacing: letter_spacing.get().to_bits(),
+                line_height: line_height.map(|height| height.get().get().to_bits()),
+                alignment: *alignment,
+                layout_direction: *layout_direction,
+                width: width.get().to_bits(),
+            },
+        }
+    }
+
+    fn to_owned_key(self) -> ParagraphKey {
+        ParagraphKeyData {
+            text: self.text.to_owned(),
+            family: self.family.to_owned(),
+            features: self.features.clone(),
+            spans: self.spans.to_vec(),
+            style: self.style,
         }
     }
 }

@@ -15,12 +15,19 @@ use lavashell_draw_shaders::records::InstanceRecord;
 use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
 use lavashell_draw_shaders::{Coverage, ShaderFeature};
 
+struct PendingMaskBatch {
+    page: AtlasPage,
+    bounds: PixelRect,
+    first_instance: u32,
+}
+
 struct GlyphDraw<'draw, Sampling> {
     masks: &'draw dyn GlyphMasks,
     template: InstanceRecord,
     area: PixelRect,
     image: Option<ImageTexture<Sampling>>,
     needs: PieceNeeds,
+    pending: Option<PendingMaskBatch>,
     pieces: Vec<OpPiece<Sampling>>,
 }
 
@@ -50,6 +57,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             area,
             image: template.image,
             needs: template.needs,
+            pending: None,
             pieces: Vec::new(),
         };
         for drawing in glyphs.drawings_within(area) {
@@ -63,6 +71,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 }
             }
         }
+        self.flush_masks(&mut draw)?;
         Ok(draw.pieces)
     }
 
@@ -117,14 +126,50 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             ],
             ..draw.template
         };
-        let instances = self.pack_instances([record])?;
+        self.push_mask(draw, AtlasPage::of(&slot), quad, record)
+    }
+
+    fn push_mask(
+        &mut self,
+        draw: &mut GlyphDraw<'_, Sampling>,
+        page: AtlasPage,
+        quad: PixelRect,
+        record: InstanceRecord,
+    ) -> Result<(), GpuDrawError> {
+        if let Some(pending) = &draw.pending
+            && (pending.page != page || quad.overlaps(pending.bounds))
+        {
+            self.flush_masks(draw)?;
+        }
+        let instances = &mut self.range().instances;
+        if let Some(pending) = &mut draw.pending {
+            pending.bounds = pending.bounds.union(quad);
+        } else {
+            let first_instance = u32::try_from(instances.len())
+                .map_err(GpuDrawError::range(CountedValue::InstanceCount))?;
+            draw.pending = Some(PendingMaskBatch {
+                page,
+                bounds: quad,
+                first_instance,
+            });
+        }
+        instances.push(record);
+        Ok(())
+    }
+
+    fn flush_masks(&mut self, draw: &mut GlyphDraw<'_, Sampling>) -> Result<(), GpuDrawError> {
+        let Some(pending) = draw.pending.take() else {
+            return Ok(());
+        };
+        let end_instance = u32::try_from(self.range().instances.len())
+            .map_err(GpuDrawError::range(CountedValue::InstanceCount))?;
         draw.pieces.push(OpPiece {
             range: self.target,
-            bounds: quad,
-            coverage: coverage_of(slot.format),
-            mask: Some(AtlasPage::of(&slot)),
+            bounds: pending.bounds,
+            coverage: coverage_of(pending.page.format),
+            mask: Some(pending.page),
             image: draw.image.clone(),
-            instances,
+            instances: pending.first_instance..end_instance,
             needs: draw.needs,
         });
         Ok(())
@@ -148,6 +193,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let Some(quad) = (path.bounds().intersect(draw.area)).map(PixelRect::covered_pixels) else {
             return Ok(());
         };
+        self.flush_masks(draw)?;
         let record = InstanceRecord {
             quad: narrow_to_f32(rect_edges(quad))?,
             shape: [
@@ -183,3 +229,6 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

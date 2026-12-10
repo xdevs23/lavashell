@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std::borrow::Borrow;
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
-use std::convert::Infallible;
 use std::hash::Hash;
 use std::mem;
 
@@ -22,29 +21,51 @@ impl<Key, Value> Default for FrameCache<Key, Value> {
 
 impl<Key: Eq + Hash, Value> FrameCache<Key, Value> {
     pub fn start_frame(&mut self) {
-        self.last_frame = mem::take(&mut self.this_frame);
+        self.last_frame.clear();
+        self.last_frame
+            .shrink_to(self.this_frame.len().saturating_mul(2));
+        mem::swap(&mut self.this_frame, &mut self.last_frame);
     }
 
-    pub fn get_or_insert_with(&mut self, key: Key, make: impl FnOnce(&Key) -> Value) -> &mut Value {
-        let Ok(value) = self.get_or_try_insert_with(key, |key| Ok::<_, Infallible>(make(key)));
-        value
+    pub fn get_or_insert_by<Lookup: Hash + Eq + ?Sized>(
+        &mut self,
+        lookup: &Lookup,
+        to_key: impl FnOnce() -> Key,
+        make: impl FnOnce() -> Value,
+    ) -> &Value
+    where
+        Key: Borrow<Lookup>,
+    {
+        if !self.promote_to_this_frame(lookup) {
+            return self.this_frame.entry(to_key()).or_insert_with(make);
+        }
+        &self.this_frame[lookup]
     }
 
     pub fn get_or_try_insert_with<Error>(
         &mut self,
         key: Key,
         make: impl FnOnce(&Key) -> Result<Value, Error>,
-    ) -> Result<&mut Value, Error> {
-        Ok(match self.this_frame.entry(key) {
-            Entry::Occupied(asked) => asked.into_mut(),
-            Entry::Vacant(unasked) => {
-                let value = match self.last_frame.remove(unasked.key()) {
-                    Some(kept) => kept,
-                    None => make(unasked.key())?,
-                };
-                unasked.insert(value)
-            }
-        })
+    ) -> Result<&Value, Error> {
+        if !self.promote_to_this_frame(&key) {
+            let value = make(&key)?;
+            return Ok(self.this_frame.entry(key).or_insert(value));
+        }
+        Ok(&self.this_frame[&key])
+    }
+
+    fn promote_to_this_frame<Lookup: Hash + Eq + ?Sized>(&mut self, lookup: &Lookup) -> bool
+    where
+        Key: Borrow<Lookup>,
+    {
+        if self.this_frame.contains_key(lookup) {
+            return true;
+        }
+        if let Some((key, value)) = self.last_frame.remove_entry(lookup) {
+            self.this_frame.extend([(key, value)]);
+            return true;
+        }
+        false
     }
 }
 

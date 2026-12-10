@@ -5,7 +5,7 @@ mod layout;
 
 use crate::failure::Failures;
 use crate::fonts::LoadedFonts;
-use crate::text_cache::{ParagraphKey, TextCache};
+use crate::text_cache::TextCache;
 use lavashell_core::prelude::{Dp, TextStyle};
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw_text::Paragraph;
@@ -87,7 +87,7 @@ impl SurfaceText<'_> {
             failures,
             paragraphs,
         } = self;
-        paragraphs.paragraph(ParagraphKey::new(text, style, width), || {
+        paragraphs.paragraph(text, style, width, || {
             layout::lay_out(fonts, failures, text, style, width)
         })
     }

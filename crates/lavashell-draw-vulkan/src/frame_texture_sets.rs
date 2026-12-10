@@ -122,15 +122,17 @@ impl FrameTextureSets {
         };
         let bind = VulkanDrawError::at(BackendStep::BindFrameData);
         let mut set = reserved.allocate()?;
-        for slot in TextureSlot::ALL {
-            let view = views.in_slot(slot).copied().unwrap_or(&self.blank);
-            (set.write_sampled_image(slot.binding(), view, SampledLayout::ShaderReadOnly))
-                .map_err(&bind)?;
-        }
-        if let Some(view) = views.external() {
-            (set.write_combined_image(EXTERNAL_BINDING, view, SampledLayout::ShaderReadOnly))
-                .map_err(bind)?;
-        }
+        set.write_batch(|writes| {
+            for slot in TextureSlot::ALL {
+                let view = views.in_slot(slot).copied().unwrap_or(&self.blank);
+                writes.sampled_image(slot.binding(), view, SampledLayout::ShaderReadOnly)?;
+            }
+            if let Some(view) = views.external() {
+                writes.combined_image(EXTERNAL_BINDING, view, SampledLayout::ShaderReadOnly)?;
+            }
+            Ok(())
+        })
+        .map_err(bind)?;
         Ok(Arc::clone(missing.insert(Arc::new(set))))
     }
 

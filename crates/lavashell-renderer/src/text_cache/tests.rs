@@ -4,10 +4,14 @@ use super::*;
 fn ask(cache: &mut TextCache, texts: &[&str], layouts: &mut usize) {
     let style = TextStyle::new("sans-serif", 14.sp(), Color::WHITE).resolve_unscaled();
     for text in texts {
-        let _failed_layout = cache.paragraph(ParagraphKey::new(text, &style, Dp::INFINITY), || {
-            *layouts += 1;
-            None
-        });
+        assert!(
+            cache
+                .paragraph(text, &style, Dp::INFINITY, || {
+                    *layouts += 1;
+                    None
+                })
+                .is_none()
+        );
     }
 }
 
@@ -35,10 +39,14 @@ fn a_colour_change_reuses_the_laid_out_paragraph() {
     };
     let mut layouts = 0;
     for style in [&white, &red] {
-        let _failed_layout = cache.paragraph(ParagraphKey::new("Hi", style, Dp::INFINITY), || {
-            layouts += 1;
-            None
-        });
+        assert!(
+            cache
+                .paragraph("Hi", style, Dp::INFINITY, || {
+                    layouts += 1;
+                    None
+                })
+                .is_none()
+        );
     }
     assert_eq!(layouts, 1);
 }
@@ -53,11 +61,14 @@ fn a_change_of_font_features_lays_the_paragraph_out_again() {
     };
     let mut layouts = 0;
     for style in [&plain, &tabular, &plain, &tabular] {
-        let _failed_layout =
-            cache.paragraph(ParagraphKey::new("0123", style, Dp::INFINITY), || {
-                layouts += 1;
-                None
-            });
+        assert!(
+            cache
+                .paragraph("0123", style, Dp::INFINITY, || {
+                    layouts += 1;
+                    None
+                })
+                .is_none()
+        );
     }
     assert_eq!(layouts, 2);
 }

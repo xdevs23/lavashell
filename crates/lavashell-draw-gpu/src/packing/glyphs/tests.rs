@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::error::GpuDrawError;
+use crate::frame_inputs::RootInputs;
+use crate::packing::geometry::OpPiece;
+use crate::packing::test_support::{NoExternalImages, NoPrograms, SurfacePacker};
+use crate::packing::{Packing, PieceRouting, RangeId};
+use crate::steps::RootStart;
+use lavashell_draw::{
+    AffineTransform, DrawError, FramePlanner, FrameSession, GlyphFaceId, GlyphMask, GlyphMaskKey,
+    GlyphMaskKind, GlyphMaskPixels, GlyphMasks, GlyphPositioning, GlyphRun, OutputHeadroom, Paint,
+    PathCommand, PathContour, PathData, PixelExtent, PixelRect, PositionedGlyph, PositiveScalar,
+    RetainedLeaf, RunGlyph, VectorPoint, WorkingColor,
+};
+use lavashell_draw_shaders::{DualSource, Partition};
+use lavashell_error_chain::erased_failure::ErasedFailure;
+use lavashell_test_draw_gpu::StandInSampling;
+use std::sync::Arc;
+
+#[derive(Debug, thiserror::Error)]
+enum GlyphBatchTestFailure {
+    #[error(transparent)]
+    Draw(#[from] DrawError),
+    #[error(transparent)]
+    Gpu(#[from] GpuDrawError),
+    #[error("glyph face ids ran out")]
+    FaceIdsUsedUp,
+    #[error("glyph run had no glyphs")]
+    EmptyRun,
+    #[error("packed leaf had no pieces for op 0")]
+    MissingLeafPieces,
+}
+
+struct BoxMasks {
+    side: u32,
+    oversized_glyph: Option<(u32, u32)>,
+}
+
+impl BoxMasks {
+    fn square_path(side: f64) -> Result<PathData, DrawError> {
+        Ok(PathData::from_contours(vec![PathContour::new(vec![
+            PathCommand::MoveTo(VectorPoint::new(0.0, 0.0)?),
+            PathCommand::LineTo(VectorPoint::new(side, 0.0)?),
+            PathCommand::LineTo(VectorPoint::new(side, side)?),
+            PathCommand::LineTo(VectorPoint::new(0.0, side)?),
+            PathCommand::Close,
+        ])]))
+    }
+}
+
+impl GlyphMasks for BoxMasks {
+    fn outline(&self, key: &GlyphMaskKey) -> Result<Option<PathData>, ErasedFailure> {
+        let side = match self.oversized_glyph {
+            Some((id, side)) if id == key.glyph => f64::from(side),
+            Some(_) | None => f64::from(self.side),
+        };
+        Self::square_path(side).map(Some).map_err(ErasedFailure::of)
+    }
+
+    fn rasterize(&self, key: &GlyphMaskKey) -> Result<Option<GlyphMask>, ErasedFailure> {
+        let side = match self.oversized_glyph {
+            Some((id, side)) if id == key.glyph => side,
+            Some(_) | None => self.side,
+        };
+        let extent = PixelExtent::new(side, side).map_err(ErasedFailure::of)?;
+        let levels = vec![255; extent.pixel_count()];
+        GlyphMask::new(0, 0, extent, GlyphMaskPixels::R8(levels))
+            .map(Some)
+            .map_err(ErasedFailure::of)
+    }
+}
+
+fn glyph_leaf(
+    origins: &[(u32, f64, f64)],
+    masks: BoxMasks,
+) -> Result<RetainedLeaf, GlyphBatchTestFailure> {
+    let face = GlyphFaceId::next().ok_or(GlyphBatchTestFailure::FaceIdsUsedUp)?;
+    let size = PositiveScalar::new(f64::from(masks.side))?;
+    let glyphs = (origins.iter())
+        .map(|&(glyph, x, y)| {
+            let extent = match masks.oversized_glyph {
+                Some((id, oversized)) if id == glyph => f64::from(oversized),
+                Some(_) | None => f64::from(masks.side),
+            };
+            Ok(PositionedGlyph {
+                glyph: RunGlyph { face, glyph, size },
+                origin: VectorPoint::new(x, y)?,
+                ink: PixelRect::from_origin_size(x, y, extent, extent)?,
+            })
+        })
+        .collect::<Result<Vec<_>, DrawError>>()?;
+    let run = GlyphRun::new(
+        glyphs,
+        GlyphPositioning::QuarterPixel,
+        GlyphMaskKind::Grayscale,
+        Arc::new(masks),
+    )?
+    .ok_or(GlyphBatchTestFailure::EmptyRun)?;
+    let paint = Paint::solid(WorkingColor::from_srgb_u8(240, 240, 240, 255));
+    Ok(RetainedLeaf::record(|leaf| {
+        leaf.draw_glyphs(Arc::new(run), paint);
+    })?)
+}
+
+fn pack_glyph_leaf(
+    packer: &mut SurfacePacker,
+    leaf: &RetainedLeaf,
+    offset: [f64; 2],
+) -> Result<Vec<OpPiece<StandInSampling>>, GlyphBatchTestFailure> {
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(PixelExtent::new(256, 128)?);
+    let shift = AffineTransform::translation(offset[0], offset[1])?;
+    draft.draw(|frame| {
+        frame.transformed(shift, |moved| moved.place_retained(leaf));
+    });
+    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+    packer.pack_plan(&plan, &NoExternalImages, OutputHeadroom::Unbounded, true)?;
+    let partition = Partition::full();
+    let mut packing = Packing {
+        data: &mut packer.frame,
+        target: RangeId::Frame,
+        atlas: &mut packer.atlas,
+        path_tiles: &mut packer.path_tiles,
+        shapes: plan.shapes(),
+        extent: plan.extent(),
+        dual_source: DualSource::Supported,
+        programs: &NoPrograms,
+        routing: PieceRouting {
+            partition: &partition,
+            workload: None,
+        },
+        root: RootInputs {
+            external: &NoExternalImages,
+            start: RootStart::Planned,
+            output_headroom: OutputHeadroom::Unbounded,
+        },
+        inputs: Vec::new(),
+    };
+    packing.data.leaves.clear();
+    packing.place_leaves(&plan, &mut packer.space)?;
+    packer
+        .frame
+        .leaf_pieces(&plan, 0)
+        .ok_or(GlyphBatchTestFailure::MissingLeafPieces)
+}
+
+#[test]
+fn consecutive_non_overlapping_glyphs_on_one_page_batch_into_one_piece()
+-> Result<(), GlyphBatchTestFailure> {
+    let leaf = glyph_leaf(
+        &[
+            (0, 4.0, 8.0),
+            (1, 20.0, 8.0),
+            (2, 36.0, 8.0),
+            (3, 52.0, 8.0),
+        ],
+        BoxMasks {
+            side: 10,
+            oversized_glyph: None,
+        },
+    )?;
+    let mut packer = SurfacePacker::new(64)?;
+    let pieces = pack_glyph_leaf(&mut packer, &leaf, [0.0, 0.0])?;
+    assert_eq!(pieces.len(), 1);
+    assert_eq!(pieces[0].instances.len(), 4);
+    assert!(pieces[0].mask.is_some());
+    assert_eq!(
+        pieces[0].bounds,
+        PixelRect::from_edges(4.0, 8.0, 62.0, 18.0)?
+    );
+    Ok(())
+}
+
+#[test]
+fn glyphs_on_different_atlas_pages_split_into_separate_pieces() -> Result<(), GlyphBatchTestFailure>
+{
+    let leaf = glyph_leaf(
+        &[(0, 4.0, 8.0), (1, 24.0, 8.0), (2, 44.0, 8.0)],
+        BoxMasks {
+            side: 10,
+            oversized_glyph: None,
+        },
+    )?;
+    let mut packer = SurfacePacker::new(16)?;
+    let pieces = pack_glyph_leaf(&mut packer, &leaf, [0.0, 0.0])?;
+    assert_eq!(pieces.len(), 3);
+    assert!(pieces.iter().all(|piece| piece.instances.len() == 1));
+    assert_ne!(pieces[0].mask, pieces[1].mask);
+    assert_ne!(pieces[1].mask, pieces[2].mask);
+    Ok(())
+}
+
+#[test]
+fn overlapping_glyphs_split_into_separate_pieces() -> Result<(), GlyphBatchTestFailure> {
+    let leaf = glyph_leaf(
+        &[(0, 4.0, 8.0), (1, 10.0, 8.0), (2, 30.0, 8.0)],
+        BoxMasks {
+            side: 12,
+            oversized_glyph: None,
+        },
+    )?;
+    let mut packer = SurfacePacker::new(64)?;
+    let pieces = pack_glyph_leaf(&mut packer, &leaf, [0.0, 0.0])?;
+    assert_eq!(pieces.len(), 2);
+    assert_eq!(pieces[0].instances.len(), 1);
+    assert_eq!(pieces[1].instances.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn an_outline_glyph_flushes_and_splits_surrounding_mask_batches()
+-> Result<(), GlyphBatchTestFailure> {
+    let leaf = glyph_leaf(
+        &[(0, 4.0, 8.0), (1, 20.0, 8.0), (2, 50.0, 8.0)],
+        BoxMasks {
+            side: 8,
+            oversized_glyph: Some((1, 20)),
+        },
+    )?;
+    let mut packer = SurfacePacker::new(16)?;
+    let pieces = pack_glyph_leaf(&mut packer, &leaf, [0.0, 0.0])?;
+    assert_eq!(pieces.len(), 3);
+    assert!(pieces[0].mask.is_some());
+    assert!(pieces[1].mask.is_none());
+    assert!(pieces[2].mask.is_some());
+    assert!(pieces.iter().all(|piece| piece.instances.len() == 1));
+    Ok(())
+}
+
+#[test]
+fn a_retained_glyph_leaf_keeps_its_batched_piece_across_frames() -> Result<(), GlyphBatchTestFailure>
+{
+    let leaf = glyph_leaf(
+        &[
+            (0, 4.0, 8.0),
+            (1, 20.0, 8.0),
+            (2, 36.0, 8.0),
+            (3, 52.0, 8.0),
+        ],
+        BoxMasks {
+            side: 10,
+            oversized_glyph: None,
+        },
+    )?;
+    let mut packer = SurfacePacker::new(64)?;
+    let first = pack_glyph_leaf(&mut packer, &leaf, [0.0, 0.0])?;
+    let second = pack_glyph_leaf(&mut packer, &leaf, [0.0, 12.0])?;
+    assert_eq!(first.len(), 1);
+    assert_eq!(second.len(), 1);
+    assert_eq!(first[0].instances, second[0].instances);
+    assert_eq!(second[0].instances.len(), 4);
+    assert_eq!(packer.frame.space_writes.len(), 1);
+    Ok(())
+}

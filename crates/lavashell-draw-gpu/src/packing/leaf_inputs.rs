@@ -59,6 +59,9 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
     }
 
     pub(super) fn read_mask(&mut self, key: GlyphMaskKey) {
+        if !matches!(self.target, RangeId::Leaf(_)) {
+            return;
+        }
         let slot = self.atlas.resident(&key);
         self.read(LeafInput::Mask { key, slot });
     }

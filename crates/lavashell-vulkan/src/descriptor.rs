@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod batch;
+
 use crate::error::next_step_after;
-use crate::{Buffer, BufferUse, Device, Error, ImageView, RenderTarget, Sampler, ShaderStages};
+use crate::{Buffer, Device, ImageView, Sampler, ShaderStages};
 use ash::vk;
 use lavashell_actor::lock_ignoring_poison;
 use lavashell_enum_values::enum_with_values;
@@ -345,98 +347,6 @@ impl DescriptorSet {
         &self.pool.layout
     }
 
-    pub fn write_storage_buffer(
-        &mut self,
-        binding: u32,
-        buffer: &Arc<Buffer>,
-    ) -> Result<(), Error> {
-        buffer.require_use(BufferUse::Storage)?;
-        let device = &self.pool.layout.device;
-        device.require_same_device(buffer.device())?;
-        let maximum = device
-            .physical_device()
-            .properties()
-            .limits
-            .max_storage_buffer_range;
-        let size = buffer.size();
-        if size.get() > u64::from(maximum) {
-            return Err(DescriptorError::StorageRange { size, maximum }.into());
-        }
-        let info = [vk::DescriptorBufferInfo::default()
-            .buffer(buffer.handle())
-            .range(size.get())];
-        let write = vk::WriteDescriptorSet::default().buffer_info(&info);
-        let resource = DescriptorResource::Buffer(buffer.clone());
-        self.update(binding, DescriptorKind::StorageBuffer, write, resource)
-    }
-
-    pub fn write_sampled_image(
-        &mut self,
-        binding: u32,
-        view: &Arc<ImageView>,
-        layout: SampledLayout,
-    ) -> Result<(), Error> {
-        if view.conversion().is_some() {
-            return Err(DescriptorError::Conversion(binding).into());
-        }
-        self.write_image(binding, view, layout, DescriptorKind::SampledImage)
-    }
-
-    pub fn write_combined_image(
-        &mut self,
-        binding: u32,
-        view: &Arc<ImageView>,
-        layout: SampledLayout,
-    ) -> Result<(), Error> {
-        if !self.layout().converts_as(view) {
-            return Err(DescriptorError::Conversion(binding).into());
-        }
-        self.write_image(binding, view, layout, DescriptorKind::CombinedImageSampler)
-    }
-
-    fn write_image(
-        &mut self,
-        binding: u32,
-        view: &Arc<ImageView>,
-        layout: SampledLayout,
-        kind: DescriptorKind,
-    ) -> Result<(), Error> {
-        let image = view.image();
-        image.require_usage(vk::ImageUsageFlags::SAMPLED)?;
-        self.pool
-            .layout
-            .device
-            .require_same_device(image.device())?;
-        let info = [vk::DescriptorImageInfo::default()
-            .image_view(view.handle())
-            .image_layout(layout.layout())];
-        let write = vk::WriteDescriptorSet::default().image_info(&info);
-        let resource = DescriptorResource::Image(view.clone(), layout);
-        self.update(binding, kind, write, resource)
-    }
-
-    pub fn write_render_target(
-        &mut self,
-        binding: u32,
-        target: &RenderTarget,
-        layout: SampledLayout,
-    ) -> Result<(), Error> {
-        self.write_sampled_image(binding, &ImageView::new(target.image())?, layout)
-    }
-
-    pub fn write_sampler(&mut self, binding: u32, sampler: &Arc<Sampler>) -> Result<(), Error> {
-        self.pool
-            .layout
-            .device
-            .require_same_device(sampler.device())?;
-        let info = [vk::DescriptorImageInfo::default().sampler(sampler.handle())];
-        let write = vk::WriteDescriptorSet::default().image_info(&info);
-        let resource = DescriptorResource::Sampler {
-            _kept_alive: sampler.clone(),
-        };
-        self.update(binding, DescriptorKind::Sampler, write, resource)
-    }
-
     pub(crate) fn resources(&self) -> &BTreeMap<u32, DescriptorResource> {
         &self.resources
     }
@@ -445,31 +355,6 @@ impl DescriptorSet {
         (self.pool.layout.bindings.keys())
             .find(|binding| !self.resources.contains_key(binding))
             .copied()
-    }
-
-    fn update(
-        &mut self,
-        binding: u32,
-        kind: DescriptorKind,
-        write: vk::WriteDescriptorSet<'_>,
-        resource: DescriptorResource,
-    ) -> Result<(), Error> {
-        if self.layout().binding(binding).map(|(declared, _)| declared) != Some(kind) {
-            return Err(DescriptorError::Binding { binding, kind }.into());
-        }
-        let write = write
-            .dst_set(self.handle)
-            .dst_binding(binding)
-            .descriptor_type(kind.descriptor_type());
-        let device = self.pool.layout.device.ash();
-        // SAFETY: ash 0.38 offers vkUpdateDescriptorSets only as an unsafe function. The set and the resource belong
-        // to the device, and the layout declares the binding with this kind. Only the immutable sampler of the
-        // layout declares a combined image sampler, and a view written to it converts as that sampler does. A view
-        // written to a sampled image has no conversion. A recording binds a set only through an
-        // `Arc`, and `&mut self` shows that no `Arc` of the set exists, so no pending command uses the set.
-        unsafe { device.update_descriptor_sets(&[write], &[]) };
-        let _replaced_resource = self.resources.insert(binding, resource);
-        Ok(())
     }
 }
 

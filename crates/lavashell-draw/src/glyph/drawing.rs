@@ -26,30 +26,73 @@ impl GlyphsShape {
         &self,
         area: PixelRect,
     ) -> impl Iterator<Item = Result<GlyphDrawing, DrawError>> + '_ {
-        (self.run().glyphs().iter())
-            .zip(self.reach_of_each_glyph())
-            .filter_map(move |(glyph, reach)| match reach {
-                Ok(reach) if !reach.overlaps(area) => None,
-                Ok(_) => Some(self.drawing_of(glyph)),
-                Err(error) => Some(Err(error)),
-            })
+        let scale = uniform_scale(self.transform);
+        let all_within = self.entirely_within(area);
+        let (failed, shift, glyphs) = self.reach_inputs();
+        failed
+            .into_iter()
+            .map(Err)
+            .chain((glyphs.iter()).filter_map(move |glyph| {
+                if !all_within {
+                    match self.reach_of(glyph, shift) {
+                        Ok(reach) if !reach.overlaps(area) => return None,
+                        Ok(_) => {}
+                        Err(error) => return Some(Err(error)),
+                    }
+                }
+                Some(self.drawing_of(glyph, scale))
+            }))
     }
 
     pub fn reach_of_each_glyph(&self) -> impl Iterator<Item = Result<PixelRect, DrawError>> + '_ {
-        (self.run().glyphs().iter()).map(|glyph| {
-            (self.transform.transform_rect_bounds(glyph.ink))
-                .and_then(|ink| ink.grown(NonNegativeScalar::new(PLACEMENT_SHIFT_PX)?))
-        })
+        let (failed, shift, glyphs) = self.reach_inputs();
+        failed
+            .into_iter()
+            .map(Err)
+            .chain((glyphs.iter()).map(move |glyph| self.reach_of(glyph, shift)))
     }
 
-    fn drawing_of(&self, glyph: &PositionedGlyph) -> Result<GlyphDrawing, DrawError> {
+    fn reach_inputs(&self) -> (Option<DrawError>, NonNegativeScalar, &[PositionedGlyph]) {
+        match NonNegativeScalar::new(PLACEMENT_SHIFT_PX) {
+            Ok(shift) => (None, shift, self.run().glyphs()),
+            Err(error) => (Some(error), NonNegativeScalar::ZERO, &[]),
+        }
+    }
+
+    fn entirely_within(&self, area: PixelRect) -> bool {
+        !area.is_empty()
+            && self.bounds.min_x() >= area.min_x()
+            && self.bounds.min_y() >= area.min_y()
+            && self.bounds.max_x() <= area.max_x()
+            && self.bounds.max_y() <= area.max_y()
+            && area.min_x() + PLACEMENT_SHIFT_PX > area.min_x()
+            && area.min_y() + PLACEMENT_SHIFT_PX > area.min_y()
+            && area.max_x() - PLACEMENT_SHIFT_PX < area.max_x()
+            && area.max_y() - PLACEMENT_SHIFT_PX < area.max_y()
+    }
+
+    fn reach_of(
+        &self,
+        glyph: &PositionedGlyph,
+        shift: NonNegativeScalar,
+    ) -> Result<PixelRect, DrawError> {
+        self.transform
+            .transform_rect_bounds(glyph.ink)
+            .and_then(|ink| ink.grown(shift))
+    }
+
+    fn drawing_of(
+        &self,
+        glyph: &PositionedGlyph,
+        scale: Option<f64>,
+    ) -> Result<GlyphDrawing, DrawError> {
         let RunGlyph {
             face,
             glyph: id,
             size,
         } = glyph.glyph;
         let kind = self.run().kind();
-        let Some(scale) = uniform_scale(self.transform) else {
+        let Some(scale) = scale else {
             let at_origin = AffineTransform::translation(glyph.origin.x(), glyph.origin.y())?;
             let key = GlyphMaskKey {
                 face,
@@ -104,3 +147,6 @@ fn uniform_scale(transform: AffineTransform) -> Option<f64> {
         x_skew == 0.0 && y_skew == 0.0 && x_scale > 0.0 && x_scale.total_cmp(&y_scale).is_eq();
     uniform.then_some(x_scale)
 }
+
+#[cfg(test)]
+mod tests;

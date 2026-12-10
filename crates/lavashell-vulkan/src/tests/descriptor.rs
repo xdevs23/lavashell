@@ -196,3 +196,44 @@ fn a_pool_allocates_every_set_it_holds_of_a_layout_sampling_four_images() -> Res
     assert!(sets.iter().all(|set| set.unwritten_binding().is_none()));
     Ok(())
 }
+
+#[test]
+fn an_empty_write_batch_succeeds_without_writing_any_binding() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let layout = fixture.set_layout(&[(0, DescriptorKind::SampledImage)])?;
+    let mut set = DescriptorPool::new(&layout, NonZeroU32::MIN)?.allocate()?;
+    set.write_batch(|_| Ok(()))?;
+    assert!(set.resources().is_empty());
+    assert_eq!(set.unwritten_binding(), Some(0));
+    Ok(())
+}
+
+#[test]
+fn a_write_batch_that_fails_mid_batch_leaves_earlier_bindings_unwritten() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let layout = fixture.set_layout(&[
+        (0, DescriptorKind::SampledImage),
+        (1, DescriptorKind::SampledImage),
+    ])?;
+    let picture = image(
+        &fixture.device,
+        vk::Format::R8G8B8A8_UNORM,
+        vk::ImageUsageFlags::SAMPLED,
+    )?;
+    let view = ImageView::new(&picture)?;
+    let mut set = DescriptorPool::new(&layout, NonZeroU32::MIN)?.allocate()?;
+    let failed = set.write_batch(|writes| {
+        writes.sampled_image(0, &view, SampledLayout::ShaderReadOnly)?;
+        writes.sampled_image(99, &view, SampledLayout::ShaderReadOnly)
+    });
+    assert!(matches!(
+        failed,
+        Err(Error::Descriptor(DescriptorError::Binding {
+            binding: 99,
+            kind: DescriptorKind::SampledImage,
+        }))
+    ));
+    assert!(set.resources().is_empty());
+    assert_eq!(set.unwritten_binding(), Some(0));
+    Ok(())
+}
