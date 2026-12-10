@@ -223,3 +223,93 @@ fn srgb_ramp_encodes_rgba8_srgb_with_distinct_key_and_rejects_out_of_gamut() -> 
     );
     Ok(())
 }
+
+fn rasterize_oklch_srgb(
+    from: WorkingColor,
+    to: WorkingColor,
+    encoding: RampEncoding,
+) -> Result<Option<crate::GlyphMask>, DrawError> {
+    let stops = GradientStops::new(
+        GradientStop::new(UnitInterval::ZERO, from),
+        vec![GradientStop::new(UnitInterval::ONE, to)],
+    )?;
+    let Some(ramp) = RampMaskSpec::of_encoding(
+        &stops,
+        InterpolationSpace::Oklch(HuePath::Shorter),
+        encoding,
+    ) else {
+        return Ok(None);
+    };
+    ramp.rasterize()
+}
+
+#[test]
+fn opaque_oklch_srgb_ramps_clamp_gamut_excursions_while_translucent_excursions_stay_rejected()
+-> Result<(), DrawError> {
+    let purple = WorkingColor::from_srgb_u8(0xA8, 0x55, 0xF7, 255);
+    let sky = WorkingColor::from_srgb_u8(0x38, 0xBD, 0xF8, 255);
+    let indigo = WorkingColor::from_srgb_u8(0x63, 0x66, 0xF1, 255);
+    let two_stop = GradientStops::new(
+        GradientStop::new(UnitInterval::ZERO, purple),
+        vec![GradientStop::new(UnitInterval::ONE, sky)],
+    )?;
+    let three_stop = GradientStops::new(
+        GradientStop::new(UnitInterval::ZERO, sky),
+        vec![
+            GradientStop::new(UnitInterval::new(0.5)?, indigo),
+            GradientStop::new(UnitInterval::ONE, purple),
+        ],
+    )?;
+
+    for stops in [&two_stop, &three_stop] {
+        let clamped_ramp = RampMaskSpec::of_encoding(
+            stops,
+            InterpolationSpace::Oklch(HuePath::Shorter),
+            RampEncoding::SrgbRgba8OpaqueClamped,
+        )
+        .ok_or(DrawError::GeometryOverflow)?;
+        let strict_key = RampMaskKey::of_encoding(
+            stops,
+            InterpolationSpace::Oklch(HuePath::Shorter),
+            RampEncoding::SrgbRgba8,
+        )
+        .ok_or(DrawError::GeometryOverflow)?;
+        assert_ne!(clamped_ramp.ramp_key(), &strict_key);
+        let mask = clamped_ramp
+            .rasterize()?
+            .ok_or(DrawError::GeometryOverflow)?;
+        assert_eq!(mask.extent(), PixelExtent::new(RAMP_SAMPLES, 1)?);
+        assert!(matches!(mask.pixels(), GlyphMaskPixels::Rgba8Srgb(_)));
+    }
+
+    assert!(rasterize_oklch_srgb(purple, sky, RampEncoding::SrgbRgba8)?.is_none());
+
+    let translucent_purple = WorkingColor::from_srgb_u8(0xA8, 0x55, 0xF7, 200);
+    let translucent_sky = WorkingColor::from_srgb_u8(0x38, 0xBD, 0xF8, 200);
+    let translucent_indigo = WorkingColor::from_srgb_u8(0x63, 0x66, 0xF1, 200);
+    assert!(
+        rasterize_oklch_srgb(
+            translucent_purple,
+            translucent_sky,
+            RampEncoding::SrgbRgba8OpaqueClamped
+        )?
+        .is_none()
+    );
+    assert!(
+        rasterize_oklch_srgb(translucent_purple, translucent_sky, RampEncoding::SrgbRgba8)?
+            .is_none()
+    );
+    assert!(
+        rasterize_oklch_srgb(translucent_sky, translucent_indigo, RampEncoding::SrgbRgba8)?
+            .is_some()
+    );
+    assert!(
+        rasterize_oklch_srgb(
+            WorkingColor::from_srgb_u8(0, 255, 0, 200),
+            WorkingColor::from_srgb_u8(0, 0, 255, 200),
+            RampEncoding::SrgbRgba8,
+        )?
+        .is_none()
+    );
+    Ok(())
+}

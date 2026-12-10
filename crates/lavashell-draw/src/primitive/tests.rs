@@ -167,7 +167,6 @@ fn canonical_scale_preserves_on_grid_scales_and_rounds_off_grid_scales_upward()
     let decomposed = decompose_path_transform(AffineTransform::IDENTITY)?;
     assert_eq!(decomposed.local_transform, AffineTransform::IDENTITY);
     assert_eq!(decomposed.to_device, AffineTransform::IDENTITY);
-    assert!(!decomposed.is_rotated_similarity);
     Ok(())
 }
 

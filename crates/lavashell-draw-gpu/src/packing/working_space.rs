@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::gradient::eligible_ramp_spec;
+use super::gradient::eligible_srgb_ramp_spec;
 use crate::error::GpuDrawError;
 use crate::steps::RootStart;
 use crate::word_space::narrow_to_f32;
 use lavashell_draw::{
-    AtlasMaskKey, AtlasSlot, BackdropBlurPass, Brush, ExecutionPlan, FrameCache, GeometryPass,
-    GlyphAtlas, GlyphMask, GlyphMaskKind, GradientSpec, OutputColorSpace, OutputHeadroom, Paint,
-    PassKind, PositiveScalar, PrimitiveOp, PrimitivePaint, PrimitiveShape, RampEncoding,
-    RampMaskKey, TargetStart, WorkingColor, WorkingTargetId,
+    AtlasMaskKey, AtlasSlot, BackdropBlurPass, BlendMode, Brush, ExecutionPlan, FrameCache,
+    GeometryPass, GlyphAtlas, GlyphMask, GlyphMaskKind, GradientSpec, GradientStops,
+    InterpolationSpace, OutputColorSpace, OutputHeadroom, Paint, PassKind, PositiveScalar,
+    PrimitiveOp, PrimitivePaint, PrimitiveShape, RampEncoding, RampMaskKey, TargetStart,
+    UnitInterval, WorkingColor, WorkingTargetId,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -17,13 +18,30 @@ pub enum WorkingSpace {
     LinearSrgb,
 }
 
-impl WorkingSpace {
-    #[must_use]
-    pub const fn ramp_encoding(self) -> RampEncoding {
-        match self {
-            Self::LinearRec2020 => RampEncoding::LinearRec2020F16,
-            Self::LinearSrgb => RampEncoding::SrgbRgba8,
+pub(super) fn is_opaque_overwrite(op: &PrimitiveOp, stops: &GradientStops) -> bool {
+    stops.all_opaque()
+        && (op.group_opacity()).is_none_or(|opacity| opacity == UnitInterval::ONE)
+        && matches!(op.blend(), BlendMode::Src | BlendMode::SrcOver)
+}
+
+pub(super) fn srgb_ramp_clamped(op: &PrimitiveOp, spec: &GradientSpec) -> bool {
+    matches!(
+        spec.interpolation(),
+        InterpolationSpace::Oklab | InterpolationSpace::Oklch(_)
+    ) && is_opaque_overwrite(op, spec.stops())
+}
+
+pub(super) fn ramp_encoding_for(
+    space: WorkingSpace,
+    op: &PrimitiveOp,
+    spec: &GradientSpec,
+) -> RampEncoding {
+    match space {
+        WorkingSpace::LinearRec2020 => RampEncoding::LinearRec2020F16,
+        WorkingSpace::LinearSrgb if srgb_ramp_clamped(op, spec) => {
+            RampEncoding::SrgbRgba8OpaqueClamped
         }
+        WorkingSpace::LinearSrgb => RampEncoding::SrgbRgba8,
     }
 }
 
@@ -204,16 +222,24 @@ impl SrgbEligibility<'_> {
         spec: &GradientSpec,
         op: &PrimitiveOp,
     ) -> Result<SrgbSupport, GpuDrawError> {
-        let Some(ramp) = eligible_ramp_spec(
-            spec,
-            op.paint_from_local(),
-            RampEncoding::SrgbRgba8,
-            self.atlas.largest_page_side(),
-        ) else {
+        let Some(srgb_stops) = spec.stops().validate_srgb() else {
             return Ok(SrgbSupport::RequiresRec2020);
         };
-        if self.rejected_ramps.get(ramp.ramp_key()).is_some() {
+        let opaque_overwrite = is_opaque_overwrite(op, srgb_stops.stops());
+        if !opaque_overwrite && !srgb_stops.stays_in_srgb_gamut(spec.interpolation()) {
             return Ok(SrgbSupport::RequiresRec2020);
+        }
+        let Some(ramp) = eligible_srgb_ramp_spec(
+            spec,
+            srgb_stops,
+            srgb_ramp_clamped(op, spec),
+            op.paint_from_local(),
+            self.atlas.largest_page_side(),
+        ) else {
+            return Ok(SrgbSupport::Eligible);
+        };
+        if self.rejected_ramps.get(ramp.ramp_key()).is_some() {
+            return Ok(SrgbSupport::Eligible);
         }
         let atlas_key = ramp.key();
         if self.atlas.contains_mask(&atlas_key) {
@@ -224,7 +250,6 @@ impl SrgbEligibility<'_> {
                     .note_missing(ramp.ramp_key().clone(), mask);
             } else {
                 self.rejected_ramps.insert(ramp.ramp_key().clone(), ());
-                return Ok(SrgbSupport::RequiresRec2020);
             }
         }
         Ok(SrgbSupport::Eligible)

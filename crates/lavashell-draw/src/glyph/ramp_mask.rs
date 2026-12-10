@@ -6,7 +6,7 @@ use crate::color::{
     InterpolationSpace, TransferFunction, WorkingPixel, linear_to_srgb, write_f16_texels,
 };
 use crate::geometry::PixelExtent;
-use crate::gradient::{GradientStop, GradientStops};
+use crate::gradient::{GradientStop, GradientStops, ValidatedSrgbStops};
 use crate::scalar::whole_number_at_or_below;
 use half::f16;
 use std::sync::Arc;
@@ -22,6 +22,7 @@ const MIN_SUBTEXEL_WEIGHT_ERROR: f64 = 1.0 / 32.0;
 pub enum RampEncoding {
     LinearRec2020F16,
     SrgbRgba8,
+    SrgbRgba8OpaqueClamped,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -102,8 +103,21 @@ fn within_ramp_tolerance(texels: &[[u16; 4]], t: f64, exact: WorkingPixel) -> bo
     })
 }
 
-fn within_srgb_ramp_tolerance(texels: &[[u8; 4]], t: f64, exact: WorkingPixel) -> bool {
-    let Some(target) = exact.to_clamped_srgb_channels() else {
+fn srgb_ramp_channels(pixel: WorkingPixel, saturate_opaque: bool) -> Option<[f64; 4]> {
+    if saturate_opaque {
+        pixel.to_saturated_srgb_channels()
+    } else {
+        pixel.to_clamped_srgb_channels()
+    }
+}
+
+fn within_srgb_ramp_tolerance(
+    texels: &[[u8; 4]],
+    t: f64,
+    exact: WorkingPixel,
+    saturate_opaque: bool,
+) -> bool {
+    let Some(target) = srgb_ramp_channels(exact, saturate_opaque) else {
         return false;
     };
     let Some((low, frac)) = ramp_sample_interval(t) else {
@@ -130,6 +144,14 @@ fn within_srgb_ramp_tolerance(texels: &[[u8; 4]], t: f64, exact: WorkingPixel) -
     })
 }
 
+fn srgb_ramp_encoding(opaque_clamped: bool) -> RampEncoding {
+    if opaque_clamped {
+        RampEncoding::SrgbRgba8OpaqueClamped
+    } else {
+        RampEncoding::SrgbRgba8
+    }
+}
+
 impl RampMaskKey {
     #[must_use]
     pub fn of_encoding(
@@ -141,9 +163,8 @@ impl RampMaskKey {
             RampEncoding::LinearRec2020F16 => stops
                 .iter()
                 .all(|stop| fits_f16(stop.color().to_premultiplied())),
-            RampEncoding::SrgbRgba8 => stops
-                .iter()
-                .all(|stop| stop.color().to_srgb_premultiplied().is_some()),
+            RampEncoding::SrgbRgba8 => stops.all_in_srgb_gamut(),
+            RampEncoding::SrgbRgba8OpaqueClamped => stops.all_opaque() && stops.all_in_srgb_gamut(),
         };
         (stops.iter().nth(1).is_some() && valid_stops).then(|| Self {
             encoding,
@@ -169,6 +190,25 @@ impl<'spec> RampMaskSpec<'spec> {
     }
 
     #[must_use]
+    pub fn of_validated_srgb(
+        stops: ValidatedSrgbStops<'spec>,
+        interpolation: InterpolationSpace,
+        opaque_clamped: bool,
+    ) -> Option<Self> {
+        let raw = stops.stops();
+        let valid_opacity = !opaque_clamped || raw.all_opaque();
+        (raw.iter().nth(1).is_some() && valid_opacity).then(|| Self {
+            key: RampMaskKey {
+                encoding: srgb_ramp_encoding(opaque_clamped),
+                interpolation,
+                stops: raw.iter().map(stop_key).collect(),
+            },
+            stops: raw,
+            interpolation,
+        })
+    }
+
+    #[must_use]
     pub const fn ramp_key(&self) -> &RampMaskKey {
         &self.key
     }
@@ -181,7 +221,8 @@ impl<'spec> RampMaskSpec<'spec> {
     pub fn rasterize(&self) -> Result<Option<GlyphMask>, DrawError> {
         match self.key.encoding {
             RampEncoding::LinearRec2020F16 => self.rasterize_f16(),
-            RampEncoding::SrgbRgba8 => self.rasterize_srgb_rgba8(),
+            RampEncoding::SrgbRgba8 => self.rasterize_srgb_rgba8(false),
+            RampEncoding::SrgbRgba8OpaqueClamped => self.rasterize_srgb_rgba8(true),
         }
     }
 
@@ -217,7 +258,7 @@ impl<'spec> RampMaskSpec<'spec> {
         GlyphMask::new(0, 0, extent, GlyphMaskPixels::Rgba16F(texels)).map(Some)
     }
 
-    fn rasterize_srgb_rgba8(&self) -> Result<Option<GlyphMask>, DrawError> {
+    fn rasterize_srgb_rgba8(&self, saturate_opaque: bool) -> Result<Option<GlyphMask>, DrawError> {
         let extent = PixelExtent::new(RAMP_SAMPLES, 1)?;
         let last = f64::from(RAMP_SAMPLES - 1);
         let mut texels = Vec::with_capacity(extent.pixel_count());
@@ -225,7 +266,7 @@ impl<'spec> RampMaskSpec<'spec> {
             let pixel = self
                 .stops
                 .color_at(f64::from(sample) / last, self.interpolation);
-            let Some([r, g, b, a]) = pixel.to_clamped_srgb_channels() else {
+            let Some([r, g, b, a]) = srgb_ramp_channels(pixel, saturate_opaque) else {
                 return Ok(None);
             };
             let [Some(r), Some(g), Some(b), Some(a)] = [
@@ -241,14 +282,14 @@ impl<'spec> RampMaskSpec<'spec> {
         for sample in 0..RAMP_SAMPLES - 1 {
             let midpoint = (f64::from(sample) + 0.5) / last;
             let exact = self.stops.color_at(midpoint, self.interpolation);
-            if !within_srgb_ramp_tolerance(&texels, midpoint, exact) {
+            if !within_srgb_ramp_tolerance(&texels, midpoint, exact, saturate_opaque) {
                 return Ok(None);
             }
         }
         for stop in self.stops.iter() {
             let at = stop.position().get();
             let exact = self.stops.color_at(at, self.interpolation);
-            if !within_srgb_ramp_tolerance(&texels, at, exact) {
+            if !within_srgb_ramp_tolerance(&texels, at, exact, saturate_opaque) {
                 return Ok(None);
             }
         }

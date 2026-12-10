@@ -287,3 +287,103 @@ fn rotating_filled_and_stroked_paths_hit_cached_affine_mask_with_zero_reuploads(
     }
     Ok(())
 }
+
+#[test]
+fn subpixel_scrolling_non_rotated_paths_reuse_cached_affine_mask_across_frames()
+-> Result<(), GpuDrawError> {
+    let icon = icon_diamond(24.0)?;
+    let paint = Paint::solid(WorkingColor::from_srgb_u8(220, 140, 60, 255));
+    let mut packer = SurfacePacker::with_partition(256, Partition::specialized())?;
+    let mut session = FrameSession::default();
+    let extent = PixelExtent::new(256, 256)?;
+    let headroom = OutputColorSpace::SrgbRgba8.headroom();
+    let scale = 2.0 * (16.0 / 24.0);
+
+    for (frame_index, [dx, dy]) in [[10.13, 20.27], [10.47, 25.81], [11.02, 31.19]]
+        .into_iter()
+        .enumerate()
+    {
+        let at =
+            AffineTransform::translation(dx, dy)?.concat(AffineTransform::scale(scale, scale)?)?;
+        let mut draft = session.begin(extent);
+        draft.draw(|leaf| {
+            leaf.transformed(at, |inside| {
+                inside.fill_path(Arc::clone(&icon), FillRule::NonZero, paint.clone());
+            });
+        });
+        let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+        packer.pack_plan(&plan, &NoExternalImages, headroom, true)?;
+        assert_eq!(frame_groups(&packer), [MenuGroup::Rects.group()]);
+        let expected_uploads = usize::from(frame_index == 0);
+        assert_eq!(packer.frame.mask_uploads.len(), expected_uploads);
+        let instances = &packer.frame.range.instances;
+        assert_eq!(instances.len(), 1);
+        assert_eq!(instances[0].shape[0], ShapeKind::Glyph.code());
+        assert_eq!(instances[0].shape[3], MaskSampling::AffineBilinear.code());
+    }
+    Ok(())
+}
+
+#[test]
+fn enclosed_rounded_local_and_placement_clips_allow_cached_path_masks() -> Result<(), GpuDrawError>
+{
+    let icon = icon_diamond(24.0)?;
+    let paint = Paint::solid(WorkingColor::from_srgb_u8(230, 180, 90, 255));
+    let card_clip = RoundedRect::new(
+        PixelRect::from_edges(8.0, 8.0, 120.0, 120.0)?,
+        CornerRadii::uniform(12.0)?,
+    );
+    let viewport_clip = RoundedRect::new(
+        PixelRect::from_edges(4.0, 4.0, 124.0, 124.0)?,
+        CornerRadii::uniform(12.0)?,
+    );
+    let local_place = AffineTransform::translation(40.0, 40.0)?;
+    let retained = RetainedLeaf::record(|leaf| {
+        leaf.transformed(local_place, |at| {
+            at.fill_path(Arc::clone(&icon), FillRule::NonZero, paint.clone());
+        });
+    })?;
+
+    let mut packer = SurfacePacker::with_partition(128, Partition::specialized())?;
+    let mut session = FrameSession::default();
+    let mut local_draft = session.begin(PixelExtent::new(128, 128)?);
+    local_draft.draw(|leaf| {
+        leaf.clipped(card_clip, |inside| {
+            inside.transformed(local_place, |at| {
+                at.fill_path(Arc::clone(&icon), FillRule::NonZero, paint);
+            });
+        });
+    });
+    let local_plan = FramePlanner::default().plan(local_draft.finish_borrowed())?;
+    packer.pack_plan(
+        &local_plan,
+        &NoExternalImages,
+        OutputColorSpace::SrgbRgba8.headroom(),
+        true,
+    )?;
+    assert_eq!(frame_groups(&packer), [MenuGroup::Rects.group()]);
+    assert_eq!(packer.frame.mask_uploads.len(), 1);
+    assert_eq!(packer.frame.range.instances.len(), 1);
+    assert_eq!(
+        packer.frame.range.instances[0].shape[0],
+        ShapeKind::Glyph.code()
+    );
+
+    pack_retained_frame(
+        &mut packer,
+        &mut session,
+        &retained,
+        true,
+        Some(viewport_clip),
+    )?;
+    assert_eq!(frame_groups(&packer), [MenuGroup::Rects.group()]);
+    let drawn_instances: usize = packer
+        .frame
+        .steps
+        .iter()
+        .flat_map(Step::runs)
+        .map(|run| run.instances.len())
+        .sum();
+    assert_eq!(drawn_instances, 1);
+    Ok(())
+}

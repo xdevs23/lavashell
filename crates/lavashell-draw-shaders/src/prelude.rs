@@ -6,8 +6,8 @@ use crate::records::{
 };
 use crate::shader_codes::{
     BrushKind, ClipOutlineKind, ExternalFiltering, FieldAreaKind, FieldMemberKind, FieldNodeKind,
-    GradientGeometry, LayerTint, LayerUpsample, MaskSampling, MemberAreaKind, OutputChannels,
-    ShaderCode, ShapeKind, SpaceCoordinates, ToneMapMode,
+    GradientGeometry, GradientOutputSpace, LayerTint, LayerUpsample, MaskSampling, MemberAreaKind,
+    OutputChannels, ShaderCode, ShapeKind, SpaceCoordinates, ToneMapMode,
 };
 use crate::target::ShaderTarget;
 use crate::tiles::{BLENDED_MEMBER_COUNT, FIELD_TILE_LEVELS, FIELD_TILE_PIXELS};
@@ -177,12 +177,14 @@ pub(crate) fn wgsl_prelude(target: ShaderTarget) -> Result<String, DrawShaderErr
     let downsample_taps =
         BlurPyramidPlan::downsample_taps().map(|(offset, weight)| [f64::from(offset), weight]);
     let rec2020_from_srgb = ColorPrimaries::Srgb.to_primaries(ColorPrimaries::Rec2020);
+    let srgb_from_rec2020 = ColorPrimaries::Rec2020.to_primaries(ColorPrimaries::Srgb);
     let linear_rec2020_from_oklab_lms = rec2020_from_srgb
         .mul_mat(GamutMatrix::from_rows(LINEAR_SRGB_FROM_OKLAB_LMS))
         .rows();
     let constants = (codes::<ShapeKind>())
         .chain(codes::<BrushKind>())
         .chain(codes::<GradientGeometry>())
+        .chain(codes::<GradientOutputSpace>())
         .chain(codes::<SpaceCoordinates>())
         .chain(codes::<LayerTint>())
         .chain(codes::<LayerUpsample>())
@@ -242,6 +244,7 @@ pub(crate) fn wgsl_prelude(target: ShaderTarget) -> Result<String, DrawShaderErr
             float("CLIP_Y_OF_ROW_ZERO", target.clip_y.of_row_zero())?,
             rows("DOWNSAMPLE_TAPS", &downsample_taps)?,
             rows("REC2020_FROM_SRGB", &rec2020_from_srgb.rows())?,
+            rows("SRGB_FROM_REC2020", &srgb_from_rec2020.rows())?,
             rows("OKLAB_LMS_ROOTS_FROM_OKLAB", &OKLAB_LMS_ROOTS_FROM_OKLAB)?,
             rows("ORDERED_DITHER", &ordered_dither)?,
             rows(

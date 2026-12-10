@@ -88,6 +88,10 @@ fn srgb_primaries_to_rec2020(rgb: vec3<f32>) -> vec3<f32> {
     return rows_times(REC2020_FROM_SRGB, rgb);
 }
 
+fn rec2020_primaries_to_srgb(rgb: vec3<f32>) -> vec3<f32> {
+    return rows_times(SRGB_FROM_REC2020, rgb);
+}
+
 fn hue_turn(path: u32, earlier: f32, later: f32) -> f32 {
     let difference = later - earlier;
     switch path {
@@ -156,7 +160,14 @@ fn interpolate_hue(earlier: vec3<f32>, later: vec3<f32>, fraction: f32, path: u3
     return rem_euclid(start + hue_turn(path, start, end) * fraction, 360.0);
 }
 
-fn interpolate_colors(start: u32, end: u32, fraction_in: f32, space: u32, path: u32) -> vec4<f32> {
+fn interpolate_colors(
+    start: u32,
+    end: u32,
+    fraction_in: f32,
+    space: u32,
+    path: u32,
+    output_space: u32,
+) -> vec4<f32> {
     let fraction = clamp(fraction_in, 0.0, 1.0);
     let earlier = frame_floats_at(start);
     let later = frame_floats_at(end);
@@ -171,7 +182,11 @@ fn interpolate_colors(start: u32, end: u32, fraction_in: f32, space: u32, path: 
     var rgb: vec3<f32>;
     switch space {
         case SPACE_SRGB: {
-            rgb = srgb_primaries_to_rec2020(vec3<f32>(srgb_to_linear(mixed.x), srgb_to_linear(mixed.y), srgb_to_linear(mixed.z)));
+            let srgb = vec3<f32>(srgb_to_linear(mixed.x), srgb_to_linear(mixed.y), srgb_to_linear(mixed.z));
+            if (output_space == GRADIENT_OUTPUT_LINEAR_SRGB) {
+                return vec4<f32>(clamp(srgb, vec3<f32>(0.0), vec3<f32>(1.0)) * alpha, alpha);
+            }
+            rgb = srgb_primaries_to_rec2020(srgb);
         }
         case SPACE_OKLAB: {
             rgb = oklab_to_linear_rec2020(mixed);
@@ -180,6 +195,9 @@ fn interpolate_colors(start: u32, end: u32, fraction_in: f32, space: u32, path: 
             let hue = precise_sin_cos_degrees(interpolate_hue(earlier.xyz, later.xyz, fraction, path));
             rgb = oklab_to_linear_rec2020(vec3<f32>(mixed.x, mixed.y * hue.y, mixed.y * hue.x));
         }
+    }
+    if (output_space == GRADIENT_OUTPUT_LINEAR_SRGB) {
+        return vec4<f32>(clamp(rec2020_primaries_to_srgb(rgb), vec3<f32>(0.0), vec3<f32>(1.0)) * alpha, alpha);
     }
     return vec4<f32>(rgb * alpha, alpha);
 }
@@ -201,7 +219,7 @@ fn evaluate_gradient(record: u32, at: vec2<f32>) -> vec4<f32> {
         }
         let earlier = frame_floats_at(stops.x + 2u).x;
         let fraction = (t - earlier) / (later - earlier);
-        return interpolate_colors(stops.x, end, fraction, header.z, header.w);
+        return interpolate_colors(stops.x, end, fraction, header.z, header.w, stops.z);
     }
     var before = 0u;
     for (var index = 1u; index < stops.y; index++) {
@@ -216,7 +234,7 @@ fn evaluate_gradient(record: u32, at: vec2<f32>) -> vec4<f32> {
     let end = start + STOP_SIZE;
     let earlier = frame_floats_at(start + 2u).x;
     let fraction = (t - earlier) / (frame_floats_at(end + 2u).x - earlier);
-    return interpolate_colors(start, end, fraction, header.z, header.w);
+    return interpolate_colors(start, end, fraction, header.z, header.w, stops.z);
 }
 
 fn gradient_source(record: u32, at: vec2<f32>, opacity: f32) -> vec4<f32> {

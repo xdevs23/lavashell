@@ -82,6 +82,7 @@ pub use glyph::{
 };
 pub use gradient::{
     GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, SweepDirection,
+    ValidatedSrgbStops,
 };
 pub use image::WorkingImage;
 pub use image_brush::{

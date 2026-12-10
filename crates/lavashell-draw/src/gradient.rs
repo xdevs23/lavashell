@@ -83,6 +83,49 @@ pub struct GradientStops {
     rest: Vec<GradientStop>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct ValidatedSrgbStops<'stops> {
+    stops: &'stops GradientStops,
+}
+
+impl<'stops> ValidatedSrgbStops<'stops> {
+    #[must_use]
+    pub const fn stops(self) -> &'stops GradientStops {
+        self.stops
+    }
+
+    #[must_use]
+    pub fn stays_in_srgb_gamut(self, interpolation: InterpolationSpace) -> bool {
+        const INTERVAL_SAMPLES: u32 = 32;
+        match interpolation {
+            InterpolationSpace::LinearRec2020 | InterpolationSpace::Srgb => true,
+            InterpolationSpace::Oklab | InterpolationSpace::Oklch(_) => {
+                let mut previous = self.stops.first;
+                for next in &self.stops.rest {
+                    let start = previous.position.get();
+                    let span = next.position.get() - start;
+                    if span > 0.0 {
+                        for step in 1..INTERVAL_SAMPLES {
+                            let fraction = f64::from(step) / f64::from(INTERVAL_SAMPLES);
+                            let t = start + span * fraction;
+                            if self
+                                .stops
+                                .color_at(t, interpolation)
+                                .to_clamped_srgb_channels()
+                                .is_none()
+                            {
+                                return false;
+                            }
+                        }
+                    }
+                    previous = *next;
+                }
+                true
+            }
+        }
+    }
+}
+
 impl GradientStops {
     pub fn new(first: GradientStop, rest: Vec<GradientStop>) -> Result<Self, DrawError> {
         let stops = Self { first, rest };
@@ -104,6 +147,27 @@ impl GradientStops {
             *before.last().unwrap_or(&self.first),
             after.first().copied(),
         )
+    }
+
+    #[must_use]
+    pub fn all_in_srgb_gamut(&self) -> bool {
+        (self.iter()).all(|stop| stop.color.to_srgb_premultiplied().is_some())
+    }
+
+    #[must_use]
+    pub fn validate_srgb(&self) -> Option<ValidatedSrgbStops<'_>> {
+        self.all_in_srgb_gamut()
+            .then_some(ValidatedSrgbStops { stops: self })
+    }
+
+    #[must_use]
+    pub fn all_opaque(&self) -> bool {
+        (self.iter()).all(|stop| stop.color.alpha() == UnitInterval::ONE)
+    }
+
+    #[must_use]
+    pub fn stays_in_srgb_gamut(&self, interpolation: InterpolationSpace) -> bool {
+        (self.validate_srgb()).is_some_and(|validated| validated.stays_in_srgb_gamut(interpolation))
     }
 
     pub(crate) fn color_at(&self, t: f64, interpolation: InterpolationSpace) -> WorkingPixel {

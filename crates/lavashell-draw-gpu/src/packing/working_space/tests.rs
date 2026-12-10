@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod oklch_and_analytical;
+
 use super::*;
 use crate::packing::test_support::{
     NoExternalImages, NoPrograms, UnlimitedAtlasHost, mask_staging,

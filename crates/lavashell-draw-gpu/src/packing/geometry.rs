@@ -7,7 +7,7 @@ use super::axis_rrect::{
 use super::needs::PieceNeeds;
 use super::outlines::{ClipRegion, PackedClip};
 use super::runs::{PieceSource, RunPiece};
-use super::{Packing, RangeId, WorkingSpace, order_pieces, premultiplied_in};
+use super::{Packing, RangeId, order_pieces, premultiplied_in};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::glyph_pages::AtlasPage;
@@ -386,10 +386,8 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 brush: Brush::Gradient(spec),
                 ..
             }) => {
-                if let Some(ramp) = self.try_ramp_paint(spec, paint_from_local)? {
+                if let Some(ramp) = self.try_ramp_paint(op, spec, paint_from_local)? {
                     ramp
-                } else if self.working_space == WorkingSpace::LinearSrgb {
-                    return Err(GpuDrawError::MissingSrgbGradientRamp);
                 } else {
                     PackedPaint {
                         paint: [BrushKind::Gradient.code(), self.gradient(spec)?, 0, 0],

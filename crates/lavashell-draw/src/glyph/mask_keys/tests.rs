@@ -176,3 +176,98 @@ fn shadow_mask_rasterization_matches_direct_evaluation_for_symmetric_and_asymmet
     }
     Ok(())
 }
+
+#[test]
+fn translated_scaled_paths_share_mask_keys_across_integer_and_subpixel_scroll_offsets()
+-> Result<(), DrawError> {
+    use super::AtlasMaskKey;
+    use crate::geometry::VectorPoint;
+    use crate::paint::Paint;
+    use crate::path::{PathCommand, PathContour, PathData};
+    use crate::primitive::{LoweringScope, PathCache, PrimitiveOp, PrimitiveShape};
+    use crate::scene::PrimitiveCommand;
+    use crate::shape::ShapeArena;
+
+    let p = |x: f64, y: f64| VectorPoint::new(x, y);
+    let icon = Arc::new(PathData::from_contours(vec![PathContour::new(vec![
+        PathCommand::MoveTo(p(3.0, 6.0)?),
+        PathCommand::LineTo(p(21.0, 12.0)?),
+        PathCommand::LineTo(p(6.0, 21.0)?),
+        PathCommand::Close,
+    ])]));
+    let command = PrimitiveCommand::FillPath {
+        path: Arc::clone(&icon),
+        rule: FillRule::NonZero,
+        paint: Paint::solid(WorkingColor::from_srgb_u8(240, 240, 240, 255)),
+    };
+    let mut shapes = ShapeArena::default();
+    let mut cache = PathCache::default();
+    let scale = 2.0 * (16.0 / 24.0);
+
+    let mut lower_at = |dx: f64, dy: f64| -> Result<(AtlasMaskKey, [i32; 2], bool), DrawError> {
+        let transform =
+            AffineTransform::translation(dx, dy)?.concat(AffineTransform::scale(scale, scale)?)?;
+        let scope = LoweringScope {
+            transform,
+            ..LoweringScope::ROOT
+        };
+        let op = PrimitiveOp::lower(&command, scope, &mut shapes, &mut cache)?
+            .ok_or(DrawError::GeometryOverflow)?;
+        let PrimitiveShape::Path(path) = op.shape() else {
+            return Err(DrawError::GeometryOverflow);
+        };
+        let spec = PathMaskSpec::of(path, 256).ok_or(DrawError::GeometryOverflow)?;
+        Ok((
+            spec.key(),
+            spec.origin(),
+            matches!(spec.mode(), PathMaskMode::Direct),
+        ))
+    };
+
+    let (first_key, first_origin, first_direct) = lower_at(100.0, 200.0)?;
+    let (second_key, second_origin, second_direct) = lower_at(100.0, 540.0)?;
+    assert!(first_direct);
+    assert!(second_direct);
+    assert_eq!(first_key, second_key);
+    assert_eq!(hash_of(&first_key), hash_of(&second_key));
+    assert_ne!(first_origin, second_origin);
+
+    let (subpixel_one_key, subpixel_one_origin, subpixel_one_direct) = lower_at(100.13, 200.27)?;
+    let (subpixel_two_key, subpixel_two_origin, subpixel_two_direct) = lower_at(100.67, 204.91)?;
+    assert!(!subpixel_one_direct);
+    assert!(!subpixel_two_direct);
+    assert_eq!(subpixel_one_key, subpixel_two_key);
+    assert_eq!(hash_of(&subpixel_one_key), hash_of(&subpixel_two_key));
+    assert_eq!(subpixel_one_origin, subpixel_two_origin);
+
+    for [sx, sy] in [[-1.0, 1.0], [1.0, -1.0], [-1.0, -1.0]] {
+        let mut lower_reflected =
+            |dx: f64, dy: f64| -> Result<(AtlasMaskKey, [i32; 2], bool), DrawError> {
+                let transform = AffineTransform::translation(dx, dy)?
+                    .concat(AffineTransform::scale(sx, sy)?)?;
+                let scope = LoweringScope {
+                    transform,
+                    ..LoweringScope::ROOT
+                };
+                let op = PrimitiveOp::lower(&command, scope, &mut shapes, &mut cache)?
+                    .ok_or(DrawError::GeometryOverflow)?;
+                let PrimitiveShape::Path(path) = op.shape() else {
+                    return Err(DrawError::GeometryOverflow);
+                };
+                let spec = PathMaskSpec::of(path, 256).ok_or(DrawError::GeometryOverflow)?;
+                Ok((
+                    spec.key(),
+                    spec.origin(),
+                    matches!(spec.mode(), PathMaskMode::Direct),
+                ))
+            };
+        let (zero_key, zero_origin, zero_direct) = lower_reflected(0.0, 0.0)?;
+        let (shifted_key, shifted_origin, shifted_direct) = lower_reflected(80.0, 40.0)?;
+        assert!(zero_direct);
+        assert!(shifted_direct);
+        assert_eq!(zero_key, shifted_key);
+        assert_eq!(hash_of(&zero_key), hash_of(&shifted_key));
+        assert_ne!(zero_origin, shifted_origin);
+    }
+    Ok(())
+}

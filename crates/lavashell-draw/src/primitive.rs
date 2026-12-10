@@ -237,10 +237,10 @@ impl PathCache {
         };
         let (local_segments, local_bounds) =
             self.local_segments(path, stroke, local_key, decomposed.local_transform)?;
-        if decomposed.is_rotated_similarity {
-            let Some(local_bounds) = local_bounds else {
-                return Ok(None);
-            };
+        let Some(local_bounds) = local_bounds else {
+            return Ok(None);
+        };
+        if decomposed.to_device != AffineTransform::IDENTITY {
             let transformed_bounds =
                 validated_transformed_bounds(&local_segments, decomposed.to_device)?;
             let canonical = CanonicalPath::new(local_segments, local_bounds, decomposed.to_device);
@@ -264,21 +264,16 @@ impl PathCache {
                 bounds,
             }));
         }
-        let segments: Arc<[FlatSegment]> = if decomposed.to_device == AffineTransform::IDENTITY {
-            local_segments
-        } else {
-            transform_segments(&local_segments, decomposed.to_device)?.into()
-        };
         self.pin_path(path_addr, path);
         self.entries.extend([(
             key,
             CachedPath {
                 local_key,
-                segments: CachedSegments::Exact(Arc::clone(&segments)),
+                segments: CachedSegments::Exact(Arc::clone(&local_segments)),
                 used: true,
             },
         )]);
-        Ok(Some(LoweredPath::Exact(segments)))
+        Ok(Some(LoweredPath::Exact(local_segments)))
     }
 
     fn local_segments(
@@ -414,32 +409,37 @@ struct DecomposedPathTransform {
     local_key: LocalTransformKey,
     local_transform: AffineTransform,
     to_device: AffineTransform,
-    is_rotated_similarity: bool,
 }
 
 fn decompose_path_transform(
     transform: AffineTransform,
 ) -> Result<DecomposedPathTransform, DrawError> {
+    let [m0, m1, m2, m3, m4, m5] = transform.matrix();
+    let axis_aligned = transform.is_axis_aligned() && m0 != 0.0 && m3 != 0.0;
     if let Some(scale) = similarity_scale(transform) {
         let canonical = canonical_scale(scale);
-        let local_transform = AffineTransform::scale(canonical, canonical)?;
-        let to_device =
-            transform.concat(AffineTransform::scale(1.0 / canonical, 1.0 / canonical)?)?;
-        return Ok(DecomposedPathTransform {
-            local_key: LocalTransformKey::Uniform(canonical.to_bits()),
-            local_transform,
-            to_device,
-            is_rotated_similarity: !transform.is_axis_aligned(),
-        });
+        let exact_axis_scale =
+            m0.to_bits() == canonical.to_bits() && m3.to_bits() == canonical.to_bits();
+        if !axis_aligned || exact_axis_scale {
+            let local_transform = AffineTransform::scale(canonical, canonical)?;
+            let to_device = if axis_aligned {
+                AffineTransform::translation(m4, m5)?
+            } else {
+                transform.concat(AffineTransform::scale(1.0 / canonical, 1.0 / canonical)?)?
+            };
+            return Ok(DecomposedPathTransform {
+                local_key: LocalTransformKey::Uniform(canonical.to_bits()),
+                local_transform,
+                to_device,
+            });
+        }
     }
-    let [m0, m1, m2, m3, m4, m5] = transform.matrix();
     let local_transform = AffineTransform::new([m0, m1, m2, m3, 0.0, 0.0])?;
     let to_device = AffineTransform::translation(m4, m5)?;
     Ok(DecomposedPathTransform {
-        local_key: LocalTransformKey::Linear([m0, m1, m2, m3].map(f64::to_bits)),
+        local_key: LocalTransformKey::Linear([m0, m1, m2, m3].map(|entry| (entry + 0.0).to_bits())),
         local_transform,
         to_device,
-        is_rotated_similarity: false,
     })
 }
 

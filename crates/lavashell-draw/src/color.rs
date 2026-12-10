@@ -273,8 +273,22 @@ impl WorkingPixel {
 
     pub(crate) fn to_clamped_srgb_channels(self) -> Option<[f64; 4]> {
         let alpha = clamp_srgb_unit(self.a)?;
-        let [r, g, b] =
-            LinearRec2020::from_channels(self.color_channels()).to_clamped_srgb_linear()?;
+        let [r, g, b] = LinearRec2020::from_channels(self.color_channels()).to_srgb_linear();
+        Some([
+            clamp_srgb_bounded(r, alpha)?,
+            clamp_srgb_bounded(g, alpha)?,
+            clamp_srgb_bounded(b, alpha)?,
+            alpha,
+        ])
+    }
+
+    pub(crate) fn to_saturated_srgb_channels(self) -> Option<[f64; 4]> {
+        let alpha = clamp_srgb_unit(self.a)?;
+        let [r, g, b] = self.color_channels();
+        require_finite([r, g, b]).ok()?;
+        let [r, g, b] = LinearRec2020::from_channels([r, g, b])
+            .to_srgb_linear()
+            .map(|channel| channel.clamp(0.0, 1.0));
         Some([r, g, b, alpha])
     }
 
@@ -326,9 +340,14 @@ impl Mul<f64> for WorkingPixel {
     }
 }
 
+fn clamp_srgb_bounded(channel: f64, upper: f64) -> Option<f64> {
+    (channel.is_finite()
+        && (-SRGB_GAMUT_TOLERANCE..=upper + SRGB_GAMUT_TOLERANCE).contains(&channel))
+    .then(|| channel.clamp(0.0, upper))
+}
+
 fn clamp_srgb_unit(channel: f64) -> Option<f64> {
-    (channel.is_finite() && (-SRGB_GAMUT_TOLERANCE..=1.0 + SRGB_GAMUT_TOLERANCE).contains(&channel))
-        .then(|| channel.clamp(0.0, 1.0))
+    clamp_srgb_bounded(channel, 1.0)
 }
 
 // https://www.w3.org/TR/css-color-4/#color-conversion-code

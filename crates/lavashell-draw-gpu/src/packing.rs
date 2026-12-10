@@ -27,11 +27,10 @@ use crate::instance_space::InstanceSpace;
 use crate::staged_bytes::{MaskStaging, SpaceWrite, StagedBytes};
 use crate::steps::{PassClear, PassStart, RootStart, Step};
 use crate::uploaded_images::ImageUse;
-use crate::word_space::narrow_to_f32;
 use lavashell_draw::{
-    AtlasMaskKey, AtlasPlacement, AtlasSlot, DrawError, ExecutionPlan, ExternalImageId, FrameCache,
+    AtlasMaskKey, AtlasPlacement, AtlasSlot, ExecutionPlan, ExternalImageId, FrameCache,
     FramesInFlight, GlyphAtlas, GlyphMask, GlyphMaskPixels, OutputColorSpace, PassKind,
-    PixelExtent, PixelRange, Placement, RampMaskKey, ShapeArena, TimingLabel, WorkingColor,
+    PixelExtent, PixelRange, Placement, RampMaskKey, ShapeArena, TimingLabel,
 };
 use lavashell_draw_shaders::DualSource;
 use lavashell_draw_shaders::records::InstanceRecord;
@@ -356,10 +355,6 @@ fn local_edges(range: &PixelRange, placement: Placement) -> [f64; 4] {
     let [x, y] = placement.offset().map(f64::from);
     let [left, top, right, bottom] = range_edges(range);
     [left - x, top - y, right - x, bottom - y]
-}
-
-fn premultiplied(color: WorkingColor) -> Result<[f32; 4], DrawError> {
-    narrow_to_f32(color.to_premultiplied().channels())
 }
 
 fn order_pieces(

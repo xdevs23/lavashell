@@ -170,6 +170,16 @@ enum_with_values! {
 
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum GradientOutputSpace {
+        LinearRec2020,
+        LinearSrgb,
+    }
+
+    const ALL;
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum LayerTint {
         Plain,
         Tinted,
@@ -392,6 +402,18 @@ impl ShaderCode for SpaceCoordinates {
             Self::Srgb => 1,
             Self::Oklab => 2,
             Self::Oklch => 3,
+        }
+    }
+}
+
+impl ShaderCode for GradientOutputSpace {
+    const PREFIX: &'static str = "GRADIENT_OUTPUT";
+    const VALUES: &'static [Self] = &Self::ALL;
+
+    fn code(self) -> u32 {
+        match self {
+            Self::LinearRec2020 => 0,
+            Self::LinearSrgb => 1,
         }
     }
 }

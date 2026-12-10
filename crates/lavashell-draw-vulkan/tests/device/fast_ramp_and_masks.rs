@@ -279,3 +279,108 @@ fn folded_half_scale_upsample_blurs_emit_fewer_passes_and_match_reference()
     parity_with_reference(scene)?.assert_within_bounds("folded half-scale backdrop and group blur");
     Ok(())
 }
+
+#[test]
+fn scrolling_and_clipped_non_rotated_paths_reuse_atlas_masks_and_match_reference()
+-> Result<(), VulkanTestFailure> {
+    let icon = icon_path()?;
+    let paint = Paint::solid(WorkingColor::from_srgb_u8(230, 170, 80, 255));
+    let scale = 2.0 * (16.0 / 24.0);
+    let card_clip = rounded([0.0, 28.0, 156.0, 92.0], 12.0)?;
+    let extent = PixelExtent::new(160, 96)?;
+    let partition = Partition::specialized();
+    let mut atlas = GlyphAtlas::new(&TestAtlasHost);
+    let mut space = InstanceSpace::new(());
+    let mut path_tiles = PathTileCache::default();
+    let mut frame = FrameData::<StandInSampling>::new(mask_staging()?);
+    let mut planner = FramePlanner::default();
+    let mut session = FrameSession::default();
+
+    let first_integer =
+        AffineTransform::translation(12.0, 2.0)?.concat(AffineTransform::scale(scale, scale)?)?;
+    let second_integer =
+        AffineTransform::translation(64.0, 2.0)?.concat(AffineTransform::scale(scale, scale)?)?;
+    let reflected_first =
+        AffineTransform::translation(128.0, 2.0)?.concat(AffineTransform::scale(-1.0, 1.0)?)?;
+    let reflected_second =
+        AffineTransform::translation(148.0, 32.0)?.concat(AffineTransform::scale(-1.0, 1.0)?)?;
+    let integer_scene = record(&mut session, extent, |draft| {
+        draft.draw(|leaf| {
+            leaf.transformed(first_integer, |inside| {
+                inside.fill_path(Arc::clone(&icon), FillRule::NonZero, paint.clone());
+            });
+            leaf.transformed(second_integer, |inside| {
+                inside.fill_path(Arc::clone(&icon), FillRule::NonZero, paint.clone());
+            });
+            leaf.transformed(reflected_first, |inside| {
+                inside.fill_path(Arc::clone(&icon), FillRule::NonZero, paint.clone());
+            });
+            leaf.transformed(reflected_second, |inside| {
+                inside.fill_path(Arc::clone(&icon), FillRule::NonZero, paint.clone());
+            });
+        });
+    });
+    parity_with_reference(integer_scene)?.assert_within_bounds("scaled integer shared path mask");
+
+    let scroll_offsets = [[16.13, 40.27], [16.47, 41.81], [16.89, 43.39]];
+    for (index, [scroll_x, scroll_y]) in scroll_offsets.into_iter().enumerate() {
+        let scrolled = AffineTransform::translation(scroll_x, scroll_y)?
+            .concat(AffineTransform::scale(scale, scale)?)?;
+
+        let scene = record(&mut session, extent, |draft| {
+            draft.draw(|leaf| {
+                leaf.transformed(first_integer, |inside| {
+                    inside.fill_path(Arc::clone(&icon), FillRule::NonZero, paint.clone());
+                });
+                leaf.transformed(second_integer, |inside| {
+                    inside.fill_path(Arc::clone(&icon), FillRule::NonZero, paint.clone());
+                });
+                leaf.clipped(card_clip, |clipped| {
+                    clipped.transformed(scrolled, |inside| {
+                        inside.fill_path(Arc::clone(&icon), FillRule::NonZero, paint.clone());
+                    });
+                });
+            });
+        });
+        let plan = planner.plan(scene)?;
+        frame
+            .pack_in_space(
+                &plan,
+                FrameShading {
+                    dual_source: DualSource::Supported,
+                    programs: &NoPrograms,
+                    routing: PieceRouting {
+                        partition: &partition,
+                        workload: None,
+                    },
+                },
+                RootInputs {
+                    external: &NoExternals,
+                    start: RootStart::Planned,
+                    output_headroom: PARITY_SPACE.headroom(),
+                },
+                SurfacePacking {
+                    atlas: &mut atlas,
+                    space: &mut space,
+                    path_tiles: &mut path_tiles,
+                },
+                FramesInFlight::default(),
+                WorkingSpace::LinearRec2020,
+            )
+            .map_err(VulkanDrawError::from)?;
+        let expected_uploads = if index == 0 { 2 } else { 0 };
+        assert_eq!(frame.mask_uploads.len(), expected_uploads);
+
+        let (executed, drawn) =
+            with_test_device(|device| draw_planned(device, scene, PARITY_SPACE))?;
+        assert_eq!(executed.metrics().primitive_count, 3);
+        let reference = reference_frame(ReferencePrecision::ExactF64, scene, PARITY_SPACE)?;
+        assert_rotated_working_parity(
+            &format!("scroll frame {index}"),
+            extent,
+            &drawn.working,
+            &reference.working,
+        );
+    }
+    Ok(())
+}

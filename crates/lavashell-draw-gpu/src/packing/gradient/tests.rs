@@ -290,3 +290,154 @@ fn rejected_ramp_is_cached_across_frames_and_forgotten_when_unused() -> Result<(
     assert!(packer.frame.rejected_ramps.get(&key).is_none());
     Ok(())
 }
+
+fn analytical_srgb_gradient_scene(
+    session: &mut FrameSession,
+) -> Result<lavashell_draw::ExecutionPlan, GpuDrawError> {
+    use lavashell_draw::{HuePath, NonNegativeScalar};
+
+    let purple = WorkingColor::from_srgb_u8(0xA8, 0x55, 0xF7, 255);
+    let sky = WorkingColor::from_srgb_u8(0x38, 0xBD, 0xF8, 255);
+    let stops = GradientStops::new(
+        GradientStop::new(UnitInterval::ZERO, purple),
+        vec![GradientStop::new(UnitInterval::ONE, sky)],
+    )?;
+    let mid = UnitInterval::new(0.5)?;
+    let hard_stops = GradientStops::new(
+        GradientStop::new(UnitInterval::ZERO, purple),
+        vec![
+            GradientStop::new(mid, purple),
+            GradientStop::new(mid, sky),
+            GradientStop::new(UnitInterval::ONE, sky),
+        ],
+    )?;
+
+    let sweep = Paint::gradient(Arc::new(GradientSpec::new(
+        GradientKind::Sweep {
+            center: point(64.0, 64.0)?,
+            start_angle: FiniteScalar::new(0.0)?,
+            span: PositiveScalar::new(std::f64::consts::TAU)?,
+            direction: SweepDirection::Clockwise,
+        },
+        stops.clone(),
+        GradientExtend::Clamp,
+        InterpolationSpace::Oklch(HuePath::Shorter),
+    )?));
+    let conical = Paint::gradient(Arc::new(GradientSpec::new(
+        GradientKind::TwoPointConical {
+            start_center: point(160.0, 64.0)?,
+            start_radius: NonNegativeScalar::ZERO,
+            end_center: point(192.0, 64.0)?,
+            end_radius: NonNegativeScalar::new(32.0)?,
+        },
+        stops,
+        GradientExtend::Clamp,
+        InterpolationSpace::Oklab,
+    )?));
+    let hard = Paint::gradient(Arc::new(GradientSpec::new(
+        GradientKind::Linear {
+            start: point(0.0, 128.0)?,
+            end: point(256.0, 128.0)?,
+        },
+        hard_stops,
+        GradientExtend::Clamp,
+        InterpolationSpace::Oklch(HuePath::Shorter),
+    )?));
+
+    let rects = [
+        RoundedRect::sharp(PixelRect::from_edges(0.0, 0.0, 128.0, 128.0)?),
+        RoundedRect::sharp(PixelRect::from_edges(128.0, 0.0, 256.0, 128.0)?),
+        RoundedRect::sharp(PixelRect::from_edges(0.0, 128.0, 256.0, 256.0)?),
+    ];
+    let mut draft = session.begin(PixelExtent::new(256, 256)?);
+    draft.draw(|leaf| {
+        leaf.fill_rounded_rect(rects[0], sweep);
+        leaf.fill_rounded_rect(rects[1], conical);
+        leaf.fill_rounded_rect(rects[2], hard);
+    });
+    Ok(FramePlanner::default().plan(draft.finish_borrowed())?)
+}
+
+#[test]
+fn linear_srgb_packs_analytical_gradients_without_missing_ramp_error() -> Result<(), GpuDrawError> {
+    use crate::packing::test_support::{NoPrograms, UnlimitedAtlasHost, mask_staging};
+    use crate::packing::{FrameData, FrameShading, PathTileCache, PieceRouting, SurfacePacking};
+    use crate::{InstanceSpace, RootInputs, RootStart, WorkingSpace};
+    use lavashell_draw::{FramesInFlight, GlyphAtlas};
+    use lavashell_draw_shaders::DualSource;
+    use lavashell_draw_shaders::shader_codes::GradientOutputSpace;
+    use lavashell_test_draw_gpu::StandInSampling;
+
+    let mut session = FrameSession::default();
+    let plan = analytical_srgb_gradient_scene(&mut session)?;
+    let host = UnlimitedAtlasHost {
+        side: 512,
+        frames: FramesInFlight::default(),
+    };
+    let mut atlas = GlyphAtlas::new(&host);
+    let mut space = InstanceSpace::new(());
+    let mut path_tiles = PathTileCache::default();
+    let mut frame = FrameData::<StandInSampling>::new(mask_staging()?);
+    let partition = Partition::specialized();
+    atlas.start_frame(&host);
+    space.start_frame();
+
+    assert_eq!(
+        frame.prepare_working_space(
+            &plan,
+            OutputColorSpace::SrgbRgba8EncodedOnWrite,
+            RootStart::Planned,
+            &atlas,
+        )?,
+        WorkingSpace::LinearSrgb
+    );
+    assert!(frame.try_place_prepared_ramps(&mut atlas));
+    frame.pack_in_space(
+        &plan,
+        FrameShading {
+            dual_source: DualSource::Supported,
+            programs: &NoPrograms,
+            routing: PieceRouting {
+                partition: &partition,
+                workload: None,
+            },
+        },
+        RootInputs {
+            external: &NoExternalImages,
+            start: RootStart::Planned,
+            output_headroom: OutputColorSpace::SrgbRgba8EncodedOnWrite.headroom(),
+        },
+        SurfacePacking {
+            atlas: &mut atlas,
+            space: &mut space,
+            path_tiles: &mut path_tiles,
+        },
+        FramesInFlight::default(),
+        WorkingSpace::LinearSrgb,
+    )?;
+
+    assert_eq!(frame.mask_uploads.len(), 0);
+    let words = frame.range.words.as_slice();
+    assert_eq!(frame.range.instances.len(), 3);
+    for instance in &frame.range.instances {
+        assert_eq!(instance.paint[0], BrushKind::Gradient.code());
+        let record_at = usize::try_from(instance.paint[1])
+            .ok()
+            .ok_or(DrawError::GeometryOverflow)?;
+        let header_stops = words[record_at + 1];
+        assert_eq!(header_stops[2], GradientOutputSpace::LinearSrgb.code());
+        let stops_at = usize::try_from(header_stops[0])
+            .ok()
+            .ok_or(DrawError::GeometryOverflow)?;
+        let stop_count = usize::try_from(header_stops[1])
+            .ok()
+            .ok_or(DrawError::GeometryOverflow)?;
+        for stop_index in 0..stop_count {
+            let premul = words[stops_at + stop_index * 3 + 1].map(f32::from_bits);
+            for channel in premul {
+                assert!((0.0..=1.0).contains(&channel));
+            }
+        }
+    }
+    Ok(())
+}

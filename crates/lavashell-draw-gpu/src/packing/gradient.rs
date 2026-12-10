@@ -2,20 +2,20 @@
 use super::geometry::PackedPaint;
 use super::glyphs::OptionalMaskPlacement;
 use super::needs::PieceNeeds;
-use super::working_space::WorkingSpace;
-use super::{Packing, entry_count, premultiplied};
+use super::working_space::{WorkingSpace, premultiplied_in, ramp_encoding_for};
+use super::{Packing, entry_count};
 use crate::error::{CountedValue, GpuDrawError};
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::glyph_pages::AtlasPage;
 use crate::steps::ImageTexture;
 use crate::word_space::{narrow_to_f32, word_index};
 use lavashell_draw::{
-    AffineTransform, GradientKind, GradientSpec, HuePath, InterpolationSpace, RAMP_SAMPLES,
-    RampEncoding, RampMaskSpec, narrow_f64_to_f32,
+    AffineTransform, GradientKind, GradientSpec, HuePath, InterpolationSpace, PrimitiveOp,
+    RAMP_SAMPLES, RampEncoding, RampMaskSpec, ValidatedSrgbStops, narrow_f64_to_f32,
 };
 use lavashell_draw_shaders::records::{GradientHeader, GradientStopRecord, words_of};
 use lavashell_draw_shaders::shader_codes::{
-    BrushKind, GradientGeometry, ShaderCode, SpaceCoordinates,
+    BrushKind, GradientGeometry, GradientOutputSpace, ShaderCode, SpaceCoordinates,
 };
 
 fn eligible_ramp_geometry(
@@ -34,14 +34,15 @@ fn eligible_ramp_geometry(
     Some((geometry, from_local))
 }
 
-pub(super) fn eligible_ramp_spec(
-    spec: &GradientSpec,
+pub(super) fn eligible_srgb_ramp_spec<'spec>(
+    spec: &'spec GradientSpec,
+    stops: ValidatedSrgbStops<'spec>,
+    opaque_clamped: bool,
     paint_from_local: AffineTransform,
-    encoding: RampEncoding,
     largest_page_side: u32,
-) -> Option<RampMaskSpec<'_>> {
+) -> Option<RampMaskSpec<'spec>> {
     if eligible_ramp_geometry(spec, paint_from_local, largest_page_side).is_some() {
-        RampMaskSpec::of_encoding(spec.stops(), spec.interpolation(), encoding)
+        RampMaskSpec::of_validated_srgb(stops, spec.interpolation(), opaque_clamped)
     } else {
         None
     }
@@ -100,10 +101,11 @@ const fn coordinates_and_hue(space: InterpolationSpace) -> (SpaceCoordinates, Hu
 impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
     pub(super) fn try_ramp_paint(
         &mut self,
+        op: &PrimitiveOp,
         spec: &GradientSpec,
         paint_from_local: AffineTransform,
     ) -> Result<Option<PackedPaint<Sampling>>, GpuDrawError> {
-        let encoding = self.working_space.ramp_encoding();
+        let encoding = ramp_encoding_for(self.working_space, op, spec);
         let Some((geometry, from_local, ramp)) = eligible_ramp(
             spec,
             paint_from_local,
@@ -112,7 +114,11 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         ) else {
             return Ok(None);
         };
-        if self.data.rejected_ramps.get(ramp.ramp_key()).is_some() {
+        let rejected = match self.working_space {
+            WorkingSpace::LinearSrgb => &mut self.data.rejected_srgb_ramps,
+            WorkingSpace::LinearRec2020 => &mut self.data.rejected_ramps,
+        };
+        if rejected.get(ramp.ramp_key()).is_some() {
             return Ok(None);
         }
         let slot = match self.working_space {
@@ -185,6 +191,10 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 narrow_to_f32([end_center.x(), end_center.y(), end_radius.get(), 0.0])?,
             ),
         };
+        let output_space = match self.working_space {
+            WorkingSpace::LinearRec2020 => GradientOutputSpace::LinearRec2020,
+            WorkingSpace::LinearSrgb => GradientOutputSpace::LinearSrgb,
+        };
         let space = spec.interpolation();
         let (coordinates, hue) = coordinates_and_hue(space);
         let stops = (spec.stops().iter())
@@ -193,7 +203,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 let [c0, c1, c2] = space.coordinates_of(color.rgb());
                 Ok(GradientStopRecord {
                     coordinates: narrow_to_f32([c0, c1, c2, color.alpha().get()])?,
-                    premultiplied: premultiplied(color)?,
+                    premultiplied: premultiplied_in(color, self.working_space)?,
                     position: narrow_to_f32([stop.position().get(), 0.0, 0.0, 0.0])?,
                 })
             })
@@ -211,7 +221,12 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 coordinates.code(),
                 hue.code(),
             ],
-            stops: [first_stop, entry_count(stops.len())?, 0, 0],
+            stops: [
+                first_stop,
+                entry_count(stops.len())?,
+                output_space.code(),
+                0,
+            ],
             first,
             second,
         };
