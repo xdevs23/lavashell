@@ -13,7 +13,7 @@ use lavashell_draw::{DrawError, ExecutionPlan};
 use lavashell_draw_gpu::CostTable;
 use lavashell_draw_shaders::Partition;
 use lavashell_vulkan::{Commands, Device, GraphicsPipeline, Image, ImageDescription, RenderTarget};
-use probing::{COMPILE_BUDGET, GPU_BUDGET, ProbeFrame, Probing};
+use probing::{COMPILE_BUDGET, GPU_BUDGET, MEASURED_ROUNDS, ProbeFrame, Probing};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::num::TryFromIntError;
@@ -56,10 +56,31 @@ pub(crate) enum ProbeFailure {
     )]
     GpuBudget { spent: Duration },
     #[error(
+        "a single probe frame took the GPU {spent:?}, beyond the {round_budget:?} budget of one measured round",
+        round_budget = GPU_BUDGET / MEASURED_ROUNDS
+    )]
+    FrameBeyondRoundBudget { spent: Duration },
+    #[error(
+        "the slowest probe frame ({slowest_class:?} for a warm-up class, {slowest_staircase:?} for one staircase layer) cannot fit within the {frame_budget:?} per-frame budget"
+    )]
+    FrameBeyondBudget {
+        slowest_class: Duration,
+        slowest_staircase: Duration,
+        frame_budget: Duration,
+    },
+    #[error(
         "one measured round would take the GPU {staircases:?} on its staircases alone, where \
          {left:?} of the {GPU_BUDGET:?} a calibration may spend are left"
     )]
     RoundBeyondBudget {
+        staircases: Duration,
+        left: Duration,
+    },
+    #[error(
+        "one measured round would take the GPU {classes:?} on warm-up classes plus {staircases:?} on staircases, where even the smallest probe squares exceed the {left:?} left of {GPU_BUDGET:?}"
+    )]
+    ClassesBeyondBudget {
+        classes: Duration,
         staircases: Duration,
         left: Duration,
     },

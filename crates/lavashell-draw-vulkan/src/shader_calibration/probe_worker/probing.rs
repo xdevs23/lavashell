@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::ProbeFailure;
-use crate::shader_calibration::probe_scenes::{PredictedProbeTime, ProbeScene, ProbeSize};
+use crate::shader_calibration::probe_scenes::{
+    PredictedProbeTime, ProbeFit, ProbeScene, ProbeSize,
+};
 use lavashell_draw_gpu::CostTable;
 use lavashell_draw_shaders::{MenuGroup, MenuGroups, Partition};
 use lavashell_enum_values::FlagSet;
@@ -12,7 +14,7 @@ use std::time::Duration;
 
 pub(super) const COMPILE_BUDGET: Duration = Duration::from_secs(4);
 pub(super) const GPU_BUDGET: Duration = Duration::from_secs(1);
-const MEASURED_ROUNDS: u32 = 3;
+pub(super) const MEASURED_ROUNDS: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum ProbePair {
@@ -149,17 +151,37 @@ impl Probing {
         if building > COMPILE_BUDGET {
             return Err(ProbeFailure::CompileBudget { spent: building });
         }
+        let over_budget = self.gpu_spent > GPU_BUDGET;
+        let slow_frame = time > GPU_BUDGET / MEASURED_ROUNDS;
         let finished_schedule = self.next == self.schedule.len();
         match self.phase {
-            Phase::Warming if finished_schedule => self.measure().map(|()| None),
-            Phase::Warming => Ok(None),
-            Phase::Measuring(_) => {
-                let over_budget = self.gpu_spent > GPU_BUDGET;
-                if over_budget && self.completed_rounds() == 0 {
-                    let spent = self.gpu_spent;
-                    return Err(ProbeFailure::GpuBudget { spent });
+            Phase::Warming => {
+                if over_budget {
+                    return Err(ProbeFailure::GpuBudget {
+                        spent: self.gpu_spent,
+                    });
                 }
-                if over_budget || finished_schedule {
+                if slow_frame {
+                    return Err(ProbeFailure::FrameBeyondRoundBudget { spent: time });
+                }
+                if finished_schedule {
+                    self.measure().map(|()| None)
+                } else {
+                    Ok(None)
+                }
+            }
+            Phase::Measuring(_) => {
+                if self.completed_rounds() == 0 {
+                    if over_budget {
+                        return Err(ProbeFailure::GpuBudget {
+                            spent: self.gpu_spent,
+                        });
+                    }
+                    if slow_frame {
+                        return Err(ProbeFailure::FrameBeyondRoundBudget { spent: time });
+                    }
+                }
+                if over_budget || slow_frame || finished_schedule {
                     self.cost_table().map(Some)
                 } else {
                     Ok(None)
@@ -191,16 +213,20 @@ impl Probing {
             PredictedProbeTime {
                 classes_at_warming: Duration::ZERO,
                 staircases_per_layer: Duration::ZERO,
+                slowest_class_at_warming: Duration::ZERO,
+                slowest_staircase_per_layer: Duration::ZERO,
             },
             |so_far, frame| {
                 let time = warmed(frame)?;
                 Ok::<_, ProbeFailure>(match frame.pair {
                     ProbePair::Drawing { .. } => PredictedProbeTime {
                         classes_at_warming: so_far.classes_at_warming + time,
+                        slowest_class_at_warming: so_far.slowest_class_at_warming.max(time),
                         ..so_far
                     },
                     ProbePair::Switching { .. } => PredictedProbeTime {
                         staircases_per_layer: so_far.staircases_per_layer + time,
+                        slowest_staircase_per_layer: so_far.slowest_staircase_per_layer.max(time),
                         ..so_far
                     },
                 })
@@ -209,15 +235,38 @@ impl Probing {
         let one_round = PredictedProbeTime {
             classes_at_warming: rounds.classes_at_warming / MEASURED_ROUNDS,
             staircases_per_layer: rounds.staircases_per_layer / MEASURED_ROUNDS,
+            ..rounds
         };
-        let fitted = match ProbeSize::within(left, rounds)? {
-            Some(size) => Some(size),
-            None => ProbeSize::within(left, one_round)?,
+        let frame_budget = left / u32::try_from(Self::frames_per_round())?;
+        let fitted = match ProbeSize::within(left, frame_budget, rounds)? {
+            fit @ (ProbeFit::Size(_) | ProbeFit::SingleFrameExceedsBudget) => fit,
+            ProbeFit::StaircasesExceedBudget | ProbeFit::ClassesExceedBudget => {
+                ProbeSize::within(left, frame_budget, one_round)?
+            }
         };
-        let size = fitted.ok_or(ProbeFailure::RoundBeyondBudget {
-            staircases: one_round.staircases_per_layer,
-            left,
-        })?;
+        let size = match fitted {
+            ProbeFit::Size(size) => size,
+            ProbeFit::StaircasesExceedBudget => {
+                return Err(ProbeFailure::RoundBeyondBudget {
+                    staircases: one_round.staircases_per_layer,
+                    left,
+                });
+            }
+            ProbeFit::ClassesExceedBudget => {
+                return Err(ProbeFailure::ClassesBeyondBudget {
+                    classes: one_round.classes_at_warming,
+                    staircases: one_round.staircases_per_layer,
+                    left,
+                });
+            }
+            ProbeFit::SingleFrameExceedsBudget => {
+                return Err(ProbeFailure::FrameBeyondBudget {
+                    slowest_class: rounds.slowest_class_at_warming,
+                    slowest_staircase: rounds.slowest_staircase_per_layer,
+                    frame_budget,
+                });
+            }
+        };
         self.phase = Phase::Measuring(size);
         self.schedule = schedule;
         self.next = 0;
