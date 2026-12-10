@@ -41,7 +41,7 @@ fn masked_coverage(fragment: Fragment) -> vec4<f32> {
 
 fn shade_glyph(fragment: Fragment) -> Shaded {
     let coverage = masked_coverage(fragment);
-    return Shaded(coverage, shape_source(fragment.index, local_position(fragment)));
+    return Shaded(coverage, shape_source(fragment));
 }
 
 @fragment

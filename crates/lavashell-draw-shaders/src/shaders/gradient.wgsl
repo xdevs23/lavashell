@@ -79,9 +79,9 @@ fn apply_extend(extend: u32, t: f32) -> Parameter {
 }
 
 // https://bottosson.github.io/posts/oklab/#converting-from-linear-srgb-to-oklab
-fn oklab_to_linear_srgb(lab: vec3<f32>) -> vec3<f32> {
+fn oklab_to_linear_rec2020(lab: vec3<f32>) -> vec3<f32> {
     let roots = rows_times(OKLAB_LMS_ROOTS_FROM_OKLAB, lab);
-    return rows_times(LINEAR_SRGB_FROM_OKLAB_LMS, roots * roots * roots);
+    return rows_times(LINEAR_REC2020_FROM_OKLAB_LMS, roots * roots * roots);
 }
 
 fn srgb_primaries_to_rec2020(rgb: vec3<f32>) -> vec3<f32> {
@@ -174,11 +174,11 @@ fn interpolate_colors(start: u32, end: u32, fraction_in: f32, space: u32, path: 
             rgb = srgb_primaries_to_rec2020(vec3<f32>(srgb_to_linear(mixed.x), srgb_to_linear(mixed.y), srgb_to_linear(mixed.z)));
         }
         case SPACE_OKLAB: {
-            rgb = srgb_primaries_to_rec2020(oklab_to_linear_srgb(mixed));
+            rgb = oklab_to_linear_rec2020(mixed);
         }
         default: {
             let hue = precise_sin_cos_degrees(interpolate_hue(earlier.xyz, later.xyz, fraction, path));
-            rgb = srgb_primaries_to_rec2020(oklab_to_linear_srgb(vec3<f32>(mixed.x, mixed.y * hue.y, mixed.y * hue.x)));
+            rgb = oklab_to_linear_rec2020(vec3<f32>(mixed.x, mixed.y * hue.y, mixed.y * hue.x));
         }
     }
     return vec4<f32>(rgb * alpha, alpha);
@@ -219,6 +219,6 @@ fn evaluate_gradient(record: u32, at: vec2<f32>) -> vec4<f32> {
     return interpolate_colors(start, end, fraction, header.z, header.w);
 }
 
-fn gradient_source(index: u32, center: vec2<f32>) -> vec4<f32> {
-    return evaluate_gradient(instance_paint(index).y, paint_position(index, center)) * paint_opacity(index);
+fn gradient_source(record: u32, at: vec2<f32>, opacity: f32) -> vec4<f32> {
+    return evaluate_gradient(record, at) * opacity;
 }

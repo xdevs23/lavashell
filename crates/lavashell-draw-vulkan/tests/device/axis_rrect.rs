@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::images::{brush, patterned_image};
 use super::parity::solid;
 use super::programs::{ProgramInput, ProgramsByInput};
 use super::{
@@ -7,9 +8,10 @@ use super::{
 };
 use lavashell_draw::{
     AffineTransform, CornerRadii, CornerRadius, DrawError, FrameSession, GradientExtend,
-    GradientKind, GradientSpec, GradientStop, GradientStops, InterpolationSpace, Paint,
-    PixelExtent, PositiveScalar, RetainedLeaf, RoundedRect, RoundedShadow, ShadowInterior,
-    UnitInterval, VectorPoint, WorkingColor,
+    GradientKind, GradientSpec, GradientStop, GradientStops, HuePath, ImageSampling,
+    InterpolationSpace, NonNegativeScalar, Paint, PixelExtent, PixelRect, PositiveScalar,
+    RetainedLeaf, RoundedRect, RoundedRectShape, RoundedShadow, SHADOW_REACH_SIGMAS,
+    ShadowInterior, UnitInterval, VectorPoint, WorkingColor,
 };
 use std::sync::Arc;
 
@@ -191,13 +193,42 @@ fn vulkan_retained_leaf_matches_reference_when_placement_outline_clip_toggles()
         recorded.fill_rounded_rect(card, solid(60, 110, 220, 235));
         recorded.fill_band(outer_ring, inner_ring, solid(245, 200, 70, 240));
     })?;
-    let extent = PixelExtent::new(128, 128)?;
-    let sharp_clip = RoundedRect::sharp(rect(16.0, 16.0, 112.0, 112.0)?);
-    let rounded_clip = rounded([20.0, 20.0, 100.0, 96.0], 26.0)?;
+    let extent = PixelExtent::new(352, 352)?;
+    let sharp_clip = RoundedRect::sharp(rect(8.0, 8.0, 344.0, 344.0)?);
+    let rounded_clip = rounded([8.0, 8.0, 344.0, 344.0], 20.0)?;
+    let clip_bands =
+        RoundedRectShape::new(rounded_clip, AffineTransform::IDENTITY)?.inscribed_bands()?;
+    let enclosed_in_clip = |rect: PixelRect| {
+        clip_bands.into_iter().flatten().any(|band| {
+            band.min_x() <= rect.min_x()
+                && band.min_y() <= rect.min_y()
+                && rect.max_x() <= band.max_x()
+                && rect.max_y() <= band.max_y()
+        })
+    };
+    let shift_rect = |bounds: PixelRect, dx: f64, dy: f64| {
+        rect(
+            bounds.min_x() + dx,
+            bounds.min_y() + dy,
+            bounds.max_x() + dx,
+            bounds.max_y() + dy,
+        )
+    };
+    let shadow_bounds = card
+        .rect
+        .grown(NonNegativeScalar::new(24.0 * SHADOW_REACH_SIGMAS)?)?
+        .covered_pixels();
+    assert!(!enclosed_in_clip(shift_rect(
+        card.rect.covered_pixels(),
+        8.0,
+        8.0
+    )?));
+    assert!(enclosed_in_clip(shift_rect(shadow_bounds, 136.0, 140.0)?));
     let frames = [
         ("unclipped initial", [24.0, 24.0], None),
         ("sharp clip reuse", [24.0, 32.0], Some(sharp_clip)),
-        ("rounded clip appears", [24.0, 32.0], Some(rounded_clip)),
+        ("rounded clip corner", [8.0, 8.0], Some(rounded_clip)),
+        ("rounded clip enclosed", [136.0, 140.0], Some(rounded_clip)),
         ("unclipped restored", [28.0, 40.0], None),
     ];
     with_test_device(|test_device| {
@@ -221,4 +252,96 @@ fn vulkan_retained_leaf_matches_reference_when_placement_outline_clip_toggles()
             Ok(())
         })
     })
+}
+
+#[test]
+fn vulkan_oklab_and_oklch_gradients_with_transformed_paint_and_clipped_placement_match_reference()
+-> Result<(), VulkanTestFailure> {
+    let oklab_stops = GradientStops::new(
+        GradientStop::new(
+            UnitInterval::ZERO,
+            WorkingColor::from_srgb_u8(245, 70, 50, 255),
+        ),
+        vec![
+            GradientStop::new(
+                UnitInterval::new(0.5)?,
+                WorkingColor::from_srgb_u8(50, 220, 140, 200),
+            ),
+            GradientStop::new(
+                UnitInterval::ONE,
+                WorkingColor::from_srgb_u8(45, 110, 250, 255),
+            ),
+        ],
+    )?;
+    let oklab = Paint::gradient(Arc::new(GradientSpec::new(
+        GradientKind::Linear {
+            start: VectorPoint::new(0.0, 0.0)?,
+            end: VectorPoint::new(64.0, 40.0)?,
+        },
+        oklab_stops.clone(),
+        GradientExtend::Mirror,
+        InterpolationSpace::Oklab,
+    )?));
+    let oklch = Paint::gradient(Arc::new(GradientSpec::new(
+        GradientKind::Radial {
+            center: VectorPoint::new(32.0, 24.0)?,
+            radius: PositiveScalar::new(36.0)?,
+        },
+        oklab_stops,
+        GradientExtend::Repeat,
+        InterpolationSpace::Oklch(HuePath::Longer),
+    )?));
+    let paint_transform = AffineTransform::translation(14.5, -9.25)?
+        .concat(AffineTransform::rotation(0.45)?)?
+        .concat(AffineTransform::scale(1.35, 0.75)?)?;
+    let first = rounded([0.0, 0.0, 84.0, 62.0], 14.0)?;
+    let second = rounded([10.0, 24.0, 96.0, 84.0], 16.0)?;
+    let leaf = RetainedLeaf::record(|recorded| {
+        recorded.transformed(paint_transform, |transformed| {
+            transformed.fill_rounded_rect(first, oklab);
+            transformed.fill_rounded_rect(second, oklch);
+        });
+    })?;
+    let placement_clip = rounded([18.25, 14.5, 118.75, 106.25], 20.0)?;
+    let placement_shift = AffineTransform::translation(12.0, 8.0)?;
+    let mut session = FrameSession::default();
+    let scene = record(&mut session, PixelExtent::new(136, 120)?, |draft| {
+        draft.draw(|root| {
+            root.clipped(placement_clip, |clipped| {
+                clipped.transformed(placement_shift, |placed| placed.place_retained(&leaf));
+            });
+        });
+    });
+    parity_with_reference(scene)?
+        .assert_within_bounds("oklab/oklch transformed paint and clipped placement");
+    Ok(())
+}
+
+#[test]
+fn vulkan_nearest_sampled_image_at_two_to_one_scale_matches_reference()
+-> Result<(), VulkanTestFailure> {
+    let hi_res = patterned_image(64, 48)?;
+    let lo_res = patterned_image(32, 24)?;
+    let downscaled = brush(&hi_res, rect(4.0, 6.0, 36.0, 30.0)?, ImageSampling::Nearest);
+    let upscaled = brush(
+        &lo_res,
+        rect(40.0, 6.0, 104.0, 54.0)?,
+        ImageSampling::Nearest,
+    );
+    let leaf = RetainedLeaf::record(|recorded| {
+        recorded.draw_image(downscaled);
+        recorded.draw_image(upscaled);
+    })?;
+    let placement_clip = rounded([8.0, 8.0, 124.0, 88.0], 14.0)?;
+    let placement_shift = AffineTransform::translation(11.0, 13.0)?;
+    let mut session = FrameSession::default();
+    let scene = record(&mut session, PixelExtent::new(128, 96)?, |draft| {
+        draft.draw(|root| {
+            root.clipped(placement_clip, |clipped| {
+                clipped.transformed(placement_shift, |placed| placed.place_retained(&leaf));
+            });
+        });
+    });
+    parity_with_reference(scene)?.assert_within_bounds("nearest 2:1 scaled image");
+    Ok(())
 }

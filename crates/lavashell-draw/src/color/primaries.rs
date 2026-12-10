@@ -51,6 +51,11 @@ pub struct GamutMatrix([[f64; 3]; 3]);
 
 impl GamutMatrix {
     #[must_use]
+    pub const fn from_rows(rows: [[f64; 3]; 3]) -> Self {
+        Self(rows)
+    }
+
+    #[must_use]
     pub const fn rows(self) -> [[f64; 3]; 3] {
         self.0
     }

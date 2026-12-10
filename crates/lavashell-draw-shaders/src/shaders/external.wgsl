@@ -102,9 +102,10 @@ fn external_between_decoded_texels(position: vec2<f32>, crop: vec4<f32>, extent:
     return mix(top, bottom, fraction.y);
 }
 
-fn external_source(index: u32, center: vec2<f32>) -> vec4<f32> {
-    let at = paint_position(index, center);
-    let header = instance_paint(index).y;
+fn external_source(fragment: Fragment) -> vec4<f32> {
+    let at = paint_position(fragment.index, local_position(fragment));
+    let header = fragment.paint.y;
+    let opacity = fragment.offset_opacity.z;
     let codes = frame_word(header);
     let crop = vec4<f32>(frame_word(header + 1u));
     let image = frame_word(header + 2u);
@@ -129,22 +130,22 @@ fn external_source(index: u32, center: vec2<f32>) -> vec4<f32> {
     let position = clamp(at, crop.xy + inset, crop.zw - inset);
     if (codes.x == SAMPLING_NEAREST) {
         let centre = clamp(floor(at), crop.xy, crop.zw - vec2<f32>(1.0)) + vec2<f32>(0.5);
-        return external_texel(centre, extent, decoding) * paint_opacity(index);
+        return external_texel(centre, extent, decoding) * opacity;
     }
     if (image.z == EXTERNAL_FILTERING_BETWEEN_DECODED_TEXELS) {
-        return external_between_decoded_texels(position, crop, extent, decoding) * paint_opacity(index);
+        return external_between_decoded_texels(position, crop, extent, decoding) * opacity;
     }
-    return external_texel(position, extent, decoding) * paint_opacity(index);
+    return external_texel(position, extent, decoding) * opacity;
 }
 
 fn shade_external_image(fragment: Fragment) -> Shaded {
     let coverage = covered_or_discarded(vec4<f32>(coverage_of(fragment)));
-    return Shaded(coverage, external_source(fragment.index, local_position(fragment)));
+    return Shaded(coverage, external_source(fragment));
 }
 
 fn shade_external_glyph_image(fragment: Fragment) -> Shaded {
     let coverage = masked_coverage(fragment);
-    return Shaded(coverage, external_source(fragment.index, local_position(fragment)));
+    return Shaded(coverage, external_source(fragment));
 }
 
 @fragment

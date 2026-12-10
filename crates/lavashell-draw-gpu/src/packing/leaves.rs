@@ -2,6 +2,8 @@
 use super::axis_rrect::AxisPlacementDependence;
 use super::geometry::OpPiece;
 use super::leaf_inputs::LeafInput;
+use super::outlines::PlacementClipShape;
+use super::path_mask::PathMaskClipSupport;
 use super::range::{HEADER_RECORDS, RangePack, stage_words};
 use super::{FrameData, Packing, RangeId};
 use crate::error::{CountedValue, GpuDrawError};
@@ -90,10 +92,14 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         for (index, (leaf, key)) in plan.leaves().iter().zip(keys.drain(..)).enumerate() {
             let ops = &plan.ops()[leaf.ops()];
             let held_blocks = space.leaf(&key).map(|held| held.blocks.clone());
-            let unchanged = space.leaf(&key).and_then(|held| {
-                self.match_reused_header(&held.packed, ops)
-                    .map(|header| (Arc::clone(&held.packed), header))
-            });
+            let unchanged = match space.leaf(&key) {
+                Some(held) => {
+                    let packed = Arc::clone(&held.packed);
+                    self.match_reused_header(&packed, ops)?
+                        .map(|header| (packed, header))
+                }
+                None => None,
+            };
             if let (Some(blocks), Some((packed, header))) = (&held_blocks, unchanged) {
                 self.use_inputs(&packed.inputs);
                 self.data.leaves.push(PlacedLeaf {
@@ -146,34 +152,35 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         &mut self,
         packed: &PackedLeaf<Sampling>,
         ops: &[PrimitiveOp],
-    ) -> Option<LeafHeader> {
+    ) -> Result<Option<LeafHeader>, GpuDrawError> {
         if packed.ops.len() != ops.len() {
-            return None;
+            return Ok(None);
         }
         let old_header = &packed.range.header;
         if old_header.len() > HEADER_RECORDS {
-            return None;
+            return Ok(None);
         }
         let has_body_placements = packed.range.placement_at.len() > old_header.len();
         let mut mapped = [None; HEADER_RECORDS];
         for (op_index, (old_op, new_op)) in packed.ops.iter().zip(ops).enumerate() {
             if !old_op.same_without_placement(new_op) {
-                return None;
+                return Ok(None);
             }
-            let axis_compatible =
-                packed.pieces[op_index]
-                    .iter()
-                    .all(|piece| match piece.axis_placement {
-                        AxisPlacementDependence::None => true,
-                        AxisPlacementDependence::RequiresNoCurvedClips => {
-                            self.placement_has_no_curved_clips(new_op.placement())
-                        }
-                        AxisPlacementDependence::BlockedByCurvedClips => {
-                            !self.placement_has_no_curved_clips(new_op.placement())
-                        }
-                    });
-            if !axis_compatible {
-                return None;
+            for piece in &packed.pieces[op_index] {
+                let compatible = match piece.axis_placement {
+                    AxisPlacementDependence::None => true,
+                    AxisPlacementDependence::RequiresBoxPlacementClip(bounds) => {
+                        self.placement_clip_shape_within(new_op.placement(), bounds)?
+                            == PlacementClipShape::BoxOnly
+                    }
+                    AxisPlacementDependence::BlockedByCurvedPlacementClip(bounds) => {
+                        self.placement_clip_shape_within(new_op.placement(), bounds)?
+                            == PlacementClipShape::Curved
+                    }
+                };
+                if !compatible {
+                    return Ok(None);
+                }
             }
             if matches!(old_op.shape(), PrimitiveShape::Path(_))
                 && let Some(quad) = new_op.visible_local_bounds().map(PixelRect::covered_pixels)
@@ -181,37 +188,39 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 let used_mask = packed.pieces[op_index]
                     .iter()
                     .any(|piece| piece.mask.is_some());
-                let clip_allows_mask =
-                    self.placement_clip_allows_path_mask(new_op.placement(), quad);
+                let clip_allows_mask = self
+                    .placement_clip_path_mask_support(new_op.placement(), quad)?
+                    == PathMaskClipSupport::Allowed;
                 if (used_mask && !clip_allows_mask)
                     || (!used_mask
                         && clip_allows_mask
-                        && !self.placement_clip_allows_path_mask(old_op.placement(), quad))
+                        && self.placement_clip_path_mask_support(old_op.placement(), quad)?
+                            != PathMaskClipSupport::Allowed)
                 {
-                    return None;
+                    return Ok(None);
                 }
             }
             if let Some(slot) = old_header.iter().position(|&p| p == old_op.placement()) {
                 match mapped[slot] {
                     None => mapped[slot] = Some(new_op.placement()),
                     Some(existing) if existing == new_op.placement() => {}
-                    Some(_) => return None,
+                    Some(_) => return Ok(None),
                 }
             } else if has_body_placements && old_op.placement() != new_op.placement() {
-                return None;
+                return Ok(None);
             }
         }
         if !self.reads_the_same(&packed.inputs) {
-            return None;
+            return Ok(None);
         }
         let mut placements = [Placement::ROOT; HEADER_RECORDS];
         for (slot, &old_placement) in old_header.iter().enumerate() {
             placements[slot] = mapped[slot].unwrap_or(old_placement);
         }
-        Some(LeafHeader {
+        Ok(Some(LeafHeader {
             placements,
             len: old_header.len(),
-        })
+        }))
     }
 
     fn pack_leaf(

@@ -13,7 +13,7 @@ use crate::target::ShaderTarget;
 use crate::tiles::{BLENDED_MEMBER_COUNT, FIELD_TILE_LEVELS, FIELD_TILE_PIXELS};
 use lavashell_draw::{
     ACHROMATIC_CHROMA, BlendMode, BlurEdgeMode, BlurPyramidPlan, ClipSide, ColorPrimaries,
-    ExternalAlpha, FillRule, GradientExtend, GroupLayer, HLG_A, HLG_B, HLG_C,
+    ExternalAlpha, FillRule, GamutMatrix, GradientExtend, GroupLayer, HLG_A, HLG_B, HLG_C,
     HLG_PEAK_IN_WORKING_UNITS, HLG_SYSTEM_GAMMA, HuePath, ImageSampling,
     LINEAR_SRGB_FROM_OKLAB_LMS, OKLAB_LMS_ROOTS_FROM_OKLAB, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2,
     PQ_PEAK_IN_WORKING_UNITS, REC2020_LUMA, SCRGB_WORKING_SCALE, SMOOTH_MIN_QUADRATIC_FACTOR,
@@ -176,6 +176,10 @@ pub(crate) fn wgsl_prelude(target: ShaderTarget) -> Result<String, DrawShaderErr
     let ordered_dither = ordered_dither_offsets();
     let downsample_taps =
         BlurPyramidPlan::downsample_taps().map(|(offset, weight)| [f64::from(offset), weight]);
+    let rec2020_from_srgb = ColorPrimaries::Srgb.to_primaries(ColorPrimaries::Rec2020);
+    let linear_rec2020_from_oklab_lms = rec2020_from_srgb
+        .mul_mat(GamutMatrix::from_rows(LINEAR_SRGB_FROM_OKLAB_LMS))
+        .rows();
     let constants = (codes::<ShapeKind>())
         .chain(codes::<BrushKind>())
         .chain(codes::<GradientGeometry>())
@@ -236,15 +240,13 @@ pub(crate) fn wgsl_prelude(target: ShaderTarget) -> Result<String, DrawShaderErr
             counted("TEXEL_TABLE_WORDS_PER_TEXEL", TEXEL_TABLE_WORDS_PER_TEXEL)?,
             float("CLIP_Y_OF_ROW_ZERO", target.clip_y.of_row_zero())?,
             rows("DOWNSAMPLE_TAPS", &downsample_taps)?,
-            rows(
-                "REC2020_FROM_SRGB",
-                &ColorPrimaries::Srgb
-                    .to_primaries(ColorPrimaries::Rec2020)
-                    .rows(),
-            )?,
+            rows("REC2020_FROM_SRGB", &rec2020_from_srgb.rows())?,
             rows("OKLAB_LMS_ROOTS_FROM_OKLAB", &OKLAB_LMS_ROOTS_FROM_OKLAB)?,
             rows("ORDERED_DITHER", &ordered_dither)?,
-            rows("LINEAR_SRGB_FROM_OKLAB_LMS", &LINEAR_SRGB_FROM_OKLAB_LMS)?,
+            rows(
+                "LINEAR_REC2020_FROM_OKLAB_LMS",
+                &linear_rec2020_from_oklab_lms,
+            )?,
         ]);
     Ok(constants.map(|constant| constant.to_string()).collect())
 }

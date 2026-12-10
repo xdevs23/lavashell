@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod retained_leaves;
+
 use super::*;
-use crate::instance_space::LeafKey;
 use crate::packing::geometry::{covered_hole, rect_area};
-use crate::packing::leaves::PackedLeaf;
-use crate::packing::test_support::{
-    NoExternalImages, SurfacePacker, assert_pairwise_disjoint, pack_specialized, quad_rect,
-};
+use crate::packing::test_support::{assert_pairwise_disjoint, pack_specialized, quad_rect};
 use lavashell_draw::{
-    AffineTransform, CornerRadii, CornerRadius, DrawError, FramePlanner, FrameSession,
-    GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, InterpolationSpace,
-    OutputHeadroom, Paint, PixelExtent, PixelRect, PositiveScalar, RetainedLeaf, RoundedRect,
-    RoundedRectShape, RoundedShadow, ShadowInterior, UnitInterval, VectorPoint, WorkingColor,
+    AffineTransform, CornerRadii, CornerRadius, DrawError, GradientExtend, GradientKind,
+    GradientSpec, GradientStop, GradientStops, InterpolationSpace, Paint, PixelRect, RoundedRect,
+    RoundedRectShape, UnitInterval, VectorPoint, WorkingColor,
 };
 use lavashell_draw_shaders::MenuGroup;
 use lavashell_draw_shaders::records::AxisRrectRecord;
 use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
-use lavashell_test_draw_gpu::StandInSampling;
 use std::sync::Arc;
 
 fn solid() -> Paint {
@@ -339,159 +335,6 @@ fn concentric_axis_band_routes_to_rects_with_carved_interior_and_protruding_band
             .1
             .iter()
             .all(|instance| instance.shape[0] == ShapeKind::Band.code())
-    );
-    Ok(())
-}
-
-fn pack_retained_leaf(
-    packer: &mut SurfacePacker,
-    leaf: &RetainedLeaf,
-    offset: [f64; 2],
-    outer_clip: Option<RoundedRect>,
-) -> Result<Option<Arc<PackedLeaf<StandInSampling>>>, GpuDrawError> {
-    let mut session = FrameSession::default();
-    let mut draft = session.begin(PixelExtent::new(256, 256)?);
-    let shift = AffineTransform::translation(offset[0], offset[1])?;
-    let filler = RoundedRect::sharp(PixelRect::from_edges(0.0, 0.0, 2.0, 2.0)?);
-    let pushes_clip_shape = outer_clip.is_some_and(|clip| {
-        clip.radii
-            .corners()
-            .into_iter()
-            .any(|radius| radius.x().get() > 0.0 && radius.y().get() > 0.0)
-    });
-    draft.draw(|frame| {
-        if !pushes_clip_shape {
-            frame.fill_rounded_rect(filler, solid());
-        }
-        let place = |inner: &mut lavashell_draw::LeafDraft| {
-            inner.transformed(shift, |moved| moved.place_retained(leaf));
-        };
-        match outer_clip {
-            Some(clip) => frame.clipped(clip, place),
-            None => place(frame),
-        }
-    });
-    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
-    packer.pack_plan(&plan, &NoExternalImages, OutputHeadroom::Unbounded, true)?;
-    let key = LeafKey {
-        id: leaf.id().clone(),
-        occurrence: 0,
-    };
-    Ok(packer
-        .space
-        .leaf(&key)
-        .map(|resident| Arc::clone(&resident.packed)))
-}
-
-#[test]
-fn retained_leaf_repacks_when_placement_curved_clip_toggles_for_axis_shapes()
--> Result<(), GpuDrawError> {
-    let card = RoundedRect::new(
-        PixelRect::from_origin_size(0.0, 0.0, 80.0, 50.0)?,
-        CornerRadii::uniform(12.0)?,
-    );
-    let leaf = RetainedLeaf::record(|recorded| {
-        recorded.fill_rounded_rect(card, solid());
-    })?;
-    let mut packer = SurfacePacker::new(256)?;
-
-    let unclipped = pack_retained_leaf(&mut packer, &leaf, [20.0, 20.0], None)?;
-    assert!(unclipped.is_some());
-    let sharp_clip = RoundedRect::sharp(PixelRect::from_edges(10.0, 10.0, 200.0, 200.0)?);
-    let with_sharp_clip = pack_retained_leaf(&mut packer, &leaf, [20.0, 40.0], Some(sharp_clip))?;
-    assert!(
-        unclipped
-            .as_ref()
-            .zip(with_sharp_clip.as_ref())
-            .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
-    );
-
-    let rounded_clip = RoundedRect::new(
-        PixelRect::from_edges(10.0, 10.0, 200.0, 200.0)?,
-        CornerRadii::uniform(24.0)?,
-    );
-    let with_rounded_clip =
-        pack_retained_leaf(&mut packer, &leaf, [20.0, 40.0], Some(rounded_clip))?;
-    assert!(
-        with_sharp_clip
-            .as_ref()
-            .zip(with_rounded_clip.as_ref())
-            .is_some_and(|(a, b)| !Arc::ptr_eq(a, b))
-    );
-
-    let second_rounded_clip = RoundedRect::new(
-        PixelRect::from_edges(12.0, 12.0, 196.0, 196.0)?,
-        CornerRadii::uniform(20.0)?,
-    );
-    let still_rounded_clip =
-        pack_retained_leaf(&mut packer, &leaf, [20.0, 48.0], Some(second_rounded_clip))?;
-    assert!(
-        with_rounded_clip
-            .as_ref()
-            .zip(still_rounded_clip.as_ref())
-            .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
-    );
-
-    let back_to_unclipped = pack_retained_leaf(&mut packer, &leaf, [20.0, 60.0], None)?;
-    assert!(
-        still_rounded_clip
-            .as_ref()
-            .zip(back_to_unclipped.as_ref())
-            .is_some_and(|(a, b)| !Arc::ptr_eq(a, b))
-    );
-    Ok(())
-}
-
-#[test]
-fn retained_leaf_reuses_body_when_curved_placement_clip_toggles_on_ineligible_ops()
--> Result<(), GpuDrawError> {
-    let sharp = RoundedRect::sharp(PixelRect::from_origin_size(0.0, 0.0, 60.0, 40.0)?);
-    let card = RoundedRect::new(
-        PixelRect::from_origin_size(0.0, 0.0, 60.0, 40.0)?,
-        CornerRadii::uniform(12.0)?,
-    );
-    let local_clip = RoundedRect::new(
-        PixelRect::from_origin_size(0.0, 0.0, 60.0, 40.0)?,
-        CornerRadii::uniform(18.0)?,
-    );
-    let drawn_shadow = RoundedShadow {
-        caster: card,
-        sigma: PositiveScalar::new(2.0)?,
-        color: WorkingColor::from_srgb_u8(0, 0, 0, 140),
-        interior: ShadowInterior::Drawn,
-    };
-    let rotation = AffineTransform::rotation(0.25)?;
-    let leaf = RetainedLeaf::record(|recorded| {
-        recorded.fill_rounded_rect(sharp, solid());
-        recorded.transformed(rotation, |rotated| {
-            rotated.fill_rounded_rect(card, solid());
-        });
-        recorded.clipped(local_clip, |clipped| {
-            clipped.fill_rounded_rect(card, solid());
-        });
-        recorded.rounded_shadow(drawn_shadow);
-    })?;
-    let mut packer = SurfacePacker::new(256)?;
-
-    let unclipped = pack_retained_leaf(&mut packer, &leaf, [40.0, 40.0], None)?;
-    let rounded_clip = RoundedRect::new(
-        PixelRect::from_edges(10.0, 10.0, 220.0, 220.0)?,
-        CornerRadii::uniform(24.0)?,
-    );
-    let with_rounded_clip =
-        pack_retained_leaf(&mut packer, &leaf, [40.0, 56.0], Some(rounded_clip))?;
-    let back_to_unclipped = pack_retained_leaf(&mut packer, &leaf, [40.0, 72.0], None)?;
-    assert!(
-        unclipped
-            .as_ref()
-            .zip(with_rounded_clip.as_ref())
-            .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
-    );
-    assert!(
-        unclipped
-            .as_ref()
-            .zip(back_to_unclipped.as_ref())
-            .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
     );
     Ok(())
 }

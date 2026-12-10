@@ -3,7 +3,7 @@ use super::Packing;
 use super::geometry::{OpPiece, instance_quads};
 use super::glyphs::{OptionalMaskPlacement, texel_offset};
 use super::needs::PieceNeeds;
-use super::outlines::{PackedClip, encloses, encloses_any};
+use super::outlines::{PackedClip, PlacementClipShape, encloses};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::glyph_pages::AtlasPage;
@@ -24,34 +24,30 @@ fn local_clip_allows_path_mask(clip: PackedClip) -> bool {
         && (clip.words[2] == 0 || clip.bounds.iter().all(|edge| edge.fract() == 0.0))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PathMaskClipSupport {
+    Allowed,
+    Blocked,
+}
+
 impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
-    pub(super) fn placement_clip_allows_path_mask(
+    pub(super) fn placement_clip_path_mask_support(
         &self,
         placement: Placement,
         quad: PixelRect,
-    ) -> bool {
-        let Some(clip) = placement.clip() else {
-            return true;
-        };
-        if !self.shapes.outline_clips(clip).is_empty() {
-            return false;
-        }
-        let placed = placement.device_rect(quad);
-        let bounds_ok = clip
-            .bounds()
-            .is_none_or(|bounds| is_integer_pixel_rect(bounds) || encloses(bounds, placed));
+    ) -> Result<PathMaskClipSupport, GpuDrawError> {
+        let bounds_ok = placement
+            .clip()
+            .and_then(|clip| clip.bounds())
+            .is_none_or(|bounds| {
+                is_integer_pixel_rect(bounds) || encloses(bounds, placement.device_rect(quad))
+            });
         if !bounds_ok {
-            return false;
+            return Ok(PathMaskClipSupport::Blocked);
         }
-        let effective = clip
-            .bounds()
-            .and_then(|bounds| placed.intersect(bounds))
-            .unwrap_or(placed);
-        clip.shape_ids().all(|id| {
-            self.shapes
-                .shape(id)
-                .inscribed_bands()
-                .is_ok_and(|bands| encloses_any(bands, effective))
+        Ok(match self.placement_clip_shape_within(placement, quad)? {
+            PlacementClipShape::BoxOnly => PathMaskClipSupport::Allowed,
+            PlacementClipShape::Curved => PathMaskClipSupport::Blocked,
         })
     }
 
@@ -65,7 +61,8 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
     ) -> Result<Option<Vec<OpPiece<Sampling>>>, GpuDrawError> {
         if matches!(op.paint(), PrimitivePaint::Program(_))
             || !local_clip_allows_path_mask(clip)
-            || !self.placement_clip_allows_path_mask(op.placement(), quad)
+            || self.placement_clip_path_mask_support(op.placement(), quad)?
+                != PathMaskClipSupport::Allowed
         {
             return Ok(None);
         }

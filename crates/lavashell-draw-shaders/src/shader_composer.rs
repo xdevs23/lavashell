@@ -115,14 +115,14 @@ const SLICES: &[Slice] = &[
 const DISPATCHES: &[Dispatch] = &[
     Dispatch {
         included: always,
-        signature: "fn shape_source(index: u32, center: vec2<f32>) -> vec4<f32>",
+        signature: "fn shape_source(fragment: Fragment) -> vec4<f32>",
         prologue: &[],
         arms: &[Arm {
             needs: &[Gradient],
-            guard: "instance_paint(index).x == BRUSH_GRADIENT",
-            body: "return gradient_source(index, center);",
+            guard: "fragment.paint.x == BRUSH_GRADIENT",
+            body: "return gradient_source(fragment.paint.y, fragment.paint_at, fragment.offset_opacity.z);",
         }],
-        fallback: "return instance_color(index) * paint_opacity(index);",
+        fallback: "return fragment.color * fragment.offset_opacity.z;",
     },
     Dispatch {
         included: always,
@@ -174,18 +174,8 @@ const DISPATCHES: &[Dispatch] = &[
         arms: &[
             Arm {
                 needs: &[],
-                guard: "regions.shape.x == SHAPE_AXIS_ROUNDED_RECT",
-                body: "return axis_rrect_area(regions.shape.y, regions.origin, domain);",
-            },
-            Arm {
-                needs: &[],
-                guard: "regions.shape.x == SHAPE_AXIS_BAND",
-                body: "return axis_band_area(regions.shape.y, regions.shape.z, regions.origin, domain);",
-            },
-            Arm {
-                needs: &[],
-                guard: "regions.shape.x == SHAPE_AXIS_CUTOUT",
-                body: "return axis_cutout_area(regions.shape.z, regions.origin, domain);",
+                guard: "regions.shape.x == SHAPE_AXIS_ROUNDED_RECT || regions.shape.x == SHAPE_AXIS_BAND || regions.shape.x == SHAPE_AXIS_CUTOUT",
+                body: "return axis_shape_area(regions.shape, regions.origin, domain);",
             },
             Arm {
                 needs: &[Edges],

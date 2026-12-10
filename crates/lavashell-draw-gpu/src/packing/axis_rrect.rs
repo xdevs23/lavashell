@@ -2,22 +2,22 @@
 use super::Packing;
 use super::geometry::{OpPiece, covered_hole, instance_quads};
 use super::needs::PieceNeeds;
-use super::outlines::PackedClip;
+use super::outlines::{PackedClip, PlacementClipShape};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::word_space::{narrow_to_f32, rect_edges};
 use lavashell_draw::{
-    DrawError, PixelRect, Placement, PrimitiveOp, PrimitiveShape, RoundedRectShape, ShapeId,
+    DrawError, PixelRect, PrimitiveOp, PrimitiveShape, RoundedRectShape, ShapeId,
 };
 use lavashell_draw_shaders::records::{AxisRrectRecord, Words};
 use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) enum AxisPlacementDependence {
     #[default]
     None,
-    RequiresNoCurvedClips,
-    BlockedByCurvedClips,
+    RequiresBoxPlacementClip(PixelRect),
+    BlockedByCurvedPlacementClip(PixelRect),
 }
 
 pub(super) enum AxisPackOutcome<Sampling> {
@@ -212,12 +212,6 @@ fn normalize_f32_corners(width: f32, height: f32, corners: &mut [[f32; 2]; 4]) {
 }
 
 impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
-    pub(super) fn placement_has_no_curved_clips(&self, placement: Placement) -> bool {
-        placement.clip().is_none_or(|clip| {
-            clip.shape_ids().len() == 0 && self.shapes.outline_clips(clip).is_empty()
-        })
-    }
-
     pub(super) fn store_axis_rrect(
         &mut self,
         id: ShapeId,
@@ -267,10 +261,12 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         };
         let (kind, dependence) = if is_sharp {
             (ShapeKind::Rect, AxisPlacementDependence::None)
-        } else if self.placement_has_no_curved_clips(op.placement()) {
+        } else if self.placement_clip_shape_within(op.placement(), domain.quad)?
+            == PlacementClipShape::BoxOnly
+        {
             (
                 ShapeKind::AxisRoundedRect,
-                AxisPlacementDependence::RequiresNoCurvedClips,
+                AxisPlacementDependence::RequiresBoxPlacementClip(domain.quad),
             )
         } else {
             return Ok(AxisPackOutcome::BlockedByCurvedClips);
@@ -308,7 +304,9 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         {
             return Ok(AxisPackOutcome::Ineligible);
         }
-        if !self.placement_has_no_curved_clips(op.placement()) {
+        if self.placement_clip_shape_within(op.placement(), domain.quad)?
+            != PlacementClipShape::BoxOnly
+        {
             return Ok(AxisPackOutcome::BlockedByCurvedClips);
         }
         let outer_at = self
@@ -322,7 +320,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             [ShapeKind::AxisBand.code(), outer_at, inner_at, 0],
             covered_hole(&inner),
             domain,
-            AxisPlacementDependence::RequiresNoCurvedClips,
+            AxisPlacementDependence::RequiresBoxPlacementClip(domain.quad),
         )?;
         Ok(AxisPackOutcome::Packed(pieces))
     }

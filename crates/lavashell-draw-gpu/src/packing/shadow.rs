@@ -7,7 +7,7 @@ use super::geometry::{
 };
 use super::glyphs::OptionalMaskPlacement;
 use super::needs::PieceNeeds;
-use super::outlines::PackedClip;
+use super::outlines::{PackedClip, PlacementClipShape};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::glyph_pages::AtlasPage;
@@ -210,18 +210,21 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             None
         };
         let (shape, needs, dependence) = match axis_eligible {
-            Some((axis_record, is_sharp)) if self.placement_has_no_curved_clips(op.placement()) => {
+            Some((axis_record, is_sharp))
+                if self.placement_clip_shape_within(op.placement(), rim.bounds)?
+                    == PlacementClipShape::BoxOnly =>
+            {
                 let packed = self.store_axis_rrect(rim.caster, axis_record, is_sharp)?;
                 (
                     encoding.axis_cut_shape(packed.at),
                     rim_clip.needs.and(paint),
-                    AxisPlacementDependence::RequiresNoCurvedClips,
+                    AxisPlacementDependence::RequiresBoxPlacementClip(rim.bounds),
                 )
             }
             eligible => {
                 let outline_at = self.outline(rim.caster)?.at;
                 let dependence = if eligible.is_some() {
-                    AxisPlacementDependence::BlockedByCurvedClips
+                    AxisPlacementDependence::BlockedByCurvedPlacementClip(rim.bounds)
                 } else {
                     AxisPlacementDependence::None
                 };

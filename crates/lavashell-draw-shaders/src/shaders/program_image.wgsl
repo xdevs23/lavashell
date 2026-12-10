@@ -24,7 +24,7 @@ fn program_input_at(at: vec2<f32>) -> vec4<f32> {
 fn shade_program_with(fragment: Fragment, coverage: vec4<f32>) -> Shaded {
     let at = program_position(fragment);
     program_pixel = pixel_of(fragment);
-    program_offset = fragment.offset;
+    program_offset = fragment.offset_opacity.xy;
     return Shaded(coverage, run_program(at));
 }
 

@@ -24,7 +24,10 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let local_quad = PixelRect::from_edges(local[0], local[1], local[2], local[3])?;
         let clip = self.clip_within(backdrop.clip(), local_quad)?;
         let placement = self.placement(backdrop.placement())?;
-        let placement_clip = self.clip(backdrop.placement().clip())?;
+        let placement_needs = match backdrop.placement().visible(local_quad) {
+            Some(drawn) => self.clip_needs_within(backdrop.placement().clip(), drawn)?,
+            None => PieceNeeds::default(),
+        };
         let (tint, color) = match backdrop.tint() {
             Some(tint) => (LayerTint::Tinted, premultiplied(tint)?),
             None => (LayerTint::Plain, [0.0; 4]),
@@ -43,10 +46,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let blur = self.blur(backdrop.plan(), &written)?;
         let fades = self.fades_read_through(backdrop.enclosing_groups(), &blur.read)?;
         let route = self.dual_source.route(BlendMode::Src, Coverage::Shared);
-        let needs = region
-            .fill_needs()
-            .and(clip.needs)
-            .and(placement_clip.needs);
+        let needs = region.fill_needs().and(clip.needs).and(placement_needs);
         let shading = self.routed_layer(route, needs, &written);
         self.data.steps.push(Step::Backdrop {
             target: backdrop.target().slot(),
@@ -79,7 +79,10 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let local_quad = PixelRect::from_edges(local[0], local[1], local[2], local[3])?;
         let clip = self.clip_within(composite.clip(), local_quad)?;
         let placement = self.placement(composite.placement())?;
-        let placement_clip = self.clip(composite.placement().clip())?;
+        let placement_needs = match composite.placement().visible(local_quad) {
+            Some(drawn) => self.clip_needs_within(composite.placement().clip(), drawn)?,
+            None => PieceNeeds::default(),
+        };
         let opacity = group.opacity().get();
         let instances = self.push_instances([InstanceRecord {
             quad: narrow_to_f32(local)?,
@@ -106,7 +109,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         };
         let route = self.dual_source.route(mode, Coverage::Shared);
         let reads = route.reads_destination().then(|| bounds.clone());
-        let shading = self.routed_layer(route, clip.needs.and(placement_clip.needs), &bounds);
+        let shading = self.routed_layer(route, clip.needs.and(placement_needs), &bounds);
         self.data.steps.push(Step::Composite {
             source: composite.source().slot(),
             destination: composite.destination().slot(),

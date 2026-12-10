@@ -3,7 +3,7 @@ use crate::error::GpuDrawError;
 use crate::frame_inputs::{BoundExternalImages, ProgramSupport, RootInputs, SampledExternal};
 use crate::instance_space::InstanceSpace;
 use crate::packing::{FrameData, FrameShading, PathTileCache, PieceRouting, SurfacePacking};
-use crate::staged_bytes::{MaskStaging, TexelStaging};
+use crate::staged_bytes::{MaskStaging, TexelStaging, staged_byte_range};
 use crate::steps::{GeometryRun, RootStart, Shading, Step};
 use lavashell_draw::{
     AtlasFormat, DrawError, ExecutionPlan, ExternalImageId, FramePlanner, FrameSession,
@@ -181,7 +181,13 @@ pub(super) fn pack_specialized(
         OutputColorSpace::SrgbRgba8.headroom(),
         true,
     )?;
-    let first_instance = packer.frame.range.first_instance()?;
+    let mut space_bytes = vec![0_u8; packer.frame.space_bytes()];
+    let staged = packer.frame.staged_bytes.as_bytes();
+    for write in &packer.frame.space_writes {
+        let source = staged_byte_range(write.source_offset, write.size.get())?;
+        let destination = staged_byte_range(write.destination_offset, write.size.get())?;
+        space_bytes[destination].copy_from_slice(&staged[source]);
+    }
     let mut runs = Vec::new();
     let mut backdrop_groups = Vec::new();
     let mut composite_groups = Vec::new();
@@ -200,10 +206,13 @@ pub(super) fn pack_specialized(
                     let instances = (draw.instances.clone())
                         .filter_map(|order_at| {
                             let order_index = usize::try_from(order_at).ok()?;
-                            let instance_id = *packer.frame.instance_order.get(order_index)?;
-                            let local =
-                                usize::try_from(instance_id.checked_sub(first_instance)?).ok()?;
-                            packer.frame.range.instances.get(local).copied()
+                            let instance_id =
+                                usize::try_from(*packer.frame.instance_order.get(order_index)?)
+                                    .ok()?;
+                            let start = instance_id.checked_mul(size_of::<InstanceRecord>())?;
+                            let end = start.checked_add(size_of::<InstanceRecord>())?;
+                            let bytes = space_bytes.get(start..end)?;
+                            Some(bytemuck::pod_read_unaligned(bytes))
                         })
                         .collect();
                     runs.push((group, instances));

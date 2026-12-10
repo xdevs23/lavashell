@@ -5,13 +5,14 @@ use crate::pipelines::WORKING_FORMAT;
 use crate::test_device::{DeviceTestFailure, create_render_target, open_test_device};
 use ash::vk;
 use lavashell_draw::{
-    BackdropBlur, BlurEdgeMode, CornerRadii, DrawError, ExecutionPlan, FillRule, FramePlanner,
-    FrameSession, GlyphFaceId, GlyphMask, GlyphMaskKey, GlyphMaskKind, GlyphMaskPixels, GlyphMasks,
-    GlyphPositioning, GlyphRun, GradientExtend, GradientKind, GradientSpec, GradientStop,
-    GradientStops, Group, ImageBrush, ImageHandle, ImageSampling, ImageSource, InterpolationSpace,
-    Paint, PathCommand, PathContour, PathData, PixelExtent, PixelRect, PositionedGlyph,
-    PositiveScalar, ProgramLayer, RoundedRect, RoundedShadow, RunGlyph, ShadowInterior,
-    UnitInterval, VectorPoint, WorkingColor, WorkingImage, WorkingPixel,
+    AffineTransform, BackdropBlur, BlurEdgeMode, CornerRadii, DrawError, ExecutionPlan, FillRule,
+    FramePlanner, FrameSession, GlyphFaceId, GlyphMask, GlyphMaskKey, GlyphMaskKind,
+    GlyphMaskPixels, GlyphMasks, GlyphPositioning, GlyphRun, GradientExtend, GradientKind,
+    GradientSpec, GradientStop, GradientStops, Group, ImageBrush, ImageHandle, ImageSampling,
+    ImageSource, InterpolationSpace, Paint, PathCommand, PathContour, PathData, PixelExtent,
+    PixelRect, PositionedGlyph, PositiveScalar, ProgramLayer, RetainedLeaf, RoundedRect,
+    RoundedShadow, RunGlyph, ShadowInterior, UnitInterval, VectorPoint, WorkingColor, WorkingImage,
+    WorkingPixel,
 };
 use lavashell_draw_shaders::{MenuGroup, MenuGroups};
 use lavashell_enum_values::FlagSet;
@@ -379,11 +380,26 @@ fn axis_rrect_band_and_cutout_draw_identical_working_pixels_under_full_and_speci
         interior: ShadowInterior::Cut,
     };
     let shaded = gradient()?;
+    let parent_clip = rounded([4.0, 4.0, 92.0, 92.0], 18.0)?;
+    let enclosed_shape = rounded([0.0, 0.0, 40.0, 20.0], 6.0)?;
+    let corner_shape = rounded([0.0, 0.0, 28.0, 24.0], 6.0)?;
+    let enclosed_child = RetainedLeaf::record(|leaf| {
+        leaf.fill_rounded_rect(enclosed_shape, shaded.clone());
+    })?;
+    let corner_child = RetainedLeaf::record(|leaf| {
+        leaf.fill_rounded_rect(corner_shape, solid(230, 90, 80, 220));
+    })?;
+    let enclosed_shift = AffineTransform::translation(26.0, 34.0)?;
+    let corner_shift = AffineTransform::translation(4.0, 4.0)?;
     draft.draw(|leaf| {
         leaf.rounded_shadow(shadow);
         leaf.fill_rounded_rect(card, solid(60, 150, 220, 220));
         leaf.fill_band(card, inner, solid(245, 200, 75, 210));
         leaf.fill_rounded_rect(pill, shaded);
+        leaf.clipped(parent_clip, |clipped| {
+            clipped.transformed(enclosed_shift, |at| at.place_retained(&enclosed_child));
+            clipped.transformed(corner_shift, |at| at.place_retained(&corner_child));
+        });
     });
     let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
     let mut reader = Reader::new(&device)?;

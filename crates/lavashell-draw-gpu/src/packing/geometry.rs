@@ -103,14 +103,18 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                     }
                     continue;
                 }
-                let placement_needs = self.clip(op.placement().clip())?.needs;
                 for piece in op_pieces {
+                    let drawn = op.placement().visible(piece.bounds);
+                    let placement_needs = match drawn {
+                        Some(drawn) => self.clip_needs_within(op.placement().clip(), drawn)?,
+                        None => PieceNeeds::default(),
+                    };
                     pieces.add(
                         batch_id,
                         RunPiece {
                             coverage: piece.coverage,
                             source: piece_source(op.paint(), piece.mask, piece.image),
-                            drawn: op.placement().visible(piece.bounds),
+                            drawn,
                             range: piece.range,
                             instances: piece.instances,
                             needs: piece.needs.and(placement_needs).shader_features(),
@@ -169,7 +173,9 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         };
         let fallback_dependence = match axis_outcome {
             AxisPackOutcome::Packed(pieces) => return Ok(pieces),
-            AxisPackOutcome::BlockedByCurvedClips => AxisPlacementDependence::BlockedByCurvedClips,
+            AxisPackOutcome::BlockedByCurvedClips => {
+                AxisPlacementDependence::BlockedByCurvedPlacementClip(quad)
+            }
             AxisPackOutcome::Ineligible => AxisPlacementDependence::None,
         };
         if let PrimitiveShape::RoundedRect(shape) = op.shape()
@@ -182,11 +188,22 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 .map(|piece| piece.with_axis_placement(fallback_dependence))
                 .collect());
         }
+        self.pack_general_op_pieces(op, quad, clip, &clip_holes, fallback_dependence)
+    }
+
+    fn pack_general_op_pieces(
+        &mut self,
+        op: &PrimitiveOp,
+        quad: PixelRect,
+        clip: PackedClip,
+        clip_holes: &[PixelRect],
+        fallback_dependence: AxisPlacementDependence,
+    ) -> Result<Vec<OpPiece<Sampling>>, GpuDrawError> {
         let shape_hole = shape_hole_id(op.shape())
             .map(|id| self.outline(id))
             .transpose()?
             .and_then(|outline| outline.hole);
-        let quads = instance_quads(quad, shape_hole, &clip_holes);
+        let quads = instance_quads(quad, shape_hole, clip_holes);
         let Some(drawn) = quads.iter().copied().reduce(PixelRect::union) else {
             return Ok(Vec::new());
         };

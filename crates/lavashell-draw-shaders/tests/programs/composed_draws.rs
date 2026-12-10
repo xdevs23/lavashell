@@ -67,3 +67,46 @@ fn every_composed_entry_reads_a_subset_of_the_full_interface() -> Result<(), Dra
     }
     Ok(())
 }
+
+#[test]
+fn axis_corner_cut_has_one_call_path_and_non_image_fragments_avoid_paint_buffer_loads()
+-> Result<(), DrawShaderError> {
+    let always_hoisted = ["instance_paint", "instance_color"];
+    let vertex_paint_pos = ["instance_paint_x", "instance_paint_y", "paint_position"];
+    for program in composed_draws(ShaderTarget::VULKAN)? {
+        let module = program.module();
+        for entry in module
+            .entry_points
+            .iter()
+            .filter(|entry| entry.stage == naga::ShaderStage::Fragment)
+        {
+            let mut paths = HashMap::new();
+            count_call_paths(module, &entry.function.body, 1, &mut paths);
+            let is_image_entry =
+                entry.name.starts_with("fs_image_") || entry.name.starts_with("fs_glyph_image_");
+            for (function, count) in paths {
+                let name = module.functions[function].name.as_deref();
+                if name == Some("axis_corner_cut") {
+                    assert_eq!(count, 1, "{:?} {}", program.id(), entry.name);
+                }
+                assert!(
+                    name.is_none_or(|name| !always_hoisted.contains(&name)),
+                    "{:?} {} called {:?}",
+                    program.id(),
+                    entry.name,
+                    name
+                );
+                if !is_image_entry {
+                    assert!(
+                        name.is_none_or(|name| !vertex_paint_pos.contains(&name)),
+                        "{:?} {} called {:?}",
+                        program.id(),
+                        entry.name,
+                        name
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}

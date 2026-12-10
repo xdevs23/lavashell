@@ -3,11 +3,16 @@ use super::*;
 use crate::packing::test_support::{PackedSpecialized, pack_specialized};
 use lavashell_draw::{
     AffineTransform, BackdropBlur, BlurEdgeMode, Clip, ClipShape, ClipSide, CornerRadii,
-    CornerRadius, GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, Group,
-    InterpolationSpace, LeafDraft, Paint, PixelRect, PositiveScalar, RetainedLeaf, RoundedRect,
-    UnitInterval, VectorPoint, WorkingColor,
+    CornerRadius, FillRule, GlyphFaceId, GlyphMask, GlyphMaskKey, GlyphMaskKind, GlyphMaskPixels,
+    GlyphMasks, GlyphPositioning, GlyphRun, GradientExtend, GradientKind, GradientSpec,
+    GradientStop, GradientStops, Group, InterpolationSpace, LeafDraft, Paint, PathCommand,
+    PathContour, PathData, PixelExtent, PixelRect, PositionedGlyph, PositiveScalar, RetainedLeaf,
+    RoundedRect, RoundedShadow, RunGlyph, ScalarError, ShadowInterior, UnitInterval, VectorPoint,
+    WorkingColor,
 };
 use lavashell_draw_shaders::MenuGroup;
+use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
+use lavashell_error_chain::erased_failure::ErasedFailure;
 use std::sync::Arc;
 
 fn fill_of(radii: CornerRadii, transform: AffineTransform) -> Result<OutlineFill, GpuDrawError> {
@@ -207,21 +212,168 @@ fn a_primitive_flush_with_a_fractional_rounded_clip_keeps_clip_bounds_without_cl
     Ok(())
 }
 
+#[derive(Debug, thiserror::Error)]
+enum OutlinePackTestFailure {
+    #[error(transparent)]
+    Draw(#[from] DrawError),
+    #[error(transparent)]
+    Scalar(#[from] ScalarError),
+    #[error(transparent)]
+    Gpu(#[from] GpuDrawError),
+    #[error("glyph face ids ran out")]
+    FaceIdsUsedUp,
+    #[error("glyph run had no glyphs")]
+    EmptyGlyphRun,
+}
+
+struct SquareGlyphMasks {
+    glyph: u32,
+}
+
+impl GlyphMasks for SquareGlyphMasks {
+    fn outline(&self, key: &GlyphMaskKey) -> Result<Option<PathData>, ErasedFailure> {
+        if key.glyph != self.glyph {
+            return Err(ErasedFailure::of(DrawError::GeometryOverflow));
+        }
+        Ok(None)
+    }
+
+    fn rasterize(&self, key: &GlyphMaskKey) -> Result<Option<GlyphMask>, ErasedFailure> {
+        if key.glyph != self.glyph {
+            return Ok(None);
+        }
+        let extent = PixelExtent::new(8, 8).map_err(ErasedFailure::of)?;
+        let levels = vec![255; extent.pixel_count()];
+        GlyphMask::new(0, 0, extent, GlyphMaskPixels::R8(levels))
+            .map(Some)
+            .map_err(ErasedFailure::of)
+    }
+}
+
+fn glyph_run(origin_x: f64, origin_y: f64) -> Result<Arc<GlyphRun>, OutlinePackTestFailure> {
+    let face = GlyphFaceId::next().ok_or(OutlinePackTestFailure::FaceIdsUsedUp)?;
+    let size = PositiveScalar::new(8.0)?;
+    let glyph_id = 1;
+    let glyph = PositionedGlyph {
+        glyph: RunGlyph {
+            face,
+            glyph: glyph_id,
+            size,
+        },
+        origin: VectorPoint::new(origin_x, origin_y)?,
+        ink: PixelRect::from_origin_size(origin_x, origin_y, 8.0, 8.0)?,
+    };
+    GlyphRun::new(
+        vec![glyph],
+        GlyphPositioning::QuarterPixel,
+        GlyphMaskKind::Grayscale,
+        Arc::new(SquareGlyphMasks { glyph: glyph_id }),
+    )?
+    .map(Arc::new)
+    .ok_or(OutlinePackTestFailure::EmptyGlyphRun)
+}
+
+fn small_diamond(origin_x: f64, origin_y: f64) -> Result<Arc<PathData>, DrawError> {
+    Ok(Arc::new(PathData::from_contours(vec![PathContour::new(
+        vec![
+            PathCommand::MoveTo(VectorPoint::new(origin_x + 8.0, origin_y + 1.0)?),
+            PathCommand::LineTo(VectorPoint::new(origin_x + 15.0, origin_y + 8.0)?),
+            PathCommand::LineTo(VectorPoint::new(origin_x + 8.0, origin_y + 15.0)?),
+            PathCommand::LineTo(VectorPoint::new(origin_x + 1.0, origin_y + 8.0)?),
+            PathCommand::Close,
+        ],
+    )])))
+}
+
 #[test]
-fn a_retained_leaf_placed_inside_a_rounded_clip_keeps_its_placement_clip()
--> Result<(), GpuDrawError> {
-    let card = rounded_rect([10.0, 10.0, 210.0, 150.0], 16.0)?;
-    let rect = RoundedRect::sharp(PixelRect::from_edges(40.0, 40.0, 120.0, 90.0)?);
-    let leaf = RetainedLeaf::record(|recorded| {
-        recorded.fill_rounded_rect(rect, solid());
+fn retained_leaf_children_enclosed_in_rounded_placement_clip_strip_clips_while_corner_children_keep_them()
+-> Result<(), OutlinePackTestFailure> {
+    let card = rounded_rect([10.0, 10.0, 480.0, 480.0], 24.0)?;
+    let enclosed_pill = rounded_rect([40.0, 40.0, 120.0, 72.0], 10.0)?;
+    let enclosed_band_outer = rounded_rect([130.0, 40.0, 200.0, 90.0], 12.0)?;
+    let enclosed_band_inner = rounded_rect([136.0, 46.0, 194.0, 84.0], 6.0)?;
+    let enclosed_gradient_pill = rounded_rect([40.0, 80.0, 120.0, 112.0], 10.0)?;
+    let enclosed_shadow = RoundedShadow {
+        caster: rounded_rect([200.0, 200.0, 240.0, 230.0], 8.0)?,
+        sigma: PositiveScalar::new(24.0)?,
+        color: WorkingColor::from_srgb_u8(0, 0, 0, 140),
+        interior: ShadowInterior::Cut,
+    };
+    let enclosed_glyphs = glyph_run(44.0, 124.0)?;
+    let enclosed_icon = small_diamond(64.0, 120.0)?;
+    let shaded = gradient()?;
+    let enclosed_leaf = RetainedLeaf::record(|recorded| {
+        recorded.fill_rounded_rect(enclosed_pill, solid());
+        recorded.fill_band(enclosed_band_outer, enclosed_band_inner, solid());
+        recorded.fill_rounded_rect(enclosed_gradient_pill, shaded.clone());
+        recorded.draw_glyphs(enclosed_glyphs, solid());
+        recorded.fill_path(enclosed_icon, FillRule::NonZero, solid());
+        recorded.rounded_shadow(enclosed_shadow);
     })?;
-    let packed = pack_scene(|draft| {
+    let enclosed_packed = pack_specialized(512, |draft| {
         draft.clipped(card, |inside| {
-            inside.place_retained(&leaf);
+            inside.place_retained(&enclosed_leaf);
         });
         Ok(())
     })?;
-    assert_eq!(packed.groups(), [MenuGroup::Clipped.group()]);
+    assert!(enclosed_packed.groups().iter().all(|group| {
+        *group == MenuGroup::Rects.group() || *group == MenuGroup::RectGradients.group()
+    }));
+    let enclosed_shapes: Vec<u32> = enclosed_packed
+        .runs
+        .iter()
+        .flat_map(|run| run.1.iter().map(|instance| instance.shape[0]))
+        .collect();
+    assert!(enclosed_shapes.contains(&ShapeKind::AxisRoundedRect.code()));
+    assert!(enclosed_shapes.contains(&ShapeKind::AxisBand.code()));
+    assert!(enclosed_shapes.contains(&ShapeKind::AxisCutout.code()));
+    assert!(enclosed_shapes.contains(&ShapeKind::Glyph.code()));
+
+    let corner_pill = rounded_rect([10.0, 10.0, 70.0, 50.0], 8.0)?;
+    let corner_gradient = rounded_rect([420.0, 10.0, 480.0, 50.0], 8.0)?;
+    let corner_glyphs = glyph_run(12.0, 12.0)?;
+    let corner_icon = small_diamond(10.0, 10.0)?;
+    let corner_leaf = RetainedLeaf::record(|recorded| {
+        recorded.fill_rounded_rect(corner_pill, solid());
+        recorded.fill_rounded_rect(corner_gradient, shaded);
+        recorded.draw_glyphs(corner_glyphs, solid());
+        recorded.fill_path(corner_icon, FillRule::NonZero, solid());
+    })?;
+    let corner_packed = pack_specialized(512, |draft| {
+        draft.clipped(card, |inside| {
+            inside.place_retained(&corner_leaf);
+        });
+        Ok(())
+    })?;
+    assert!(corner_packed.groups().contains(&MenuGroup::Clipped.group()));
+    assert!(
+        corner_packed
+            .groups()
+            .contains(&MenuGroup::ClippedGradients.group())
+    );
+    assert!(corner_packed.groups().contains(&MenuGroup::Paths.group()));
+    assert!(
+        corner_packed
+            .runs
+            .iter()
+            .flat_map(|run| run.1.iter())
+            .all(|instance| instance.shape[0] != ShapeKind::AxisRoundedRect.code())
+    );
+
+    let outside_cutout = Clip {
+        shape: ClipShape::RoundedRect(rounded_rect([100.0, 100.0, 140.0, 140.0], 8.0)?),
+        side: ClipSide::Outside,
+    };
+    let cutout_leaf = RetainedLeaf::record(|recorded| {
+        recorded.fill_rounded_rect(enclosed_pill, solid());
+    })?;
+    let cutout_packed = pack_scene(|draft| {
+        draft.clipped(outside_cutout, |inside| {
+            inside.place_retained(&cutout_leaf);
+        });
+        Ok(())
+    })?;
+    assert_eq!(cutout_packed.groups(), [MenuGroup::Clipped.group()]);
     Ok(())
 }
 
