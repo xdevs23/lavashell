@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::steps::RootStart;
-use lavashell_draw::{ExternalImageId, ProgramId};
+use lavashell_draw::{ExternalImageId, OutputHeadroom, ProgramId};
 use lavashell_draw_shaders::shader_codes::ExternalFiltering;
 use std::fmt::Debug;
 use std::hash::Hash;
@@ -37,4 +37,5 @@ pub trait BoundExternalImages {
 pub struct RootInputs<'frame, Sampling> {
     pub external: &'frame dyn BoundExternalImages<Sampling = Sampling>,
     pub start: RootStart,
+    pub output_headroom: OutputHeadroom,
 }

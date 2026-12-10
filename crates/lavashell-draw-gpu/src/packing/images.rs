@@ -6,10 +6,11 @@ use crate::frame_inputs::{BoundExternalImages, ExternalSamplingKey};
 use crate::steps::ImageTexture;
 use crate::uploaded_images::{ImageKey, ImageLevels, ImageUse};
 use lavashell_draw::{
-    AffineTransform, ColorPrimaries, DrawError, ExternalColor, ExternalImageId, GamutMatrix,
-    ImageBrush, ImageHandle, ImageSource, PixelRange, mip_level_of_detail, narrow_f64_to_f32,
+    AffineTransform, ColorPrimaries, DrawError, ExternalColor, ExternalImageId, ExternalToneMap,
+    GamutMatrix, ImageBrush, ImageHandle, ImageSource, PixelRange, mip_level_of_detail,
+    narrow_f64_to_f32,
 };
-use lavashell_draw_shaders::shader_codes::{BrushKind, ShaderCode};
+use lavashell_draw_shaders::shader_codes::{BrushKind, ShaderCode, ToneMapMode};
 
 fn range_words(range: &PixelRange) -> [u32; 4] {
     [
@@ -31,6 +32,25 @@ fn row_words(matrix: GamutMatrix) -> Result<[[u32; 4]; 3], DrawError> {
         ])
     };
     Ok([words(red)?, words(green)?, words(blue)?])
+}
+
+fn tone_map_words(tone_map: ExternalToneMap) -> Result<[[u32; 4]; 2], DrawError> {
+    match tone_map {
+        ExternalToneMap::None => Ok([[ToneMapMode::None.code(), 0, 0, 0], [0; 4]]),
+        ExternalToneMap::Bt2390(mapping) => Ok([
+            [ToneMapMode::Bt2390.code(), 0, 0, 0],
+            [
+                narrow_f64_to_f32(mapping.pq_source_peak())?.to_bits(),
+                narrow_f64_to_f32(mapping.normalized_target_peak())?.to_bits(),
+                narrow_f64_to_f32(mapping.knee_start())?.to_bits(),
+                narrow_f64_to_f32(mapping.target_peak())?.to_bits(),
+            ],
+        ]),
+        ExternalToneMap::ExtendedLinear(target_peak) => Ok([
+            [ToneMapMode::ExtendedLinear.code(), 0, 0, 0],
+            [0, 0, 0, narrow_f64_to_f32(target_peak.get())?.to_bits()],
+        ]),
+    }
 }
 
 impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
@@ -121,6 +141,8 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             bound.crop_inset.to_bits(),
         ];
         let [red, green, blue] = row_words(color.primaries.to_primaries(ColorPrimaries::Rec2020))?;
+        let tone_map = ExternalToneMap::for_surface(color.transfer, self.root.output_headroom);
+        let [tone_map_header, tone_map_params] = tone_map_words(tone_map)?;
         let at = (self.range().words).extend([
             codes,
             range_words(crop),
@@ -128,9 +150,11 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             red,
             green,
             blue,
+            tone_map_header,
+            tone_map_params,
         ])?;
         self.data.external_uses.push(image.clone());
-        self.read_bound(image);
+        self.read_bound(image, color.transfer, tone_map);
         Ok(PackedPaint {
             paint: [BrushKind::Image.code(), at, 0, 0],
             color: [0.0; 4],

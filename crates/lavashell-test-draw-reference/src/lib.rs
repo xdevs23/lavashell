@@ -15,6 +15,7 @@ mod painter;
 mod pixel_buffer;
 mod png_writing;
 mod sampled_image;
+mod tone_map;
 mod untimed_passes;
 mod write_counts;
 
@@ -26,9 +27,9 @@ use half_float::HalfFloatRounding;
 use lavashell_draw::{
     BlurEdgeMode, BlurPyramidPlan, CanvasBackend, CompletedFrame, DrawError, EnclosingGroup,
     ExecutionPlan, FrameCpuTime, FrameMetrics, FramePlanner, FrameSceneRef, GroupLayer,
-    LayerProgramCall, LoweringScope, OpenedGroup, PassKind, PathCache, PixelExtent, PixelRect,
-    PrimitiveOp, RoundedRectShape, SceneCommands, SceneItem, SceneScope, ShapeArena, TargetStart,
-    ThreadCpuClockError, ThreadCpuStamp, UntimedPasses, WorkingImage,
+    LayerProgramCall, LoweringScope, OpenedGroup, OutputHeadroom, PassKind, PathCache, PixelExtent,
+    PixelRect, PrimitiveOp, RoundedRectShape, SceneCommands, SceneItem, SceneScope, ShapeArena,
+    TargetStart, ThreadCpuClockError, ThreadCpuStamp, UntimedPasses, WorkingImage,
 };
 use lavashell_ids::SurfaceKey;
 use painter::{Backdrop, GroupComposite, OpenGroup, Painter, copy_area};
@@ -114,6 +115,7 @@ impl ReferenceBackend {
             precision: self.precision,
             programs: &self.programs,
             external: target.external(),
+            output_headroom: target.output_headroom(),
             caches: &self.caches,
         };
         let root = &mut self.targets[0];
@@ -150,12 +152,14 @@ impl ReferenceBackend {
         pass: &PassKind,
         plan: &ExecutionPlan,
         external: &ExternalPixels,
+        output_headroom: OutputHeadroom,
     ) -> Result<(), DrawError> {
         let shapes = plan.shapes();
         let painter = Painter {
             precision: self.precision,
             programs: &self.programs,
             external,
+            output_headroom,
             caches: &self.caches,
         };
         match pass {
@@ -233,12 +237,13 @@ impl CanvasBackend<HostTarget> for ReferenceBackend {
             passes: plan.passes().len(),
             draw_calls: 0,
         };
+        let output_headroom = target.output_headroom();
         for pass in plan.passes() {
             counts.draw_calls += match pass {
                 PassKind::Geometry(geometry) => plan.batches_of(geometry).len(),
                 PassKind::BackdropBlur(_) | PassKind::CompositeTarget(_) => 1,
             };
-            self.execute_pass(pass, plan, target.external())?;
+            self.execute_pass(pass, plan, target.external(), output_headroom)?;
         }
         store_damage(target, &self.targets[0], plan.scissor())?;
         Ok(completed(start, &counts))

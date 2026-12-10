@@ -13,6 +13,7 @@ mod external_colors;
 mod external_images;
 mod fields;
 mod glyphs;
+mod hdr_tone_map;
 mod hidden_groups;
 mod images;
 mod output_encode;
@@ -89,6 +90,8 @@ enum VulkanTestFailure {
     NoOutputFormat(lavashell_vulkan::ColorFormat),
     #[error("the pixels read from the working target are not half floats")]
     NotWorkingPixels,
+    #[error("the encoded signal {0} has no output code")]
+    UncodedSignal(f64),
     #[error("the test planned no frames")]
     NoFrames,
     #[error("the frame redrew no pixels")]

@@ -50,17 +50,17 @@ pub use color::{
     ACHROMATIC_CHROMA, ColorPrimaries, GamutMatrix, HDR_REFERENCE_WHITE_NITS, HLG_A, HLG_B, HLG_C,
     HLG_PEAK_IN_WORKING_UNITS, HLG_SYSTEM_GAMMA, HuePath, InterpolationSpace,
     LINEAR_SRGB_FROM_OKLAB_LMS, LinearRec2020, OKLAB_FROM_LMS_ROOTS, OKLAB_LMS_FROM_LINEAR_SRGB,
-    OKLAB_LMS_ROOTS_FROM_OKLAB, OklchColor, OutputColorSpace, OutputEncoding, OutputFormat, PQ_C1,
-    PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_IN_WORKING_UNITS, REC2020_LUMA, SCRGB_WORKING_SCALE,
-    TransferFunction, UNPREMULTIPLIED_ALPHA_FLOOR, WorkingColor, WorkingPixel,
-    ordered_dither_offsets,
+    OKLAB_LMS_ROOTS_FROM_OKLAB, OklchColor, OutputColorSpace, OutputEncoding, OutputFormat,
+    OutputHeadroom, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_IN_WORKING_UNITS, REC2020_LUMA,
+    SCRGB_WORKING_SCALE, ToneMapping, TransferFunction, UNPREMULTIPLIED_ALPHA_FLOOR, WorkingColor,
+    WorkingPixel, ordered_dither_offsets,
 };
 pub use coverage::{
     BranchSide, ConvexOutline, CoverageRegion, CoverageRow, EdgeLine, EllipseBranch, OutlineEdge,
     OutlinePiece, PixelCoverage,
 };
 pub use error::DrawError;
-pub use external_color::{ExternalAlpha, ExternalColor, SampledTransfer};
+pub use external_color::{ExternalAlpha, ExternalColor, ExternalToneMap, SampledTransfer};
 pub use field::{
     ContourField, ExactField, FieldArea, FieldBand, FieldMember, RoundedBox,
     SMOOTH_MIN_QUADRATIC_FACTOR, UnionField, union_blend_width,

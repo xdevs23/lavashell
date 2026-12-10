@@ -3,8 +3,8 @@ use super::{Packing, RangeId};
 use crate::frame_inputs::{ExternalSamplingKey, SampledExternal};
 use crate::uploaded_images::ImageUse;
 use lavashell_draw::{
-    AtlasSlot, ClipStack, ExternalImageId, GlyphMaskKey, ImageHandle, ImageSource, OutlineClip,
-    RoundedRectShape, ShapeId,
+    AtlasSlot, ClipStack, ExternalImageId, ExternalToneMap, GlyphMaskKey, ImageHandle, ImageSource,
+    OutlineClip, RoundedRectShape, SampledTransfer, ShapeId,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,7 +27,9 @@ pub(super) enum LeafInput<Sampling> {
     },
     Bound {
         image: ExternalImageId,
+        transfer: SampledTransfer,
         sampled: Option<SampledExternal<Sampling>>,
+        tone_map: ExternalToneMap,
     },
 }
 
@@ -68,11 +70,18 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         });
     }
 
-    pub(super) fn read_bound(&mut self, image: &ExternalImageId) {
+    pub(super) fn read_bound(
+        &mut self,
+        image: &ExternalImageId,
+        transfer: SampledTransfer,
+        tone_map: ExternalToneMap,
+    ) {
         let sampled = self.root.external.sampled(image);
         self.read(LeafInput::Bound {
             image: image.clone(),
+            transfer,
             sampled,
+            tone_map,
         });
     }
 
@@ -86,7 +95,16 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             LeafInput::Image { source, used } => {
                 decoded_handle(source).is_some_and(|handle| *handle == used.handle)
             }
-            LeafInput::Bound { image, sampled } => self.root.external.sampled(image) == *sampled,
+            LeafInput::Bound {
+                image,
+                transfer,
+                sampled,
+                tone_map,
+            } => {
+                self.root.external.sampled(image) == *sampled
+                    && ExternalToneMap::for_surface(*transfer, self.root.output_headroom)
+                        == *tone_map
+            }
         }
     }
 
@@ -113,3 +131,6 @@ fn decoded_handle(source: &ImageSource) -> Option<&ImageHandle> {
         ImageSource::External { .. } => None,
     }
 }
+
+#[cfg(test)]
+mod tests;

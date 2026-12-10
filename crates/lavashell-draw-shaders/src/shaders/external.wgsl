@@ -4,7 +4,43 @@ struct ExternalDecoding {
     transfer: u32,
     alpha: u32,
     working_from_source: array<vec3<f32>, 3>,
+    tone_map_mode: u32,
+    e_source: f32,
+    max_lum: f32,
+    knee: f32,
+    target_peak: f32,
 };
+
+// https://www.itu.int/pub/R-REP-BT.2390
+fn tone_map_bt2390(rgb: vec3<f32>, decoding: ExternalDecoding) -> vec3<f32> {
+    let peak = max(rgb.r, max(rgb.g, rgb.b));
+    if (peak <= 0.0) {
+        return rgb;
+    }
+    let e1 = linear_to_pq(peak) / decoding.e_source;
+    if (e1 <= decoding.knee) {
+        return rgb;
+    }
+    var mapped = decoding.target_peak;
+    if (e1 < 1.0) {
+        let t = (e1 - decoding.knee) / (1.0 - decoding.knee);
+        let t2 = t * t;
+        let t3 = t2 * t;
+        let e2 = (2.0 * t3 - 3.0 * t2 + 1.0) * decoding.knee
+            + (t3 - 2.0 * t2 + t) * (1.0 - decoding.knee)
+            + (-2.0 * t3 + 3.0 * t2) * decoding.max_lum;
+        mapped = pq_to_linear(e2 * decoding.e_source);
+    }
+    return rgb * (mapped / peak);
+}
+
+fn tone_map_extended_linear(rgb: vec3<f32>, target_peak: f32) -> vec3<f32> {
+    let peak = max(rgb.r, max(rgb.g, rgb.b));
+    if (peak > target_peak) {
+        return rgb * (target_peak / peak);
+    }
+    return rgb;
+}
 
 fn external_scene_linear(encoded: f32, transfer: u32) -> f32 {
     switch transfer {
@@ -41,6 +77,15 @@ fn external_decoded(sampled: vec4<f32>, decoding: ExternalDecoding) -> vec4<f32>
     if (decoding.transfer == SAMPLED_TRANSFER_HLG) {
         working = hlg_displayed(working);
     }
+    switch decoding.tone_map_mode {
+        case TONE_MAP_BT2390: {
+            working = tone_map_bt2390(working, decoding);
+        }
+        case TONE_MAP_EXTENDED_LINEAR: {
+            working = tone_map_extended_linear(working, decoding.target_peak);
+        }
+        default: {}
+    }
     return vec4<f32>(working * alpha, alpha);
 }
 
@@ -63,6 +108,8 @@ fn external_source(index: u32, center: vec2<f32>) -> vec4<f32> {
     let codes = frame_word(header);
     let crop = vec4<f32>(frame_word(header + 1u));
     let image = frame_word(header + 2u);
+    let tone_map = frame_word(header + 6u);
+    let tone_map_params = bitcast<vec4<f32>>(frame_word(header + 7u));
     let decoding = ExternalDecoding(
         codes.y,
         codes.z,
@@ -71,6 +118,11 @@ fn external_source(index: u32, center: vec2<f32>) -> vec4<f32> {
             bitcast<vec3<f32>>(frame_word(header + 4u).xyz),
             bitcast<vec3<f32>>(frame_word(header + 5u).xyz),
         ),
+        tone_map.x,
+        tone_map_params.x,
+        tone_map_params.y,
+        tone_map_params.z,
+        tone_map_params.w,
     );
     let extent = vec2<f32>(image.xy);
     let inset = vec2<f32>(bitcast<f32>(codes.w));

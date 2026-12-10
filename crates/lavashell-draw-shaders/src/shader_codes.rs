@@ -95,6 +95,17 @@ enum_with_values! {
 
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum ToneMapMode {
+        None,
+        Bt2390,
+        ExtendedLinear,
+    }
+
+    const ALL;
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum BrushKind {
         Solid,
         Gradient,
@@ -280,6 +291,19 @@ impl ShaderCode for ExternalFiltering {
         match self {
             Self::BetweenDecodedTexels => 0,
             Self::InTheConversion => 1,
+        }
+    }
+}
+
+impl ShaderCode for ToneMapMode {
+    const PREFIX: &'static str = "TONE_MAP";
+    const VALUES: &'static [Self] = &Self::ALL;
+
+    fn code(self) -> u32 {
+        match self {
+            Self::None => 0,
+            Self::Bt2390 => 1,
+            Self::ExtendedLinear => 2,
         }
     }
 }

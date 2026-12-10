@@ -17,13 +17,6 @@ fn linear_to_srgb(linear: f32) -> f32 {
     return 1.055 * pow(linear, 1.0 / 2.4) - 0.055;
 }
 
-// https://www.itu.int/rec/R-REC-BT.2100
-fn linear_to_pq(linear: f32) -> f32 {
-    let luminance = clamp(linear / PQ_PEAK_IN_WORKING_UNITS, 0.0, 1.0);
-    let powered = pow(luminance, PQ_M1);
-    return pow((PQ_C1 + PQ_C2 * powered) / (1.0 + PQ_C3 * powered), PQ_M2);
-}
-
 fn transferred(linear: f32) -> f32 {
     switch encode.transfer {
         case TRANSFER_SRGB: {

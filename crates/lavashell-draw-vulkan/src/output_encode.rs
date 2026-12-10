@@ -5,7 +5,7 @@ use crate::recorder::written_area;
 use crate::sampled_state::SAMPLED;
 use crate::surface_state::{ResidentTarget, TargetImage, created};
 use ash::vk;
-use lavashell_draw::{DrawError, OutputColorSpace, PixelRange};
+use lavashell_draw::{DrawError, OutputColorSpace, OutputHeadroom, PixelRange};
 use lavashell_draw_gpu::{PassClear, decode_constants, encode_constants};
 use lavashell_draw_shaders::COVER_TRIANGLE_VERTICES;
 use lavashell_draw_shaders::records::{DecodeConstants, EncodeConstants};
@@ -176,6 +176,10 @@ impl OutputImage {
             space: found.space,
             pixels: TargetPixels::of(target),
         })
+    }
+
+    pub(crate) const fn headroom(&self) -> OutputHeadroom {
+        self.space.headroom()
     }
 
     pub(crate) const fn format(&self) -> ColorFormat {

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::host_output_encoder::straightened;
+use crate::tone_map::apply_external_tone_map;
 use lavashell_draw::{
-    ColorPrimaries, DrawError, ExternalAlpha, ExternalColor, GamutMatrix, HLG_A, HLG_B, HLG_C,
-    HLG_PEAK_IN_WORKING_UNITS, HLG_SYSTEM_GAMMA, PixelExtent, REC2020_LUMA, SampledTransfer,
-    ScalarError, TransferFunction, WorkingImage, WorkingPixel,
+    ColorPrimaries, DrawError, ExternalAlpha, ExternalColor, ExternalToneMap, GamutMatrix, HLG_A,
+    HLG_B, HLG_C, HLG_PEAK_IN_WORKING_UNITS, HLG_SYSTEM_GAMMA, OutputHeadroom, PixelExtent,
+    REC2020_LUMA, SampledTransfer, ScalarError, TransferFunction, WorkingImage, WorkingPixel,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -15,6 +16,7 @@ pub struct SampledImage {
 struct ExternalDecoding {
     color: ExternalColor,
     working_from_source: GamutMatrix,
+    tone_map: ExternalToneMap,
 }
 
 impl SampledImage {
@@ -41,8 +43,12 @@ impl SampledImage {
         self.extent
     }
 
-    pub fn decoded(&self, color: ExternalColor) -> Result<WorkingImage, DrawError> {
-        let decoding = ExternalDecoding::new(color);
+    pub fn decoded(
+        &self,
+        color: ExternalColor,
+        output_headroom: OutputHeadroom,
+    ) -> Result<WorkingImage, DrawError> {
+        let decoding = ExternalDecoding::new(color, output_headroom);
         let pixels = (self.texels.iter())
             .map(|&texel| decoding.working_pixel(texel))
             .collect::<Result<_, _>>()?;
@@ -51,10 +57,11 @@ impl SampledImage {
 }
 
 impl ExternalDecoding {
-    fn new(color: ExternalColor) -> Self {
+    fn new(color: ExternalColor, output_headroom: OutputHeadroom) -> Self {
         Self {
             color,
             working_from_source: color.primaries.to_primaries(ColorPrimaries::Rec2020),
+            tone_map: ExternalToneMap::for_surface(color.transfer, output_headroom),
         }
     }
 
@@ -76,7 +83,8 @@ impl ExternalDecoding {
             SampledTransfer::Hlg => hlg_displayed(working),
             SampledTransfer::Srgb | SampledTransfer::Linear | SampledTransfer::Pq => working,
         };
-        let [r, g, b] = displayed.map(|channel| channel * alpha);
+        let tone_mapped = apply_external_tone_map(self.tone_map, displayed);
+        let [r, g, b] = tone_mapped.map(|channel| channel * alpha);
         WorkingPixel::new([r, g, b, alpha])
     }
 }

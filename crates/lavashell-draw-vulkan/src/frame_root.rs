@@ -25,6 +25,7 @@ impl FrameRoot<'_> {
             } else {
                 RootStart::Planned
             },
+            output_headroom: self.output.headroom(),
         }
     }
 

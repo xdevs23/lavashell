@@ -7,7 +7,7 @@ use crate::records::{
 use crate::shader_codes::{
     BrushKind, ClipOutlineKind, ExternalFiltering, FieldAreaKind, FieldMemberKind, FieldNodeKind,
     GradientGeometry, LayerTint, MemberAreaKind, OutputChannels, ShaderCode, ShapeKind,
-    SpaceCoordinates,
+    SpaceCoordinates, ToneMapMode,
 };
 use crate::target::ShaderTarget;
 use crate::tiles::{BLENDED_MEMBER_COUNT, FIELD_TILE_LEVELS, FIELD_TILE_PIXELS, PATH_TILE_PIXELS};
@@ -196,6 +196,7 @@ pub(crate) fn wgsl_prelude(target: ShaderTarget) -> Result<String, DrawShaderErr
         .chain(codes::<SampledTransfer>())
         .chain(codes::<ExternalAlpha>())
         .chain(codes::<ExternalFiltering>())
+        .chain(codes::<ToneMapMode>())
         .chain(codes::<TransferFunction>())
         .chain(codes::<OutputChannels>())
         .chain(codes::<FieldMemberKind>())

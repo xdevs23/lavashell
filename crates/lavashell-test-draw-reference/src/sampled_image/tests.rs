@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use lavashell_draw::HDR_REFERENCE_WHITE_NITS;
+use lavashell_draw::{HDR_REFERENCE_WHITE_NITS, PositiveScalar};
 
 // https://www.itu.int/rec/R-REC-BT.2100
 const PQ_SIGNALS_OF_NITS: [(f64, f64); 4] = [
@@ -35,7 +35,8 @@ fn color(
 }
 
 fn decoded(texel: [f64; 4], color: ExternalColor) -> Result<[f64; 4], DrawError> {
-    let image = SampledImage::new(PixelExtent::new(1, 1)?, vec![texel])?.decoded(color)?;
+    let image = SampledImage::new(PixelExtent::new(1, 1)?, vec![texel])?
+        .decoded(color, OutputHeadroom::Unbounded)?;
     Ok(image.pixel(0, 0).channels())
 }
 
@@ -232,5 +233,87 @@ fn hlg_signals_beyond_peak_white_decode_like_peak_white() -> Result<(), DrawErro
             1e-15,
         );
     }
+    Ok(())
+}
+
+#[test]
+fn decoding_for_sdr_headroom_tone_maps_pq_hlg_and_extended_linear_while_leaving_sdr_unchanged()
+-> Result<(), DrawError> {
+    let extent = PixelExtent::new(1, 1)?;
+    let sdr_headroom = OutputHeadroom::Bounded(PositiveScalar::ONE);
+    let srgb = color(
+        ColorPrimaries::Srgb,
+        SampledTransfer::Srgb,
+        ExternalAlpha::Undefined,
+    );
+    let srgb_image = SampledImage::new(extent, vec![[0.8, 0.5, 0.2, 1.0]])?;
+    assert_eq!(
+        srgb_image.decoded(srgb, sdr_headroom)?,
+        srgb_image.decoded(srgb, OutputHeadroom::Unbounded)?
+    );
+
+    let pq = color(
+        ColorPrimaries::Rec2020,
+        SampledTransfer::Pq,
+        ExternalAlpha::Undefined,
+    );
+    let pq_203 = SampledImage::new(extent, vec![[PQ_SIGNALS_OF_NITS[1].0; 4]])?
+        .decoded(pq, sdr_headroom)?
+        .pixel(0, 0)
+        .channels()[0];
+    let pq_1000 = SampledImage::new(extent, vec![[PQ_SIGNALS_OF_NITS[2].0; 4]])?
+        .decoded(pq, sdr_headroom)?
+        .pixel(0, 0)
+        .channels()[0];
+    let pq_10000 = SampledImage::new(extent, vec![[PQ_SIGNALS_OF_NITS[3].0; 4]])?
+        .decoded(pq, sdr_headroom)?
+        .pixel(0, 0)
+        .channels()[0];
+    assert!(pq_203 < pq_1000 && pq_1000 < pq_10000);
+    assert!((pq_10000 - 1.0).abs() < 1e-12);
+
+    let hlg = color(
+        ColorPrimaries::Rec2020,
+        SampledTransfer::Hlg,
+        ExternalAlpha::Undefined,
+    );
+    let hlg_mid = SampledImage::new(extent, vec![[0.5; 4]])?
+        .decoded(hlg, sdr_headroom)?
+        .pixel(0, 0)
+        .channels()[0];
+    let hlg_white = SampledImage::new(extent, vec![[HLG_REFERENCE_WHITE_SIGNAL; 4]])?
+        .decoded(hlg, sdr_headroom)?
+        .pixel(0, 0)
+        .channels()[0];
+    let hlg_peak = SampledImage::new(extent, vec![[1.0; 4]])?
+        .decoded(hlg, sdr_headroom)?
+        .pixel(0, 0)
+        .channels()[0];
+    assert!(hlg_mid < hlg_white && hlg_white < hlg_peak);
+    assert!((hlg_peak - 1.0).abs() < 1e-12);
+
+    let linear = color(
+        ColorPrimaries::Rec2020,
+        SampledTransfer::Linear,
+        ExternalAlpha::Undefined,
+    );
+    let linear_sdr = SampledImage::new(extent, vec![[0.5, 0.25, 0.1, 1.0]])?;
+    assert_eq!(
+        linear_sdr
+            .decoded(linear, sdr_headroom)?
+            .pixel(0, 0)
+            .channels()
+            .map(f64::to_bits),
+        linear_sdr
+            .decoded(linear, OutputHeadroom::Unbounded)?
+            .pixel(0, 0)
+            .channels()
+            .map(f64::to_bits)
+    );
+    let linear_hdr_red = SampledImage::new(extent, vec![[5.0, 0.0, 0.0, 1.0]])?
+        .decoded(linear, sdr_headroom)?
+        .pixel(0, 0)
+        .channels();
+    assert_near(linear_hdr_red, [1.0, 0.0, 0.0, 1.0], 1e-12);
     Ok(())
 }

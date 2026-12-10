@@ -18,7 +18,9 @@ impl Painter<'_> {
         area: PixelRect,
         brush: &ImageBrush,
     ) -> Result<(), DrawError> {
-        let handle = self.external.handle_of(&brush.image)?;
+        let handle = self
+            .external
+            .handle_of(&brush.image, self.output_headroom)?;
         let sampler = ImageSampler::new(self.caches, &handle, brush, op.paint_from_device()?)?;
         self.draw_shape(image, op, shapes, area, |x, y| sampler.sample(x, y))
     }

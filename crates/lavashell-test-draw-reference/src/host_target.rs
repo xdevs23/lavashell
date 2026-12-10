@@ -5,7 +5,8 @@ use crate::host_output_encoder::HostOutputEncoder;
 use crate::last_pixel::LastPixel;
 use crate::pixel_buffer::PixelBuffer;
 use lavashell_draw::{
-    DrawError, OutputColorSpace, PixelExtent, PixelRange, WorkingImage, WorkingPixel,
+    DrawError, OutputColorSpace, OutputHeadroom, PixelExtent, PixelRange, WorkingImage,
+    WorkingPixel,
 };
 use lavashell_ids::SurfaceKey;
 
@@ -31,6 +32,11 @@ impl HostTarget {
             staged: Vec::new(),
             external: ExternalPixels::default(),
         }
+    }
+
+    #[must_use]
+    pub const fn output_headroom(&self) -> OutputHeadroom {
+        self.encoder.space().headroom()
     }
 
     #[must_use]

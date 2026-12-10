@@ -294,6 +294,7 @@ impl Program {
                 include_str!("shaders/cover.wgsl"),
                 include_str!("shaders/color.wgsl"),
                 include_str!("shaders/rows.wgsl"),
+                include_str!("shaders/pq_transfer.wgsl"),
                 include_str!("shaders/encode.wgsl"),
             ],
         )

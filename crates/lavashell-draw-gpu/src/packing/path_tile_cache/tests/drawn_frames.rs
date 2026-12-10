@@ -11,7 +11,8 @@ use crate::staged_bytes::{MaskStaging, TexelStaging};
 use crate::steps::RootStart;
 use lavashell_draw::{
     AtlasFormat, ExternalImageId, FillRule, FramePlanner, FrameSession, FramesInFlight, GlyphAtlas,
-    GlyphAtlasHost, Paint, PathCache, PathData, PixelExtent, ProgramId, WorkingColor,
+    GlyphAtlasHost, OutputHeadroom, Paint, PathCache, PathData, PixelExtent, ProgramId,
+    WorkingColor,
 };
 use lavashell_draw_shaders::{DualSource, Partition};
 use lavashell_test_draw_gpu::StandInSampling;
@@ -142,6 +143,7 @@ impl PathFrames {
             RootInputs {
                 external: &NoExternalImages,
                 start: RootStart::Planned,
+                output_headroom: OutputHeadroom::Unbounded,
             },
             SurfacePacking {
                 atlas: &mut surface.atlas,

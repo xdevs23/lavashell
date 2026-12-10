@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::REFERENCE_BACKEND_NAME;
 use crate::sampled_image::SampledImage;
-use lavashell_draw::{DrawError, ImageHandle, ImageSource, PixelExtent};
+use lavashell_draw::{DrawError, ImageHandle, ImageSource, OutputHeadroom, PixelExtent};
 use lavashell_error_chain::erased_failure::{ErasedCause, ErasedFailure};
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_ids::ExternalImageId;
@@ -54,7 +54,11 @@ impl FromIterator<(ExternalImageId, Arc<SampledImage>)> for ExternalPixels {
 }
 
 impl ExternalPixels {
-    pub fn handle_of(&self, source: &ImageSource) -> Result<ImageHandle, DrawError> {
+    pub fn handle_of(
+        &self,
+        source: &ImageSource,
+        output_headroom: OutputHeadroom,
+    ) -> Result<ImageHandle, DrawError> {
         match source {
             ImageSource::Decoded { image: handle, .. } => Ok(handle.clone()),
             ImageSource::External {
@@ -72,7 +76,7 @@ impl ExternalPixels {
                         extent,
                     }));
                 }
-                ImageHandle::new(Arc::new(sampled.decoded(*color)?))
+                ImageHandle::new(Arc::new(sampled.decoded(*color, output_headroom)?))
                     .ok_or_else(|| reference_failure(DecodedImageIdsUsedUp))
             }
         }

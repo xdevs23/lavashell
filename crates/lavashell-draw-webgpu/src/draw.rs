@@ -74,6 +74,7 @@ impl DrawResources {
         &mut self,
         plan: &ExecutionPlan,
         target: &WebGpuRenderTarget,
+        output: &OutputImage,
         surface: &mut SurfaceState,
         progress: FramesInFlight,
     ) -> Result<(), WebGpuDrawError> {
@@ -95,6 +96,7 @@ impl DrawResources {
         let root = RootInputs {
             external: &NoExternalImages,
             start: root_start(target.pixels()),
+            output_headroom: output.headroom(),
         };
         Ok((self.frame).pack(plan, shading, root, packing, progress)?)
     }
@@ -110,7 +112,7 @@ impl DrawResources {
         let pipelines = Arc::clone(&self.pipelines);
         let device = pipelines.device();
         let progress = surface.progress()?;
-        self.pack(plan, target, surface, progress)?;
+        self.pack(plan, target, &output, surface, progress)?;
         let images = self.images.prepare(
             device,
             &surface.held,

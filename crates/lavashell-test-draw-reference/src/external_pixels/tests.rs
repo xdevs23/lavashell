@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use lavashell_draw::{
-    ColorPrimaries, ExternalAlpha, ExternalColor, ImageFilter, ImageSampling, PixelExtent,
-    PixelRange, SampledTransfer, WorkingImage,
+    ColorPrimaries, ExternalAlpha, ExternalColor, ImageFilter, ImageSampling, OutputHeadroom,
+    PixelExtent, PixelRange, SampledTransfer, WorkingImage,
 };
 use std::sync::Arc;
 
@@ -49,12 +49,14 @@ fn an_external_image_samples_only_the_texels_bound_to_it() -> Result<(), Binding
     let (image, texels) = (ExternalImageId::unique(), sampled()?);
     let source = external_source(&image, texels.extent().pixel_range(), LINEAR_WORKING);
     assert!(matches!(
-        bound(&ExternalImageId::unique(), &texels).handle_of(&source),
+        bound(&ExternalImageId::unique(), &texels).handle_of(&source, OutputHeadroom::Unbounded),
         Err(DrawError::UnboundExternalImage(unbound)) if unbound == image
     ));
     assert_eq!(
-        bound(&image, &texels).handle_of(&source)?.pixels(),
-        &texels.decoded(LINEAR_WORKING)?
+        bound(&image, &texels)
+            .handle_of(&source, OutputHeadroom::Unbounded)?
+            .pixels(),
+        &texels.decoded(LINEAR_WORKING, OutputHeadroom::Unbounded)?
     );
     Ok(())
 }
@@ -65,9 +67,18 @@ fn an_external_image_decodes_its_texels_in_the_color_its_brush_declares()
     let (image, texels) = (ExternalImageId::unique(), sampled()?);
     let external = bound(&image, &texels);
     let crop = texels.extent().pixel_range();
-    let linear = external.handle_of(&external_source(&image, crop.clone(), LINEAR_WORKING))?;
-    let srgb = external.handle_of(&external_source(&image, crop, SRGB))?;
-    assert_eq!(srgb.pixels(), &texels.decoded(SRGB)?);
+    let linear = external.handle_of(
+        &external_source(&image, crop.clone(), LINEAR_WORKING),
+        OutputHeadroom::Unbounded,
+    )?;
+    let srgb = external.handle_of(
+        &external_source(&image, crop, SRGB),
+        OutputHeadroom::Unbounded,
+    )?;
+    assert_eq!(
+        srgb.pixels(),
+        &texels.decoded(SRGB, OutputHeadroom::Unbounded)?
+    );
     assert_ne!(srgb.pixels(), linear.pixels());
     Ok(())
 }
@@ -80,7 +91,10 @@ fn a_decoded_image_samples_its_own_pixels() -> Result<(), BindingTestFailure> {
         image: handle.clone(),
         sampling: ImageSampling::Nearest,
     };
-    assert_eq!(ExternalPixels::default().handle_of(&source)?, handle);
+    assert_eq!(
+        ExternalPixels::default().handle_of(&source, OutputHeadroom::Unbounded)?,
+        handle
+    );
     Ok(())
 }
 
@@ -99,7 +113,10 @@ fn a_crop_reaching_past_the_bound_pixels_is_refused() -> Result<(), BindingTestF
         extent: PixelExtent::new(2, 2)?,
     };
     assert!(matches!(
-        external.handle_of(&external_source(&image, wider_than_bound, LINEAR_WORKING)),
+        external.handle_of(
+            &external_source(&image, wider_than_bound, LINEAR_WORKING),
+            OutputHeadroom::Unbounded,
+        ),
         Err(DrawError::BackendFailed { backend: REFERENCE_BACKEND_NAME, failure })
             if failure.to_string() == refusal.to_string()
     ));

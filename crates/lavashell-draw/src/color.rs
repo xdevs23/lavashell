@@ -10,16 +10,22 @@ mod half_float;
 mod interpolation;
 mod output;
 mod primaries;
+mod tone_map;
+mod transfer;
 
 pub(crate) use half_float::write_f16_texels;
 pub(crate) use interpolation::interpolate_colors;
 pub use interpolation::{ACHROMATIC_CHROMA, HuePath, InterpolationSpace};
 pub use output::{
-    HDR_REFERENCE_WHITE_NITS, HLG_A, HLG_B, HLG_C, HLG_PEAK_IN_WORKING_UNITS, HLG_SYSTEM_GAMMA,
-    OutputColorSpace, OutputEncoding, OutputFormat, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2,
-    PQ_PEAK_IN_WORKING_UNITS, SCRGB_WORKING_SCALE, TransferFunction, ordered_dither_offsets,
+    HLG_A, HLG_B, HLG_C, HLG_PEAK_IN_WORKING_UNITS, HLG_SYSTEM_GAMMA, OutputColorSpace,
+    OutputEncoding, OutputFormat, OutputHeadroom, SCRGB_WORKING_SCALE, TransferFunction,
+    ordered_dither_offsets,
 };
 pub use primaries::{ColorPrimaries, GamutMatrix};
+pub use tone_map::ToneMapping;
+pub use transfer::{
+    HDR_REFERENCE_WHITE_NITS, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_IN_WORKING_UNITS,
+};
 
 // https://www.itu.int/rec/R-REC-BT.2020
 pub const REC2020_LUMA: [f64; 3] = [0.2627, 0.6780, 0.0593];

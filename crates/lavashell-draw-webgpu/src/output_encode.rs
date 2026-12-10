@@ -4,7 +4,7 @@ use crate::frame_passes::{DrawBindings, PassPlanner, TRANSPARENT};
 use crate::pipelines::PipelineKey;
 use crate::render_target::{TargetPixels, WebGpuRenderTarget};
 use crate::textures::texel_region;
-use lavashell_draw::{DrawError, ExecutionPlan, OutputColorSpace, PixelRange};
+use lavashell_draw::{DrawError, ExecutionPlan, OutputColorSpace, OutputHeadroom, PixelRange};
 use lavashell_draw_gpu::{PassClear, decode_constants, encode_constants};
 use lavashell_enum_values::{FlagSet, enum_with_values};
 use lavashell_webgpu::{CanvasFormat, ColorLoad, TextureFormat, TextureUse, TextureView};
@@ -64,6 +64,10 @@ impl OutputImage {
             return Err(WebGpuDrawError::RenderTargetUse { required });
         }
         Ok(Self { texels, pixels })
+    }
+
+    pub(crate) const fn headroom(&self) -> OutputHeadroom {
+        self.texels.color_space().headroom()
     }
 
     pub(crate) fn encoded_region(&self, plan: &ExecutionPlan) -> Option<PixelRange> {

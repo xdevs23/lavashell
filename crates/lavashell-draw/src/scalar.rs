@@ -63,6 +63,13 @@ impl NonNegativeScalar {
 pub struct PositiveScalar(f64);
 
 impl PositiveScalar {
+    pub const ONE: Self = Self(1.0);
+
+    pub(crate) const fn known(value: f64) -> Self {
+        assert!(value > 0.0 && value < f64::INFINITY);
+        Self(value)
+    }
+
     pub fn new(value: f64) -> Result<Self, DrawError> {
         let value = FiniteScalar::new(value)?.get();
         if value > 0.0 {

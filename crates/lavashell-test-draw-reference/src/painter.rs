@@ -7,9 +7,9 @@ use crate::caches::FrameCaches;
 use crate::coverage::{coverage_of_clip, coverage_of_primitive, coverage_of_region};
 use lavashell_draw::{
     BlendMode, BlurPyramidPlan, Brush, ClipStack, DrawError, EnclosingGroup, ErasedProgramCall,
-    GroupLayer, Paint, PixelExtent, PixelRange, PixelRect, Placement, PrimitiveOp, PrimitivePaint,
-    PrimitiveShape, RoundedRectShape, ShapeArena, UnitInterval, WorkingColor, WorkingImage,
-    WorkingPixel,
+    GroupLayer, OutputHeadroom, Paint, PixelExtent, PixelRange, PixelRect, Placement, PrimitiveOp,
+    PrimitivePaint, PrimitiveShape, RoundedRectShape, ShapeArena, UnitInterval, WorkingColor,
+    WorkingImage, WorkingPixel,
 };
 use std::borrow::Cow;
 
@@ -22,6 +22,7 @@ pub(crate) struct Painter<'p> {
     pub(crate) precision: ReferencePrecision,
     pub(crate) programs: &'p ReferencePrograms,
     pub(crate) external: &'p ExternalPixels,
+    pub(crate) output_headroom: OutputHeadroom,
     pub(crate) caches: &'p FrameCaches,
 }
 

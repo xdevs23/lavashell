@@ -1,23 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::transfer::{HDR_REFERENCE_WHITE_NITS, PQ_PEAK_IN_WORKING_UNITS, pq_to_linear};
 use super::{ColorPrimaries, GamutMatrix, srgb_to_linear};
-use crate::scalar::UnitInterval;
+use crate::scalar::{PositiveScalar, UnitInterval};
 use lavashell_enum_values::enum_with_values;
 use std::sync::LazyLock;
 
-// https://www.itu.int/pub/R-REP-BT.2408
-pub const HDR_REFERENCE_WHITE_NITS: f64 = 203.0;
 // https://webstore.iec.ch/en/publication/6168
 const SCRGB_REFERENCE_WHITE_NITS: f64 = 80.0;
 pub const SCRGB_WORKING_SCALE: f64 = HDR_REFERENCE_WHITE_NITS / SCRGB_REFERENCE_WHITE_NITS;
 
-// https://www.itu.int/rec/R-REC-BT.2100
-const PQ_PEAK_NITS: f64 = 10_000.0;
-pub const PQ_PEAK_IN_WORKING_UNITS: f64 = PQ_PEAK_NITS / HDR_REFERENCE_WHITE_NITS;
-pub const PQ_M1: f64 = 2610.0 / 16384.0;
-pub const PQ_M2: f64 = (2523.0 / 4096.0) * 128.0;
-pub const PQ_C1: f64 = 3424.0 / 4096.0;
-pub const PQ_C2: f64 = (2413.0 / 4096.0) * 32.0;
-pub const PQ_C3: f64 = (2392.0 / 4096.0) * 32.0;
+const PQ_PEAK_HEADROOM: PositiveScalar = PositiveScalar::known(PQ_PEAK_IN_WORKING_UNITS);
 
 // https://www.itu.int/rec/R-REC-BT.2100
 const HLG_NOMINAL_PEAK_NITS: f64 = 1000.0;
@@ -179,6 +171,23 @@ impl OutputColorSpace {
             TransferStage::ImageWrite => None,
         }
     }
+
+    #[must_use]
+    pub const fn headroom(self) -> OutputHeadroom {
+        match self {
+            Self::SrgbRgba8 | Self::SrgbRgba8EncodedOnWrite | Self::DisplayP3Rgba8 => {
+                OutputHeadroom::Bounded(PositiveScalar::ONE)
+            }
+            Self::Rec2020PqRgb10A2 => OutputHeadroom::Bounded(PQ_PEAK_HEADROOM),
+            Self::ScRgbRgba16F | Self::WorkingRgba16F => OutputHeadroom::Unbounded,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OutputHeadroom {
+    Bounded(PositiveScalar),
+    Unbounded,
 }
 
 enum TransferStage {
@@ -212,15 +221,6 @@ fn dither_offset_of_rank(rank: f64) -> f64 {
 #[must_use]
 pub fn ordered_dither_offsets() -> [[f64; 4]; 4] {
     BAYER_4X4.map(|row| row.map(dither_offset_of_rank))
-}
-
-fn pq_to_linear(encoded: f64) -> f64 {
-    let powered = libm::pow(encoded.clamp(0.0, 1.0), 1.0 / PQ_M2);
-    let luminance = libm::pow(
-        (powered - PQ_C1).max(0.0) / (PQ_C2 - PQ_C3 * powered),
-        1.0 / PQ_M1,
-    );
-    luminance * PQ_PEAK_IN_WORKING_UNITS
 }
 
 #[cfg(test)]
