@@ -15,7 +15,6 @@ use lavashell_core::scene::tree::{
 };
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw::{AffineTransform, LeafDraft, RetainedLeaf};
-use std::collections::HashSet;
 
 pub(crate) enum Planned<'a> {
     Group {
@@ -141,7 +140,6 @@ struct Walk<'p, 'a> {
     dp_to_output: Affine,
     cache: &'p mut PacketCache,
     frame: GroupFrame<'a>,
-    shown: HashSet<NodeKey>,
 }
 
 pub(crate) fn plan<'a>(
@@ -158,16 +156,10 @@ pub(crate) fn plan<'a>(
             values: None,
             steps: Vec::new(),
         },
-        shown: HashSet::new(),
     };
     tree.paint_order().walk(&mut walk);
-    let Walk {
-        frame,
-        shown,
-        cache,
-        ..
-    } = walk;
-    cache.retain_shown(recorder.surface, &shown);
+    let Walk { frame, cache, .. } = walk;
+    cache.retain_shown(recorder.surface);
     frame.steps
 }
 
@@ -197,6 +189,7 @@ impl<'a> Walk<'_, 'a> {
             Ok(retained) => retained,
             Err(failure) => {
                 (self.recorder.failures).record_caused(DrawFailure::of(&failure), &failure);
+                self.cache.mark_shown(surface, key);
                 return None;
             }
         };
@@ -225,10 +218,12 @@ impl<'a> PaintVisitor<'a> for Walk<'_, 'a> {
     }
 
     fn leaf(&mut self, leaf: PlacedLeaf<'a>) {
-        let _whether_newly_shown_is_not_needed = self.shown.insert(leaf.key);
         let world = self.dp_to_output.then(leaf.world);
         match bridge::transform_mapping(world) {
-            Ok(TransformMapping::Collapsed) => return,
+            Ok(TransformMapping::Collapsed) => {
+                self.cache.mark_shown(self.recorder.surface, leaf.key);
+                return;
+            }
             Ok(TransformMapping::Shown(_)) => {}
             Err(_reported_where_the_frame_composes_it) => {}
         }
@@ -236,6 +231,7 @@ impl<'a> PaintVisitor<'a> for Walk<'_, 'a> {
             pixels_per_dp: world.stretch(),
         };
         if !cacheable(leaf.content) {
+            self.cache.mark_shown(self.recorder.surface, leaf.key);
             self.cache.stats.uncached_leaves += 1;
             self.frame.steps.push(Planned::Recorded {
                 content: leaf.content,

@@ -1,20 +1,48 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::geometry::OpPiece;
 use super::leaf_inputs::LeafInput;
-use super::range::{RangePack, stage_words};
+use super::range::{HEADER_RECORDS, RangePack, stage_words};
 use super::{FrameData, Packing, RangeId};
-use crate::error::GpuDrawError;
+use crate::error::{CountedValue, GpuDrawError};
 use crate::frame_inputs::ExternalSamplingKey;
-use crate::instance_space::{InstanceSpace, LeafKey, ResidentLeaf};
-use lavashell_draw::{ExecutionPlan, FramesInFlight, LeafId, PlannedLeaf, PrimitiveOp};
+use crate::instance_space::{InstanceSpace, LeafHeaderRecords, LeafKey, ResidentLeaf};
+use lavashell_draw::{ExecutionPlan, FramesInFlight, Placement, PlannedLeaf, PrimitiveOp};
 use lavashell_draw_shaders::records::{BLOCK_WORDS, PlacementRecord, Words, words_of};
-use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
+
+#[derive(Clone, Copy)]
+struct LeafHeader {
+    placements: [Placement; HEADER_RECORDS],
+    len: usize,
+}
+
+impl LeafHeader {
+    fn try_from_slice(slice: &[Placement]) -> Result<Self, GpuDrawError> {
+        if slice.len() > HEADER_RECORDS {
+            return Err(GpuDrawError::TooLarge {
+                value: CountedValue::RecordEntries,
+            });
+        }
+        let mut placements = [Placement::ROOT; HEADER_RECORDS];
+        placements[..slice.len()].copy_from_slice(slice);
+        Ok(Self {
+            placements,
+            len: slice.len(),
+        })
+    }
+
+    fn as_slice(&self) -> &[Placement] {
+        &self.placements[..self.len]
+    }
+}
 
 pub(super) struct PlacedLeaf<Sampling> {
     key: LeafKey,
-    resident: ResidentLeaf<Sampling>,
+    blocks: Range<usize>,
+    header: LeafHeader,
     packed: Arc<PackedLeaf<Sampling>>,
+    reused_in_place: bool,
 }
 
 pub(crate) struct PackedLeaf<Sampling> {
@@ -28,27 +56,6 @@ impl<Sampling: ExternalSamplingKey> PlacedLeaf<Sampling> {
     pub(super) fn range(&self) -> &RangePack {
         &self.packed.range
     }
-
-    fn keeps_the_held_packing(&self) -> bool {
-        (self.resident.packed.as_ref()).is_some_and(|held| {
-            Arc::ptr_eq(held, &self.packed) || held.range.body_eq(&self.packed.range)
-        })
-    }
-}
-
-fn leaf_keys(leaves: &[PlannedLeaf]) -> Vec<LeafKey> {
-    let mut occurrences: HashMap<&LeafId, usize> = HashMap::new();
-    (leaves.iter())
-        .map(|leaf| {
-            let occurrence = occurrences.entry(leaf.id()).or_default();
-            let key = LeafKey {
-                id: leaf.id().clone(),
-                occurrence: *occurrence,
-            };
-            *occurrence += 1;
-            key
-        })
-        .collect()
 }
 
 impl<Sampling: ExternalSamplingKey> FrameData<Sampling> {
@@ -75,43 +82,45 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         plan: &ExecutionPlan,
         space: &mut InstanceSpace<Sampling, Buffer>,
     ) -> Result<(), GpuDrawError> {
-        let keys = leaf_keys(plan.leaves());
-        let planned: HashSet<LeafKey> = keys.iter().cloned().collect();
-        space.keep_leaves(|key| planned.contains(key));
-        for (index, (leaf, key)) in plan.leaves().iter().zip(keys).enumerate() {
+        let mut keys = space.take_leaf_keys();
+        space.keep_planned_leaves(plan.leaves(), &mut keys);
+        for (index, (leaf, key)) in plan.leaves().iter().zip(keys.drain(..)).enumerate() {
             let ops = &plan.ops()[leaf.ops()];
-            let held = space.take_leaf(&key);
-            let unchanged = (held.as_ref())
-                .and_then(|held| held.packed.clone())
-                .filter(|packed| self.packs_the_same(packed, ops));
-            let held = match (held, unchanged) {
-                (Some(resident), Some(unchanged)) => {
-                    self.use_inputs(&unchanged.inputs);
-                    self.data.leaves.push(PlacedLeaf {
-                        key,
-                        resident,
-                        packed: unchanged,
-                    });
-                    continue;
-                }
-                (held, _) => held,
-            };
-            let first = held.as_ref().map_or(space.end(), |held| held.blocks.start);
+            let held_blocks = space.leaf(&key).map(|held| held.blocks.clone());
+            let unchanged = space.leaf(&key).and_then(|held| {
+                self.match_reused_header(&held.packed, ops)
+                    .map(|header| (Arc::clone(&held.packed), header))
+            });
+            if let (Some(blocks), Some((packed, header))) = (&held_blocks, unchanged) {
+                self.use_inputs(&packed.inputs);
+                self.data.leaves.push(PlacedLeaf {
+                    key,
+                    blocks: blocks.clone(),
+                    header,
+                    packed,
+                    reused_in_place: true,
+                });
+                continue;
+            }
+            let first = held_blocks
+                .as_ref()
+                .map_or(space.end(), |blocks| blocks.start);
             let mut pieces = self.pack_leaf(plan, leaf, index, first)?;
             let blocks = self.data.leaf_range.end_block() - first;
-            let resident = match held {
-                Some(held) if blocks <= held.blocks.len() => held,
+            let (assigned_blocks, reused_in_place) = match held_blocks {
+                Some(held) if blocks <= held.len() => (held, true),
                 outgrown => {
                     if let Some(outgrown) = outgrown {
-                        space.release(outgrown.blocks);
+                        space.release(outgrown);
                     }
                     let at = space.allocate(blocks);
                     if at != first {
                         pieces = self.pack_leaf(plan, leaf, index, at)?;
                     }
-                    ResidentLeaf::unwritten(at..at + blocks)
+                    (at..at + blocks, false)
                 }
             };
+            let header = LeafHeader::try_from_slice(&self.data.leaf_range.header)?;
             let packed = PackedLeaf {
                 ops: ops.to_vec(),
                 inputs: std::mem::take(&mut self.inputs),
@@ -120,15 +129,55 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             };
             self.data.leaves.push(PlacedLeaf {
                 key,
-                resident,
+                blocks: assigned_blocks,
+                header,
                 packed: Arc::new(packed),
+                reused_in_place,
             });
         }
+        space.return_leaf_keys(keys);
         Ok(())
     }
 
-    fn packs_the_same(&mut self, packed: &PackedLeaf<Sampling>, ops: &[PrimitiveOp]) -> bool {
-        packed.ops == ops && self.reads_the_same(&packed.inputs)
+    fn match_reused_header(
+        &mut self,
+        packed: &PackedLeaf<Sampling>,
+        ops: &[PrimitiveOp],
+    ) -> Option<LeafHeader> {
+        if packed.ops.len() != ops.len() {
+            return None;
+        }
+        let old_header = &packed.range.header;
+        if old_header.len() > HEADER_RECORDS {
+            return None;
+        }
+        let has_body_placements = packed.range.placement_at.len() > old_header.len();
+        let mut mapped = [None; HEADER_RECORDS];
+        for (old_op, new_op) in packed.ops.iter().zip(ops) {
+            if !old_op.same_without_placement(new_op) {
+                return None;
+            }
+            if let Some(slot) = old_header.iter().position(|&p| p == old_op.placement()) {
+                match mapped[slot] {
+                    None => mapped[slot] = Some(new_op.placement()),
+                    Some(existing) if existing == new_op.placement() => {}
+                    Some(_) => return None,
+                }
+            } else if has_body_placements && old_op.placement() != new_op.placement() {
+                return None;
+            }
+        }
+        if !self.reads_the_same(&packed.inputs) {
+            return None;
+        }
+        let mut placements = [Placement::ROOT; HEADER_RECORDS];
+        for (slot, &old_placement) in old_header.iter().enumerate() {
+            placements[slot] = mapped[slot].unwrap_or(old_placement);
+        }
+        Some(LeafHeader {
+            placements,
+            len: old_header.len(),
+        })
     }
 
     fn pack_leaf(
@@ -151,54 +200,94 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
     pub(super) fn leaf_headers(
         &mut self,
         leaves: &[PlacedLeaf<Sampling>],
-    ) -> Result<Vec<Vec<PlacementRecord>>, GpuDrawError> {
-        (leaves.iter())
-            .map(|leaf| {
-                (leaf.range().header.iter())
-                    .map(|&placement| self.placement_record(placement))
-                    .collect()
-            })
-            .collect()
+    ) -> Result<Vec<LeafHeaderRecords>, GpuDrawError> {
+        let mut headers = Vec::with_capacity(leaves.len());
+        for leaf in leaves {
+            let mut records = LeafHeaderRecords::EMPTY;
+            for &placement in leaf.header.as_slice() {
+                records.try_push(self.placement_record(placement)?)?;
+            }
+            headers.push(records);
+        }
+        Ok(headers)
     }
 
     pub(super) fn stage_leaves<Buffer: Clone>(
         &mut self,
         leaves: Vec<PlacedLeaf<Sampling>>,
-        headers: Vec<Vec<PlacementRecord>>,
+        headers: Vec<LeafHeaderRecords>,
         space: &mut InstanceSpace<Sampling, Buffer>,
         progress: FramesInFlight,
     ) -> Result<(), GpuDrawError> {
         for (leaf, header) in leaves.into_iter().zip(headers) {
-            let body_kept = leaf.keeps_the_held_packing();
             let PlacedLeaf {
                 key,
-                mut resident,
+                blocks,
                 packed,
+                reused_in_place,
+                ..
             } = leaf;
-            let at = resident.blocks.start * BLOCK_WORDS;
+            let at = blocks.start * BLOCK_WORDS;
             let (staged, writes) = (&mut self.data.staged_bytes, &mut self.data.space_writes);
-            if body_kept && resident.body_written_before(progress.first_unfinished()) {
-                let moved = (header.iter().enumerate())
-                    .filter(|(slot, record)| resident.header.get(*slot) != Some(record));
-                for (slot, record) in moved {
-                    let at = at + slot * words_of::<PlacementRecord>();
-                    stage_words(
-                        staged,
-                        writes,
-                        at,
-                        record_words(std::slice::from_ref(record)),
-                    )?;
+            if reused_in_place && let Some(resident) = space.leaf(&key) {
+                let same_arc = resident.same_packed(&packed);
+                let body_kept = same_arc || resident.packed.range.body_eq(&packed.range);
+                if body_kept && resident.body_written_before(progress.first_unfinished()) {
+                    let resident_header = resident.header;
+                    let header_changed = resident_header != header;
+                    let body_written_in = resident.body_written_in();
+                    let moved = (header.as_slice().iter().enumerate()).filter(|(slot, record)| {
+                        resident_header.as_slice().get(*slot) != Some(record)
+                    });
+                    for (slot, record) in moved {
+                        let at = at + slot * words_of::<PlacementRecord>();
+                        stage_words(
+                            staged,
+                            writes,
+                            at,
+                            record_words(std::slice::from_ref(record)),
+                        )?;
+                    }
+                    if same_arc {
+                        if header_changed {
+                            space.update_leaf_header(key, header, body_written_in);
+                        }
+                    } else {
+                        space.hold_leaf(
+                            key,
+                            ResidentLeaf::with_body(blocks, header, packed, body_written_in),
+                        );
+                    }
+                } else {
+                    let header_words = (record_words(header.as_slice()))
+                        .chain(std::iter::repeat([0; 4]))
+                        .take(BLOCK_WORDS);
+                    stage_words(staged, writes, at, header_words.chain(packed.range.body()))?;
+                    let body_written_in =
+                        resident.next_body_written_in(body_kept, progress.drawing());
+                    if same_arc {
+                        if resident.header != header
+                            || resident.body_written_in() != body_written_in
+                        {
+                            space.update_leaf_header(key, header, body_written_in);
+                        }
+                    } else {
+                        space.hold_leaf(
+                            key,
+                            ResidentLeaf::with_body(blocks, header, packed, body_written_in),
+                        );
+                    }
                 }
             } else {
-                let header_words = (record_words(&header))
+                let header_words = (record_words(header.as_slice()))
                     .chain(std::iter::repeat([0; 4]))
                     .take(BLOCK_WORDS);
                 stage_words(staged, writes, at, header_words.chain(packed.range.body()))?;
-                resident.wrote_body(body_kept, progress.drawing());
+                space.hold_leaf(
+                    key,
+                    ResidentLeaf::with_body(blocks, header, packed, Some(progress.drawing())),
+                );
             }
-            resident.header = header;
-            resident.packed = Some(packed);
-            space.hold_leaf(key, resident);
         }
         Ok(())
     }
@@ -207,3 +296,6 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
 fn record_words(records: &[PlacementRecord]) -> impl Iterator<Item = Words> {
     bytemuck::cast_slice(records).iter().copied()
 }
+
+#[cfg(test)]
+mod tests;

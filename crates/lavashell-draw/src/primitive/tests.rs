@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+use crate::color::WorkingColor;
+use crate::geometry::VectorPoint;
+use crate::path::{FLATTENING_TOLERANCE_PX, PathCommand, PathContour};
+use crate::scalar::PositiveScalar;
+use crate::stroke::{StrokeCap, StrokeJoin};
+use std::f64::consts::PI;
+
+fn curved_icon() -> Result<Arc<PathData>, DrawError> {
+    let p = |x: f64, y: f64| VectorPoint::new(x, y);
+    Ok(Arc::new(PathData::from_contours(vec![PathContour::new(
+        vec![
+            PathCommand::MoveTo(p(4.0, 12.0)?),
+            PathCommand::CubicTo(p(4.0, 5.0)?, p(20.0, 5.0)?, p(20.0, 12.0)?),
+            PathCommand::QuadTo(p(20.0, 20.0)?, p(12.0, 20.0)?),
+            PathCommand::LineTo(p(4.0, 12.0)?),
+        ],
+    )])))
+}
+
+fn round_stroke(width: f64) -> Result<Stroke, DrawError> {
+    Ok(Stroke {
+        width: PositiveScalar::new(width)?,
+        join: StrokeJoin::Round,
+        cap: StrokeCap::Round,
+    })
+}
+
+#[test]
+fn rotating_and_subpixel_scrolling_a_stroked_path_reuses_one_local_cache_entry()
+-> Result<(), DrawError> {
+    let icon = curved_icon()?;
+    let stroke = round_stroke(2.0)?;
+    let mut cache = PathCache::default();
+    let dpr = 2.625;
+    let scale = AffineTransform::scale(dpr, dpr)?;
+
+    for step in 0..24 {
+        let angle = f64::from(step) * (2.0 * PI / 24.0);
+        let shift = AffineTransform::translation(
+            10.0 + f64::from(step) * 0.13,
+            20.0 + f64::from(step) * 0.27,
+        )?;
+        let transform = shift
+            .concat(AffineTransform::rotation(angle)?)?
+            .concat(scale)?;
+        let segments = cache.stroked_segments(&icon, stroke, transform)?;
+        assert!(!segments.is_empty());
+        assert_eq!(cache.local.len(), 1);
+        cache.forget_unused();
+    }
+
+    assert_eq!(cache.local.len(), 1);
+    assert_eq!(cache.entries.len(), 1);
+    cache.forget_unused();
+    assert!(cache.local.is_empty());
+    assert!(cache.entries.is_empty());
+    assert_eq!(Arc::strong_count(&icon), 1);
+    Ok(())
+}
+
+#[test]
+fn subpixel_scrolling_a_non_uniformly_scaled_path_reuses_one_local_cache_entry()
+-> Result<(), DrawError> {
+    let icon = curved_icon()?;
+    let stroke = round_stroke(1.5)?;
+    let mut cache = PathCache::default();
+    let stretch = AffineTransform::scale(2.0, 3.5)?;
+
+    for step in 0..8 {
+        let shift = AffineTransform::translation(f64::from(step) * 0.17, f64::from(step) * 0.31)?;
+        let transform = shift.concat(stretch)?;
+        let segments = cache.stroked_segments(&icon, stroke, transform)?;
+        assert!(!segments.is_empty());
+        assert_eq!(cache.local.len(), 1);
+        cache.forget_unused();
+    }
+    Ok(())
+}
+
+#[test]
+fn cached_rotated_segments_stay_within_flattening_tolerance_of_direct_flattening()
+-> Result<(), DrawError> {
+    let icon = curved_icon()?;
+    let mut cache = PathCache::default();
+    let transform = AffineTransform::translation(13.4, 7.8)?
+        .concat(AffineTransform::rotation(0.73)?)?
+        .concat(AffineTransform::scale(2.625, 2.625)?)?;
+    let cached = cache.segments(&icon, transform)?;
+    let direct = flatten_path(&icon, transform)?;
+    let max_deviation = cached
+        .iter()
+        .flat_map(|segment| [segment.start(), segment.end()])
+        .map(|point| {
+            direct
+                .iter()
+                .map(|edge| {
+                    let near = edge.nearest_to(point);
+                    libm::hypot(point[0] - near[0], point[1] - near[1])
+                })
+                .fold(f64::INFINITY, f64::min)
+        })
+        .fold(0.0, f64::max);
+    assert!(
+        max_deviation <= FLATTENING_TOLERANCE_PX,
+        "max deviation {max_deviation} exceeded {FLATTENING_TOLERANCE_PX}"
+    );
+    Ok(())
+}
+
+#[test]
+fn same_without_placement_ignores_leaf_offset_changes_and_detects_local_changes()
+-> Result<(), DrawError> {
+    let rect = RoundedRect::sharp(PixelRect::from_origin_size(0.0, 0.0, 20.0, 10.0)?);
+    let red = Paint::solid(WorkingColor::from_srgb_u8(220, 40, 40, 255));
+    let blue = Paint::solid(WorkingColor::from_srgb_u8(40, 40, 220, 255));
+    let command = PrimitiveCommand::FillRoundedRect {
+        shape: rect,
+        paint: red,
+    };
+    let other_command = PrimitiveCommand::FillRoundedRect {
+        shape: rect,
+        paint: blue,
+    };
+    let first_scope = LoweringScope {
+        transform: AffineTransform::translation(10.25, 20.5)?,
+        ..LoweringScope::ROOT
+    }
+    .entering_leaf()?;
+    let scrolled_scope = LoweringScope {
+        transform: AffineTransform::translation(10.25, 84.5)?,
+        ..LoweringScope::ROOT
+    }
+    .entering_leaf()?;
+
+    let mut first_shapes = ShapeArena::default();
+    let mut scrolled_shapes = ShapeArena::default();
+    let mut paths = PathCache::default();
+    let first = PrimitiveOp::lower(&command, first_scope, &mut first_shapes, &mut paths)?;
+    let scrolled = PrimitiveOp::lower(&command, scrolled_scope, &mut scrolled_shapes, &mut paths)?;
+    let recolored = PrimitiveOp::lower(
+        &other_command,
+        scrolled_scope,
+        &mut scrolled_shapes,
+        &mut paths,
+    )?;
+
+    let (Some(first), Some(scrolled), Some(recolored)) = (first, scrolled, recolored) else {
+        return Err(DrawError::GeometryOverflow);
+    };
+    assert_ne!(first, scrolled);
+    assert!(first.same_without_placement(&scrolled));
+    assert!(!first.same_without_placement(&recolored));
+    Ok(())
+}
+
+#[test]
+fn canonical_scale_preserves_on_grid_scales_and_rounds_off_grid_scales_upward()
+-> Result<(), DrawError> {
+    assert_eq!(canonical_scale(1.0).to_bits(), 1.0_f64.to_bits());
+    assert_eq!(canonical_scale(2.625).to_bits(), 2.625_f64.to_bits());
+    let off_grid = 1.0_f64.next_up();
+    let rounded = canonical_scale(off_grid);
+    assert!(rounded >= off_grid);
+    assert!(rounded > 1.0);
+    let (_key, local_transform, to_device) = decompose_path_transform(AffineTransform::IDENTITY)?;
+    assert_eq!(local_transform, AffineTransform::IDENTITY);
+    assert_eq!(to_device, AffineTransform::IDENTITY);
+    Ok(())
+}
+
+#[test]
+fn a_static_frame_keeps_the_local_cache_entry_alive_for_subsequent_scrolling_or_rotation()
+-> Result<(), DrawError> {
+    let icon = curved_icon()?;
+    let stroke = round_stroke(2.0)?;
+    let mut cache = PathCache::default();
+    let initial = AffineTransform::translation(10.25, 20.5)?;
+
+    let first = cache.stroked_segments(&icon, stroke, initial)?;
+    let initial_local = cache
+        .local
+        .values()
+        .next()
+        .map(|cached| Arc::clone(&cached.segments))
+        .ok_or(DrawError::GeometryOverflow)?;
+    cache.forget_unused();
+
+    let second = cache.stroked_segments(&icon, stroke, initial)?;
+    assert!(Arc::ptr_eq(&first, &second));
+    cache.forget_unused();
+    assert_eq!(cache.local.len(), 1);
+
+    let scrolled = AffineTransform::translation(10.75, 24.25)?;
+    let third = cache.stroked_segments(&icon, stroke, scrolled)?;
+    assert!(!third.is_empty());
+    assert_eq!(cache.local.len(), 1);
+    let reused_local = cache
+        .local
+        .values()
+        .next()
+        .map(|cached| Arc::clone(&cached.segments))
+        .ok_or(DrawError::GeometryOverflow)?;
+    assert!(Arc::ptr_eq(&initial_local, &reused_local));
+    Ok(())
+}

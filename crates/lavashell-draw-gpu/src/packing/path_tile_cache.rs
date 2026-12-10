@@ -4,15 +4,19 @@ use crate::error::GpuDrawError;
 use lavashell_draw::{FlatSegment, PathShape};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::hash::{Hash, Hasher};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 #[derive(Default)]
 pub struct PathTileCache {
     binned: HashMap<ExactSegments, CachedTiles>,
+    by_ptr: HashMap<usize, u64>,
 }
 
-struct ExactSegments(Arc<[FlatSegment]>);
+struct ExactSegments {
+    segments: Arc<[FlatSegment]>,
+    content_hash: u64,
+}
 
 struct CachedTiles {
     tiles: Arc<PathTiles>,
@@ -21,35 +25,95 @@ struct CachedTiles {
 
 impl PathTileCache {
     pub(super) fn tiles_of(&mut self, path: &PathShape) -> Result<Arc<PathTiles>, GpuDrawError> {
-        let segments = ExactSegments(Arc::clone(path.shared_segments()));
-        let cached = match self.binned.entry(segments) {
-            Entry::Occupied(binned) => binned.into_mut(),
-            Entry::Vacant(unbinned) => unbinned.insert(CachedTiles {
-                tiles: Arc::new(bin_segments_into_tiles(path.segments(), path.bounds())?),
-                used: false,
-            }),
+        let shared = path.shared_segments();
+        let ptr = Arc::as_ptr(shared).addr();
+        let content_hash = self
+            .by_ptr
+            .get(&ptr)
+            .copied()
+            .unwrap_or_else(|| hash_segments(shared));
+        let key = ExactSegments {
+            segments: Arc::clone(shared),
+            content_hash,
         };
-        cached.used = true;
-        Ok(Arc::clone(&cached.tiles))
+        let tiles = match self.binned.entry(key) {
+            Entry::Occupied(mut binned) => {
+                if Arc::ptr_eq(&binned.key().segments, shared) {
+                    let cached = binned.get_mut();
+                    cached.used = true;
+                    Arc::clone(&cached.tiles)
+                } else {
+                    let (old_key, mut cached) = binned.remove_entry();
+                    let kept_hash = self
+                        .by_ptr
+                        .remove(&Arc::as_ptr(&old_key.segments).addr())
+                        .unwrap_or(content_hash);
+                    cached.used = true;
+                    let tiles = Arc::clone(&cached.tiles);
+                    self.binned.extend([(
+                        ExactSegments {
+                            segments: Arc::clone(shared),
+                            content_hash: kept_hash,
+                        },
+                        cached,
+                    )]);
+                    self.by_ptr.extend([(ptr, kept_hash)]);
+                    tiles
+                }
+            }
+            Entry::Vacant(unbinned) => {
+                let inserted = unbinned.insert(CachedTiles {
+                    tiles: Arc::new(bin_segments_into_tiles(path.segments(), path.bounds())?),
+                    used: true,
+                });
+                self.by_ptr.extend([(ptr, content_hash)]);
+                Arc::clone(&inserted.tiles)
+            }
+        };
+        Ok(tiles)
     }
 
     pub(super) fn forget_unused(&mut self) {
-        (self.binned).retain(|_, cached| std::mem::take(&mut cached.used));
+        let mut evicted = false;
+        self.binned.retain(|_, cached| {
+            let kept = std::mem::take(&mut cached.used);
+            if !kept {
+                evicted = true;
+            }
+            kept
+        });
+        if evicted {
+            self.by_ptr.clear();
+            self.by_ptr.extend(
+                self.binned
+                    .keys()
+                    .map(|key| (Arc::as_ptr(&key.segments).addr(), key.content_hash)),
+            );
+        }
     }
 }
 
-impl ExactSegments {
-    fn coordinate_bits(&self) -> impl Iterator<Item = u64> + '_ {
-        (self.0.iter())
-            .flat_map(|segment| [segment.start(), segment.end()])
-            .flatten()
-            .map(f64::to_bits)
+fn coordinate_bits(segments: &[FlatSegment]) -> impl Iterator<Item = u64> + '_ {
+    (segments.iter())
+        .flat_map(|segment| [segment.start(), segment.end()])
+        .flatten()
+        .map(f64::to_bits)
+}
+
+fn hash_segments(segments: &[FlatSegment]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    hasher.write_usize(segments.len());
+    for bits in coordinate_bits(segments) {
+        hasher.write_u64(bits);
     }
+    hasher.finish()
 }
 
 impl PartialEq for ExactSegments {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0) || self.coordinate_bits().eq(other.coordinate_bits())
+        Arc::ptr_eq(&self.segments, &other.segments)
+            || (self.content_hash == other.content_hash
+                && coordinate_bits(&self.segments).eq(coordinate_bits(&other.segments)))
     }
 }
 
@@ -57,10 +121,7 @@ impl Eq for ExactSegments {}
 
 impl Hash for ExactSegments {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        state.write_usize(self.0.len());
-        for bits in self.coordinate_bits() {
-            state.write_u64(bits);
-        }
+        state.write_u64(self.content_hash);
     }
 }
 

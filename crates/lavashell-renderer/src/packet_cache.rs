@@ -5,7 +5,7 @@ use lavashell_core::frame::RenderStats;
 use lavashell_core::scene::tree::{ContentGeneration, InnerCommands, NodeKey, OuterRigidTransform};
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw::RetainedLeaf;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PacketCaching {
@@ -99,6 +99,7 @@ struct CachedLeaf {
     content: CachedContent,
     recorded_scale: RecordedScale,
     leaf: RetainedLeaf,
+    shown: bool,
 }
 
 pub(crate) struct PacketCache {
@@ -134,6 +135,7 @@ impl PacketCache {
             });
         if let Some(cached) = cached {
             cached.content.update_from(wanted);
+            cached.shown = true;
             self.stats.cache_hits += 1;
             Some(cached.leaf.clone())
         } else {
@@ -157,14 +159,25 @@ impl PacketCache {
             content: CachedContent::from_key(content),
             recorded_scale,
             leaf,
+            shown: true,
         };
         let leaves = self.leaves.entry(surface).or_default();
-        let _replaced_leaf = leaves.insert(key, cached);
+        leaves.extend([(key, cached)]);
     }
 
-    pub fn retain_shown(&mut self, surface: SurfaceId, shown: &HashSet<NodeKey>) {
+    pub fn mark_shown(&mut self, surface: SurfaceId, key: NodeKey) {
+        if let Some(cached) = self
+            .leaves
+            .get_mut(&surface)
+            .and_then(|leaves| leaves.get_mut(&key))
+        {
+            cached.shown = true;
+        }
+    }
+
+    pub fn retain_shown(&mut self, surface: SurfaceId) {
         if let Some(leaves) = self.leaves.get_mut(&surface) {
-            leaves.retain(|key, _| shown.contains(key));
+            leaves.retain(|_, cached| std::mem::take(&mut cached.shown));
         }
     }
 
@@ -180,7 +193,7 @@ impl PacketCache {
     }
 
     pub fn forget_surface(&mut self, surface: SurfaceId) {
-        let _forgotten_leaves = self.leaves.remove(&surface);
+        drop(self.leaves.remove(&surface));
     }
 }
 

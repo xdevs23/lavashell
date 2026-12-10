@@ -102,9 +102,15 @@ impl LoweringScope {
     }
 }
 
+const SIMILARITY_RELATIVE_TOLERANCE: f64 = 16.0 * f64::EPSILON;
+const SCALE_QUANTIZATION_MASK_BITS: u32 = 36;
+const SCALE_QUANTIZATION_STEP: u64 = 1_u64 << SCALE_QUANTIZATION_MASK_BITS;
+
 #[derive(Debug, Default)]
 pub struct PathCache {
     entries: HashMap<PathKey, CachedPath>,
+    local: HashMap<LocalPathKey, CachedLocalPath>,
+    pinned: HashMap<usize, PinnedPath>,
 }
 
 #[derive(Debug, PartialEq, Eq, Hash)]
@@ -114,11 +120,36 @@ struct PathKey {
     stroke: Option<StrokeKey>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum LocalTransformKey {
+    Uniform(u64),
+    Linear([u64; 4]),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct LocalPathKey {
+    path: usize,
+    stroke: Option<StrokeKey>,
+    transform: LocalTransformKey,
+}
+
 #[derive(Debug)]
 struct CachedPath {
-    _keeps_the_address_unique: Arc<PathData>,
+    local_key: LocalPathKey,
     segments: Arc<[FlatSegment]>,
     used: bool,
+}
+
+#[derive(Debug)]
+struct CachedLocalPath {
+    segments: Arc<[FlatSegment]>,
+    used: bool,
+}
+
+#[derive(Debug)]
+struct PinnedPath {
+    _keeps_the_address_unique: Arc<PathData>,
+    refs: usize,
 }
 
 impl PathCache {
@@ -139,41 +170,186 @@ impl PathCache {
         self.cached(path, Some(stroke), transform)
     }
 
+    fn pin_path(&mut self, addr: usize, path: &Arc<PathData>) {
+        if let Some(pinned) = self.pinned.get_mut(&addr) {
+            pinned.refs += 1;
+        } else {
+            self.pinned.extend([(
+                addr,
+                PinnedPath {
+                    _keeps_the_address_unique: Arc::clone(path),
+                    refs: 1,
+                },
+            )]);
+        }
+    }
+
     fn cached(
         &mut self,
         path: &Arc<PathData>,
         stroke: Option<Stroke>,
         transform: AffineTransform,
     ) -> Result<Arc<[FlatSegment]>, DrawError> {
+        let path_addr = Arc::as_ptr(path).addr();
+        let stroke_key = stroke.map(Stroke::key);
         let key = PathKey {
-            path: Arc::as_ptr(path).addr(),
+            path: path_addr,
             transform: transform.matrix().map(f64::to_bits),
-            stroke: stroke.map(Stroke::key),
+            stroke: stroke_key,
         };
         if let Some(cached) = self.entries.get_mut(&key) {
             cached.used = true;
+            if let Some(local) = self.local.get_mut(&cached.local_key) {
+                local.used = true;
+            }
             return Ok(Arc::clone(&cached.segments));
         }
-        let segments: Arc<[FlatSegment]> = match stroke {
-            None => flatten_path(path, transform)?,
-            Some(stroke) => flatten_path(&stroke.outline_of(path, transform)?, transform)?,
-        }
-        .into();
-        let _replaced_nothing = self.entries.insert(
+        let (local_transform_key, local_transform, to_device) =
+            decompose_path_transform(transform)?;
+        let local_key = LocalPathKey {
+            path: path_addr,
+            stroke: stroke_key,
+            transform: local_transform_key,
+        };
+        let local_segments = if let Some(cached) = self.local.get_mut(&local_key) {
+            cached.used = true;
+            Arc::clone(&cached.segments)
+        } else {
+            let flattened: Arc<[FlatSegment]> = match stroke {
+                None => flatten_path(path, local_transform)?,
+                Some(stroke) => {
+                    flatten_path(&stroke.outline_of(path, local_transform)?, local_transform)?
+                }
+            }
+            .into();
+            self.pin_path(path_addr, path);
+            self.local.extend([(
+                local_key,
+                CachedLocalPath {
+                    segments: Arc::clone(&flattened),
+                    used: true,
+                },
+            )]);
+            flattened
+        };
+        let segments: Arc<[FlatSegment]> = if to_device == AffineTransform::IDENTITY {
+            local_segments
+        } else {
+            transform_segments(&local_segments, to_device)?.into()
+        };
+        self.pin_path(path_addr, path);
+        self.entries.extend([(
             key,
             CachedPath {
-                _keeps_the_address_unique: Arc::clone(path),
+                local_key,
                 segments: Arc::clone(&segments),
                 used: true,
             },
-        );
+        )]);
         Ok(segments)
     }
 
     pub(crate) fn forget_unused(&mut self) {
-        self.entries
-            .retain(|_key, cached| std::mem::take(&mut cached.used));
+        let pinned = &mut self.pinned;
+        let mut unpin = |addr: usize| {
+            let remove = pinned.get_mut(&addr).is_some_and(|entry| {
+                entry.refs -= 1;
+                entry.refs == 0
+            });
+            if remove {
+                drop(pinned.remove(&addr));
+            }
+        };
+        self.entries.retain(|key, cached| {
+            let kept = std::mem::take(&mut cached.used);
+            if !kept {
+                unpin(key.path);
+            }
+            kept
+        });
+        self.local.retain(|key, cached| {
+            let kept = std::mem::take(&mut cached.used);
+            if !kept {
+                unpin(key.path);
+            }
+            kept
+        });
     }
+}
+
+fn decompose_path_transform(
+    transform: AffineTransform,
+) -> Result<(LocalTransformKey, AffineTransform, AffineTransform), DrawError> {
+    if let Some(scale) = similarity_scale(transform) {
+        let canonical = canonical_scale(scale);
+        let local_transform = AffineTransform::scale(canonical, canonical)?;
+        let to_device =
+            transform.concat(AffineTransform::scale(1.0 / canonical, 1.0 / canonical)?)?;
+        return Ok((
+            LocalTransformKey::Uniform(canonical.to_bits()),
+            local_transform,
+            to_device,
+        ));
+    }
+    let [m0, m1, m2, m3, m4, m5] = transform.matrix();
+    let local_transform = AffineTransform::new([m0, m1, m2, m3, 0.0, 0.0])?;
+    let to_device = AffineTransform::translation(m4, m5)?;
+    Ok((
+        LocalTransformKey::Linear([m0, m1, m2, m3].map(f64::to_bits)),
+        local_transform,
+        to_device,
+    ))
+}
+
+fn similarity_scale(transform: AffineTransform) -> Option<f64> {
+    let [a, b, c, d, ..] = transform.matrix();
+    let first = a * a + b * b;
+    let second = c * c + d * d;
+    let largest = first.max(second);
+    if largest == 0.0 || !largest.is_finite() {
+        return None;
+    }
+    let dot = a * c + b * d;
+    let limit = SIMILARITY_RELATIVE_TOLERANCE * largest;
+    if (first - second).abs() <= limit && dot.abs() <= limit {
+        let scale = libm::sqrt(f64::midpoint(first, second));
+        (scale > 0.0 && scale.is_finite()).then_some(scale)
+    } else {
+        None
+    }
+}
+
+fn canonical_scale(scale: f64) -> f64 {
+    let bits = scale.to_bits();
+    let Some(biased) = bits.checked_add(SCALE_QUANTIZATION_STEP - 1) else {
+        return scale;
+    };
+    let rounded = f64::from_bits(biased & !(SCALE_QUANTIZATION_STEP - 1));
+    if rounded.is_finite() && rounded >= scale {
+        rounded
+    } else {
+        scale
+    }
+}
+
+fn transform_segments(
+    segments: &[FlatSegment],
+    transform: AffineTransform,
+) -> Result<Vec<FlatSegment>, DrawError> {
+    let mut transformed = Vec::with_capacity(segments.len());
+    for segment in segments {
+        let [sx, sy] = segment.start();
+        let [ex, ey] = segment.end();
+        let (x0, y0) = transform.apply(sx, sy);
+        let (x1, y1) = transform.apply(ex, ey);
+        if (x0, y0) != (x1, y1) {
+            transformed.push(
+                FlatSegment::new([x0, y0], [x1, y1])
+                    .map_err(|_not_finite| DrawError::GeometryOverflow)?,
+            );
+        }
+    }
+    Ok(transformed)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -340,6 +516,25 @@ impl PrimitiveOp {
     }
 
     #[must_use]
+    pub fn same_without_placement(&self, other: &Self) -> bool {
+        let Self {
+            shape,
+            paint,
+            paint_from_local,
+            clip,
+            placement: _compared_separately,
+            group_opacity,
+            bounds,
+        } = self;
+        *shape == other.shape
+            && *paint == other.paint
+            && *paint_from_local == other.paint_from_local
+            && *clip == other.clip
+            && *group_opacity == other.group_opacity
+            && *bounds == other.bounds
+    }
+
+    #[must_use]
     pub const fn group_opacity(&self) -> Option<UnitInterval> {
         self.group_opacity
     }
@@ -458,3 +653,6 @@ impl LoweredShape {
         }))
     }
 }
+
+#[cfg(test)]
+mod tests;

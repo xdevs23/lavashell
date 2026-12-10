@@ -153,6 +153,18 @@ fn an_outline_flattened_again_in_each_frame_finds_the_tiles_of_its_equal_segment
         later.shared_segments()
     ));
     assert!(Arc::ptr_eq(&cache.tiles_of(&later)?, &first));
+    assert_eq!(Arc::strong_count(earlier.shared_segments()), 1);
+    assert_eq!(Arc::strong_count(later.shared_segments()), 2);
+    assert!(
+        !cache
+            .by_ptr
+            .contains_key(&Arc::as_ptr(earlier.shared_segments()).addr())
+    );
+    assert!(
+        cache
+            .by_ptr
+            .contains_key(&Arc::as_ptr(later.shared_segments()).addr())
+    );
     Ok(())
 }
 

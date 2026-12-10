@@ -35,6 +35,7 @@ use leaf_inputs::LeafInput;
 pub(crate) use leaves::PackedLeaf;
 use leaves::PlacedLeaf;
 pub use path_tile_cache::PathTileCache;
+pub(crate) use range::HEADER_RECORDS;
 use range::{RangePack, stage_words};
 use runs::PassPieces;
 pub use runs::PieceRouting;
@@ -327,3 +328,6 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         self.order(self.target, instances)
     }
 }
+
+#[cfg(test)]
+mod test_support;

@@ -21,7 +21,7 @@ pub(crate) struct RangePack {
     header_records: usize,
 }
 
-const HEADER_RECORDS: usize = BLOCK_WORDS / words_of::<PlacementRecord>();
+pub(crate) const HEADER_RECORDS: usize = BLOCK_WORDS / words_of::<PlacementRecord>();
 
 impl RangePack {
     pub(super) fn restart(&mut self, block: usize) {
