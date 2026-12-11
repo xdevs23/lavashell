@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_draw::{BlendMode, BlurEdgeMode, PixelRange};
 use lavashell_draw_gpu::{
-    AtlasPage, BlurJob, DrawRun, FadeBelow, GeometryRun, ImageTexture, PassStart, ProgramSight,
-    Shading, SightBlur, Step,
+    AtlasPage, BackdropBatch, BackdropDraw, BlurJob, DrawRun, FadeBelow, GeometryRun, ImageTexture,
+    PassStart, ProgramSight, Shading, SightBlur, Step,
 };
 use lavashell_draw_shaders::{BlendRoute, Brushing, ShaderGroup};
 
@@ -124,10 +124,12 @@ pub fn backdrop<Sampling>(
 ) -> Step<Sampling> {
     Step::Backdrop {
         target: 0,
-        written: range(),
         fades,
-        blur: blur_job(),
-        run,
+        blurs: BackdropBatch::one(BackdropDraw {
+            written: range(),
+            blur: blur_job(),
+            run,
+        }),
         following: Vec::new(),
     }
 }

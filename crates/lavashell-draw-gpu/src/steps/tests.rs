@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    BlurJob, BlurPass, DrawRun, FadeBelow, GeometryRun, ProgramSight, Shading, SightBlur, Step,
+    BackdropBatch, BackdropDraw, BlurJob, BlurPass, DrawRun, FadeBelow, GeometryRun, ProgramSight,
+    Shading, SightBlur, Step,
 };
 use lavashell_draw::{BlendMode, BlurEdgeMode, PixelRange};
 use lavashell_draw_shaders::{
@@ -165,13 +166,15 @@ fn runs_mut_visits_and_updates_every_run_across_geometry_backdrop_and_composite_
         },
         Step::Backdrop {
             target: 0,
-            written: range.clone(),
             fades: vec![FadeBelow {
                 below: 0,
                 mix: draw_run(rects, 4),
             }],
-            blur: job(1),
-            run: draw_run(rects, 5),
+            blurs: BackdropBatch::one(BackdropDraw {
+                written: range.clone(),
+                blur: job(1),
+                run: draw_run(rects, 5),
+            }),
             following: vec![
                 GeometryRun::Draw(draw_run(rects, 6)),
                 GeometryRun::Program {

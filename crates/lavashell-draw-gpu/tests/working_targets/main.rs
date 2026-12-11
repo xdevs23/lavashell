@@ -2,7 +2,9 @@
 #![forbid(unsafe_code)]
 
 use lavashell_draw::{BlurEdgeMode, PixelRange};
-use lavashell_draw_gpu::{BlurJob, GeometryRun, Step, WorkingTargetSource, WorkingTargets};
+use lavashell_draw_gpu::{
+    BackdropBatch, BackdropDraw, BlurJob, GeometryRun, Step, WorkingTargetSource, WorkingTargets,
+};
 use lavashell_test_draw_gpu::StandInSampling;
 use lavashell_test_draw_gpu::steps::{
     backdrop, blended, fades, geometry, range, reading, reading_its_destination,
@@ -71,17 +73,19 @@ fn blurring_columns_and_rows(columns: u32, rows: u32) -> TestStep {
     };
     Step::Backdrop {
         target: 0,
-        written: range(),
         fades: Vec::new(),
-        blur: BlurJob {
-            written: read.clone(),
-            read,
-            levels: 0,
-            edge: BlurEdgeMode::Clamp,
-            radius: 1,
-            kernel_at: 0,
-        },
-        run: blended(),
+        blurs: BackdropBatch::one(BackdropDraw {
+            written: range(),
+            blur: BlurJob {
+                written: read.clone(),
+                read,
+                levels: 0,
+                edge: BlurEdgeMode::Clamp,
+                radius: 1,
+                kernel_at: 0,
+            },
+            run: blended(),
+        }),
         following: Vec::new(),
     }
 }
@@ -203,5 +207,54 @@ fn scratch_holding_every_blurred_read_is_kept_and_grown_scratch_keeps_its_larger
         &[blurring_columns_and_rows(45, 32)],
     )?;
     assert_eq!(targets.scratch(), Some(&[[64, 64], [64, 64]]));
+    Ok(())
+}
+
+#[test]
+fn batched_multilevel_backdrops_size_scratch_from_their_packed_half_scale_envelope()
+-> Result<(), Infallible> {
+    let source = CountingSource::default();
+    let mut targets = TestTargets::new([1440, 3120]);
+    let header = PixelRange {
+        columns: 0..1440,
+        rows: 0..413,
+    };
+    let dock = PixelRange {
+        columns: 42..1398,
+        rows: 2714..3078,
+    };
+    let batched = Step::Backdrop {
+        target: 0,
+        fades: Vec::new(),
+        blurs: BackdropBatch {
+            first: BackdropDraw {
+                written: header.clone(),
+                blur: BlurJob {
+                    read: header.clone(),
+                    written: header,
+                    levels: 5,
+                    edge: BlurEdgeMode::Clamp,
+                    radius: 2,
+                    kernel_at: 0,
+                },
+                run: blended(),
+            },
+            more: vec![BackdropDraw {
+                written: dock.clone(),
+                blur: BlurJob {
+                    read: dock.clone(),
+                    written: dock,
+                    levels: 5,
+                    edge: BlurEdgeMode::Clamp,
+                    radius: 2,
+                    kernel_at: 0,
+                },
+                run: blended(),
+            }],
+        },
+        following: Vec::new(),
+    };
+    prepared(&mut targets, &source, 0, &[batched])?;
+    assert_eq!(targets.scratch(), Some(&[[1024, 512], [1024, 512]]));
     Ok(())
 }

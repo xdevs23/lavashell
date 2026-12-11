@@ -310,3 +310,82 @@ fn straddling_material_leaves_across_disjoint_blurs_match_the_reference_on_gpu()
         })
     })
 }
+
+#[test]
+fn batched_dual_glass_backdrops_reduce_render_passes_and_match_reference_without_cross_bleed()
+-> Result<(), VulkanTestFailure> {
+    let extent = PixelExtent::new(363, 725)?;
+    let top_band = rounded([0.0, 0.0, 363.0, 181.0], 0.0)?;
+    let top_edge_stripe = rounded([0.0, 115.0, 363.0, 129.0], 0.0)?;
+    let bottom_band = rounded([0.0, 540.0, 363.0, 725.0], 0.0)?;
+    let bottom_edge_stripe = rounded([0.0, 585.0, 363.0, 599.0], 0.0)?;
+    let top_glass = rounded([11.0, 13.0, 352.0, 121.0], 18.0)?;
+    let bottom_glass = rounded([19.0, 591.0, 344.0, 711.0], 22.0)?;
+    let header_bar = rounded([40.0, 48.0, 180.0, 76.0], 8.0)?;
+    let dock_icon = rounded([44.0, 620.0, 108.0, 684.0], 14.0)?;
+    let sigma = PositiveScalar::new(24.0)?;
+
+    for edge_mode in BlurEdgeMode::ALL {
+        let mut session = FrameSession::default();
+        let mut draft = session.begin(extent);
+        draft.clear(WorkingColor::from_srgb_u8(10, 14, 24, 255));
+        draft.draw(|leaf| {
+            leaf.fill_rounded_rect(
+                top_band,
+                Paint::solid(WorkingColor::from_srgb_u8(240, 40, 30, 255)),
+            );
+            leaf.fill_rounded_rect(
+                top_edge_stripe,
+                Paint::solid(WorkingColor::from_srgb_u8(255, 230, 20, 255)),
+            );
+            leaf.fill_rounded_rect(
+                bottom_band,
+                Paint::solid(WorkingColor::from_srgb_u8(20, 140, 250, 255)),
+            );
+            leaf.fill_rounded_rect(
+                bottom_edge_stripe,
+                Paint::solid(WorkingColor::from_srgb_u8(30, 245, 110, 255)),
+            );
+            leaf.backdrop_blur(BackdropBlur {
+                region: top_glass,
+                sigma,
+                edge_mode,
+                tint: Some(WorkingColor::from_srgb_u8(255, 255, 255, 36)),
+            });
+            leaf.backdrop_blur(BackdropBlur {
+                region: bottom_glass,
+                sigma,
+                edge_mode,
+                tint: Some(WorkingColor::from_srgb_u8(255, 255, 255, 42)),
+            });
+            leaf.fill_rounded_rect(
+                header_bar,
+                Paint::solid(WorkingColor::from_srgb_u8(245, 248, 255, 230)),
+            );
+            leaf.fill_rounded_rect(
+                dock_icon,
+                Paint::solid(WorkingColor::from_srgb_u8(250, 190, 70, 255)),
+            );
+        });
+        let scene = draft.finish_borrowed();
+        with_test_device(|test_device| {
+            let (plan, frame) = draw_planned(test_device, scene, OutputColorSpace::SrgbRgba8)?;
+            let levels = (plan.passes().iter())
+                .find_map(|pass| match pass {
+                    PassKind::BackdropBlur(backdrop) => Some(backdrop.plan().downsample_levels()),
+                    PassKind::Geometry(_) | PassKind::CompositeTarget(_) => None,
+                })
+                .ok_or(VulkanTestFailure::NoFrames)?;
+            let blur_passes = if levels == 0 { 2 } else { 2 * levels + 1 };
+            let expected_passes = 1 + blur_passes + 1 + 1;
+            assert_eq!(
+                u64::try_from(frame.completed.metrics.pass_count),
+                Ok(u64::from(expected_passes))
+            );
+            parity_of_drawn(scene, &plan, &frame)?
+                .assert_within_bounds(&format!("batched dual glass {edge_mode:?}"));
+            Ok(())
+        })?;
+    }
+    Ok(())
+}

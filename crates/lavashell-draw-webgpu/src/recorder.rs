@@ -11,9 +11,10 @@ use crate::uploaded_images::FrameImages;
 use bytemuck::Zeroable;
 use lavashell_draw::{PixelExtent, PixelRange};
 use lavashell_draw_gpu::{
-    BlurJob, BlurPass, BlurSourceWindow, CopyOutside, DrawInputs, PassClear, PassLoad,
-    RenderedPass, ScratchSlot, StepRecorder, draw_constants,
+    BlurDraw, CopyOutside, DrawInputs, PassClear, PassLoad, RenderedPass, ScratchSlot,
+    StepRecorder, draw_constants,
 };
+use lavashell_draw_shaders::BlurStep;
 use lavashell_draw_shaders::records::DecodeConstants;
 use lavashell_webgpu::{BindGroup, ClearColor, ColorLoad, TextureView};
 use std::rc::Rc;
@@ -77,26 +78,31 @@ impl<'frame> StepRecorder for Recorder<'frame, '_> {
 
     fn blur_pass(
         &mut self,
-        pass: &BlurPass,
+        step: BlurStep,
         source: &&'frame TextureView,
-        window: BlurSourceWindow,
         slot: ScratchSlot,
-        job: &BlurJob,
+        draws: &[BlurDraw<'_>],
     ) -> Result<(), WebGpuDrawError> {
-        let region = texel_region(&pass.written)
-            .ok_or_else(|| WebGpuDrawError::RegionWithoutPixels(pass.written.clone()))?;
-        let bindings = DrawBindings::Sourced {
-            group: SourcedGroup::Blur,
-            source,
-        };
-        let blurred = (self.planner).cover(
-            PipelineKey::Blur(pass.step),
-            bindings,
-            &job.constants(window)?,
-            region,
-        )?;
+        let mut planned = Vec::with_capacity(draws.len());
+        for draw in draws {
+            let region = texel_region(&draw.written)
+                .ok_or_else(|| WebGpuDrawError::RegionWithoutPixels(draw.written.clone()))?;
+            let bindings = DrawBindings::Sourced {
+                group: SourcedGroup::Blur,
+                source,
+            };
+            planned.push((self.planner).cover(
+                PipelineKey::Blur(step),
+                bindings,
+                &draw.job.constants(draw.window, draw.destination_offset)?,
+                region,
+            )?);
+        }
+        if planned.is_empty() {
+            return Ok(());
+        }
         let target = self.scratch_view(slot)?;
-        (self.planner).render(target, ColorLoad::Clear(TRANSPARENT), vec![blurred]);
+        (self.planner).render(target, ColorLoad::Clear(TRANSPARENT), planned);
         Ok(())
     }
 

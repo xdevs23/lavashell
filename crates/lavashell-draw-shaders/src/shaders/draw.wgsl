@@ -15,6 +15,8 @@ struct DrawConstants {
     layer_valid_min: vec2<i32>,
     layer_valid_max: vec2<i32>,
     layer_source_size: vec2<i32>,
+    layer_source_origin: vec2<i32>,
+    size_alignment: vec2<u32>,
 };
 
 var<push_constant> constants: DrawConstants;
@@ -149,14 +151,15 @@ fn local_position(position: vec4<f32>, offset: vec2<f32>) -> vec2<f32> {
 }
 
 fn layer_half_sample(at: vec2<i32>, edge: u32) -> vec4<f32> {
-    var texel = at;
+    var local = at;
     if (edge == EDGE_DECAL) {
-        if (any(texel < vec2<i32>(0)) || any(texel >= constants.layer_source_size)) {
+        if (any(local < vec2<i32>(0)) || any(local >= constants.layer_source_size)) {
             return vec4<f32>(0.0);
         }
     } else {
-        texel = clamp(texel, vec2<i32>(0), constants.layer_source_size - vec2<i32>(1));
+        local = clamp(local, vec2<i32>(0), constants.layer_source_size - vec2<i32>(1));
     }
+    let texel = local + constants.layer_source_origin;
     if (any(texel < constants.layer_valid_min) || any(texel >= constants.layer_valid_max)) {
         return vec4<f32>(0.0);
     }
@@ -171,9 +174,10 @@ fn layer_texel(pixel: vec2<i32>) -> vec4<f32> {
         {
             return vec4<f32>(0.0);
         }
-        let coord = (vec2<f32>(at) + vec2<f32>(0.5)) * 0.5;
-        let safe_min = vec2<f32>(max(vec2<i32>(0), constants.layer_valid_min)) + vec2<f32>(0.5);
-        let safe_max = vec2<f32>(min(constants.layer_source_size, constants.layer_valid_max))
+        let origin = constants.layer_source_origin;
+        let coord = (vec2<f32>(at) + vec2<f32>(0.5)) * 0.5 + vec2<f32>(origin);
+        let safe_min = vec2<f32>(max(origin, constants.layer_valid_min)) + vec2<f32>(0.5);
+        let safe_max = vec2<f32>(min(origin + constants.layer_source_size, constants.layer_valid_max))
             - vec2<f32>(0.5);
         if (all(coord >= safe_min) && all(coord <= safe_max)) {
             let uv = coord / vec2<f32>(textureDimensions(layer_image));
@@ -188,8 +192,9 @@ fn layer_texel(pixel: vec2<i32>) -> vec4<f32> {
             + layer_half_sample(first + vec2<i32>(0, 1), edge) * ((1.0 - tx) * ty)
             + layer_half_sample(first + vec2<i32>(1, 1), edge) * (tx * ty);
     }
-    if (all(at >= constants.layer_valid_min) && all(at < constants.layer_valid_max)) {
-        return textureLoad(layer_image, at, 0);
+    let texel = at + constants.layer_source_origin;
+    if (all(texel >= constants.layer_valid_min) && all(texel < constants.layer_valid_max)) {
+        return textureLoad(layer_image, texel, 0);
     }
     return vec4<f32>(0.0);
 }

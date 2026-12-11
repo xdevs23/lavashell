@@ -59,17 +59,19 @@ fn backdrop_step(
 ) -> TestStep {
     Step::Backdrop {
         target: 0,
-        written: blur_area.clone(),
         fades: Vec::new(),
-        blur: BlurJob {
-            read: blur_area.clone(),
-            written: blur_area,
-            levels: 0,
-            edge: BlurEdgeMode::Clamp,
-            radius: 1,
-            kernel_at: 0,
-        },
-        run,
+        blurs: BackdropBatch::one(BackdropDraw {
+            written: blur_area.clone(),
+            blur: BlurJob {
+                read: blur_area.clone(),
+                written: blur_area,
+                levels: 0,
+                edge: BlurEdgeMode::Clamp,
+                radius: 1,
+                kernel_at: 0,
+            },
+            run,
+        }),
         following,
     }
 }

@@ -2,8 +2,9 @@
 use crate::error::GpuDrawError;
 use crate::pass_constants::{BlurSourceWindow, SampledWindow};
 use crate::pixel_ranges::covers_no_pixels;
-use crate::steps::{BlurJob, BlurPass, DrawRun, PassClear};
+use crate::steps::{BlurJob, DrawRun, PassClear};
 use lavashell_draw::{PixelRange, WorkingTargetId};
+use lavashell_draw_shaders::BlurStep;
 use lavashell_enum_values::enum_with_values;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +48,14 @@ pub struct DrawInputs<'layer, View> {
     pub destination: Option<View>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlurDraw<'job> {
+    pub written: PixelRange,
+    pub destination_offset: [i32; 2],
+    pub window: BlurSourceWindow,
+    pub job: &'job BlurJob,
+}
+
 pub struct RenderedPass<Draw> {
     pub load: PassLoad,
     pub draws: Vec<Draw>,
@@ -82,11 +91,10 @@ pub trait StepRecorder {
 
     fn blur_pass(
         &mut self,
-        pass: &BlurPass,
+        step: BlurStep,
         source: &Self::View,
-        window: BlurSourceWindow,
         slot: ScratchSlot,
-        job: &BlurJob,
+        draws: &[BlurDraw<'_>],
     ) -> Result<(), Self::Error>;
 
     fn prepare(

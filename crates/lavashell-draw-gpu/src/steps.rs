@@ -103,6 +103,19 @@ pub enum RootStart {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct BackdropDraw<Sampling> {
+    pub written: PixelRange,
+    pub blur: BlurJob,
+    pub run: DrawRun<Sampling>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BackdropBatch<Sampling> {
+    pub first: BackdropDraw<Sampling>,
+    pub more: Vec<BackdropDraw<Sampling>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Step<Sampling> {
     Geometry {
         target: usize,
@@ -111,10 +124,8 @@ pub enum Step<Sampling> {
     },
     Backdrop {
         target: usize,
-        written: PixelRange,
         fades: Vec<FadeBelow<Sampling>>,
-        blur: BlurJob,
-        run: DrawRun<Sampling>,
+        blurs: BackdropBatch<Sampling>,
         following: Vec<GeometryRun<Sampling>>,
     },
     Composite {
@@ -125,6 +136,33 @@ pub enum Step<Sampling> {
         blur: Option<BlurJob>,
         run: DrawRun<Sampling>,
     },
+}
+
+impl<Sampling> BackdropBatch<Sampling> {
+    #[must_use]
+    pub const fn one(first: BackdropDraw<Sampling>) -> Self {
+        Self {
+            first,
+            more: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub const fn count(&self) -> usize {
+        1 + self.more.len()
+    }
+
+    pub fn push(&mut self, draw: BackdropDraw<Sampling>) {
+        self.more.push(draw);
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &BackdropDraw<Sampling>> {
+        std::iter::once(&self.first).chain(&self.more)
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut BackdropDraw<Sampling>> {
+        std::iter::once(&mut self.first).chain(&mut self.more)
+    }
 }
 
 impl<Sampling: Copy> Shading<Sampling> {
@@ -241,11 +279,11 @@ impl<Sampling> Step<Sampling> {
             Self::Geometry { runs, .. } => runs.iter().flat_map(GeometryRun::runs).collect(),
             Self::Backdrop {
                 fades,
-                run,
+                blurs,
                 following,
                 ..
             } => fade_mixes(fades)
-                .chain([run])
+                .chain(blurs.iter().map(|backdrop| &backdrop.run))
                 .chain(following.iter().flat_map(GeometryRun::runs))
                 .collect(),
             Self::Composite { filter, run, .. } => filter.iter().chain([run]).collect(),
@@ -259,11 +297,11 @@ impl<Sampling> Step<Sampling> {
             }
             Self::Backdrop {
                 fades,
-                run,
+                blurs,
                 following,
                 ..
             } => fade_mixes_mut(fades)
-                .chain([run])
+                .chain(blurs.iter_mut().map(|backdrop| &mut backdrop.run))
                 .chain(following.iter_mut().flat_map(GeometryRun::runs_mut))
                 .collect(),
             Self::Composite { filter, run, .. } => filter.iter_mut().chain([run]).collect(),
@@ -278,8 +316,10 @@ impl<Sampling> Step<Sampling> {
         match self {
             Self::Geometry { runs, .. } => program_blurs(runs).collect(),
             Self::Backdrop {
-                blur, following, ..
-            } => std::iter::once(blur)
+                blurs, following, ..
+            } => blurs
+                .iter()
+                .map(|backdrop| &backdrop.blur)
                 .chain(program_blurs(following))
                 .collect(),
             Self::Composite { blur, .. } => blur.iter().collect(),
@@ -361,6 +401,16 @@ impl BlurJob {
                 .saturating_sub(self.read.columns.start),
             self.read.rows.end.saturating_sub(self.read.rows.start),
         ]
+    }
+
+    #[must_use]
+    pub const fn scratch_size(&self) -> [u32; 2] {
+        let [width, height] = self.read_size();
+        if self.levels == 0 {
+            [width, height]
+        } else {
+            [width.div_ceil(2), height.div_ceil(2)]
+        }
     }
 
     fn local_written(&self) -> PixelRange {

@@ -3,10 +3,12 @@
 
 use lavashell_draw::{BlurEdgeMode, PixelExtent, PixelRange};
 use lavashell_draw_gpu::{
-    BlurJob, BlurPass, BlurSourceWindow, CopyOutside, DrawInputs, DrawRun, GeometryRun,
-    GpuDrawError, HalfScaleUpsample, PassClear, PassLoad, PassStart, ProgramSight, RenderedPass,
-    SampledWindow, ScratchSlot, SightBlur, Step, StepRecorder, StepWalker, WorkingImages,
+    BackdropBatch, BackdropDraw, BlurDraw, BlurJob, BlurSourceWindow, CopyOutside, DrawInputs,
+    DrawRun, GeometryRun, GpuDrawError, HalfScaleUpsample, PassClear, PassLoad, PassStart,
+    ProgramSight, RenderedPass, SampledWindow, ScratchSlot, SightBlur, Step, StepRecorder,
+    StepWalker, WorkingImages,
 };
+use lavashell_draw_shaders::BlurStep;
 use lavashell_test_draw_gpu::StandInSampling;
 use lavashell_test_draw_gpu::steps::{
     backdrop, blended, composite, copy_of, fades, range, reading, reading_its_destination, sight,
@@ -42,6 +44,13 @@ struct Drawn {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+struct BlurredDraw {
+    written: PixelRange,
+    destination_offset: [i32; 2],
+    window: BlurSourceWindow,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 enum Event {
     Sampled(View),
     Copied {
@@ -51,8 +60,9 @@ enum Event {
         outside: CopyOutside,
     },
     BlurredInto {
+        step: BlurStep,
         source: View,
-        window: BlurSourceWindow,
+        draws: Vec<BlurredDraw>,
         slot: ScratchSlot,
     },
     Rendered {
@@ -104,15 +114,22 @@ impl StepRecorder for EventLog {
 
     fn blur_pass(
         &mut self,
-        _: &BlurPass,
+        step: BlurStep,
         source: &View,
-        window: BlurSourceWindow,
         slot: ScratchSlot,
-        _: &BlurJob,
+        draws: &[BlurDraw<'_>],
     ) -> Result<(), GpuDrawError> {
         self.0.push(Event::BlurredInto {
+            step,
             source: *source,
-            window,
+            draws: draws
+                .iter()
+                .map(|draw| BlurredDraw {
+                    written: draw.written.clone(),
+                    destination_offset: draw.destination_offset,
+                    window: draw.window,
+                })
+                .collect(),
             slot,
         });
         Ok(())
@@ -198,6 +215,7 @@ fn layered(instances: Range<u32>, view: View, window: SampledWindow) -> Drawn {
 const fn unmoved(valid: [i32; 4]) -> SampledWindow {
     SampledWindow {
         offset: [0, 0],
+        source_origin: [0, 0],
         valid,
         upsample: None,
     }
@@ -218,17 +236,19 @@ fn cleared_geometry(
 fn blurred(read: PixelRange) -> TestStep {
     Step::Backdrop {
         target: 0,
-        written: read.clone(),
         fades: Vec::new(),
-        blur: BlurJob {
+        blurs: BackdropBatch::one(BackdropDraw {
             written: read.clone(),
-            read,
-            levels: 0,
-            edge: BlurEdgeMode::Clamp,
-            radius: 1,
-            kernel_at: 0,
-        },
-        run: numbered(7..8, blended()),
+            blur: BlurJob {
+                written: read.clone(),
+                read,
+                levels: 0,
+                edge: BlurEdgeMode::Clamp,
+                radius: 1,
+                kernel_at: 0,
+            },
+            run: numbered(7..8, blended()),
+        }),
         following: Vec::new(),
     }
 }
@@ -507,6 +527,7 @@ fn fades_alternate_between_two_views_and_the_blur_reads_the_last_mix() -> Result
     let first_pass = BlurSourceWindow {
         window: SampledWindow {
             offset: [13, 9],
+            source_origin: [0, 0],
             valid: READ_BOUNDS,
             upsample: None,
         },
@@ -522,14 +543,24 @@ fn fades_alternate_between_two_views_and_the_blur_reads_the_last_mix() -> Result
     .chain([
         Event::Sampled(View::Of(Image::Fade(0))),
         Event::BlurredInto {
+            step: BlurStep::ConvolveRows,
             source: View::Of(Image::Fade(0)),
-            window: first_pass,
+            draws: vec![BlurredDraw {
+                written: pixels(0..45, 0..32),
+                destination_offset: [0, 0],
+                window: first_pass,
+            }],
             slot: ScratchSlot::First,
         },
         Event::Sampled(View::Scratch(0)),
         Event::BlurredInto {
+            step: BlurStep::ConvolveColumns,
             source: View::Scratch(0),
-            window: BlurSourceWindow::written_in([45, 32], &pixels(0..45, 0..32))?,
+            draws: vec![BlurredDraw {
+                written: pixels(0..45, 0..32),
+                destination_offset: [0, 0],
+                window: BlurSourceWindow::written_at([45, 32], [0, 0], &pixels(0..45, 0..32))?,
+            }],
             slot: ScratchSlot::Second,
         },
         Event::Sampled(View::Scratch(1)),
@@ -541,6 +572,7 @@ fn fades_alternate_between_two_views_and_the_blur_reads_the_last_mix() -> Result
                 View::Scratch(1),
                 SampledWindow {
                     offset: [13, 9],
+                    source_origin: [0, 0],
                     valid: [0, 0, 45, 32],
                     upsample: None,
                 },
@@ -658,15 +690,21 @@ fn an_unfaded_backdrop_samples_its_target_directly_without_a_fade_view_or_copy()
         "{events:?}"
     );
     assert!(events.contains(&Event::BlurredInto {
+        step: BlurStep::ConvolveRows,
         source: View::Of(Image::Target(0)),
-        window: BlurSourceWindow {
-            window: SampledWindow {
-                offset: [13, 9],
-                valid: READ_BOUNDS,
-                upsample: None,
+        draws: vec![BlurredDraw {
+            written: pixels(0..45, 0..32),
+            destination_offset: [0, 0],
+            window: BlurSourceWindow {
+                window: SampledWindow {
+                    offset: [13, 9],
+                    source_origin: [0, 0],
+                    valid: READ_BOUNDS,
+                    upsample: None,
+                },
+                size: [45, 32],
             },
-            size: [45, 32],
-        },
+        }],
         slot: ScratchSlot::First,
     }));
     Ok(())
@@ -690,160 +728,6 @@ fn reading_the_destination_without_a_copy_image_fails() {
     assert!(matches!(walked, Err(GpuDrawError::ReadWithoutCopy)));
 }
 
-#[test]
-fn a_multilevel_blur_folds_its_final_upsample_into_the_sampled_layer_window()
--> Result<(), GpuDrawError> {
-    let step = Step::Backdrop {
-        target: 0,
-        written: range(),
-        fades: Vec::new(),
-        blur: BlurJob {
-            written: range(),
-            read: range(),
-            levels: 1,
-            edge: BlurEdgeMode::Clamp,
-            radius: 1,
-            kernel_at: 0,
-        },
-        run: numbered(7..8, blended()),
-        following: Vec::new(),
-    };
-    let events = walk(
-        working_images(1, 0),
-        &[cleared_geometry(0, cleared(RED, whole()), []), step],
-    )?;
-    let blur_passes = (events.iter())
-        .filter(|event| matches!(event, Event::BlurredInto { .. }))
-        .count();
-    assert_eq!(blur_passes, 3);
-    assert!(events.contains(&Event::Rendered {
-        image: Image::Target(0),
-        load: PassLoad::Keep,
-        draws: vec![layered(
-            7..8,
-            View::Scratch(0),
-            SampledWindow {
-                offset: [13, 9],
-                valid: [0, 0, 23, 16],
-                upsample: Some(HalfScaleUpsample {
-                    edge: BlurEdgeMode::Clamp,
-                    source_size: [23, 16],
-                }),
-            },
-        )],
-        written: range(),
-    }));
-    Ok(())
-}
-
-#[test]
-fn a_composite_with_folded_decal_blur_on_odd_dimensions_sets_half_scale_window()
--> Result<(), GpuDrawError> {
-    let odd = pixels(5..50, 3..36);
-    let step = Step::Composite {
-        source: 1,
-        destination: 0,
-        bounds: odd.clone(),
-        filter: None,
-        blur: Some(BlurJob {
-            read: odd.clone(),
-            written: odd.clone(),
-            levels: 1,
-            edge: BlurEdgeMode::Decal,
-            radius: 1,
-            kernel_at: 0,
-        }),
-        run: DrawRun {
-            scissor: odd.clone(),
-            ..numbered(6..7, blended())
-        },
-    };
-    let events = walk(
-        working_images(2, 0),
-        &[cleared_geometry(1, cleared(RED, odd.clone()), []), step],
-    )?;
-    let blur_passes = (events.iter())
-        .filter(|event| matches!(event, Event::BlurredInto { .. }))
-        .count();
-    assert_eq!(blur_passes, 3);
-    assert!(events.contains(&Event::Rendered {
-        image: Image::Target(0),
-        load: PassLoad::Keep,
-        draws: vec![layered(
-            6..7,
-            View::Scratch(0),
-            SampledWindow {
-                offset: [5, 3],
-                valid: [0, 0, 23, 17],
-                upsample: Some(HalfScaleUpsample {
-                    edge: BlurEdgeMode::Decal,
-                    source_size: [23, 17],
-                }),
-            },
-        )],
-        written: odd,
-    }));
-    Ok(())
-}
-
-#[test]
-fn a_program_sight_blur_uses_half_scale_for_blurred_over_and_direct_one_to_one_for_the_program()
--> Result<(), GpuDrawError> {
-    let step = Step::Geometry {
-        target: 0,
-        start: Some(PassStart::Clear(cleared(RED, whole()))),
-        runs: vec![GeometryRun::Program {
-            sight: ProgramSight {
-                fades: Vec::new(),
-                read: range(),
-                blur: Some(SightBlur {
-                    job: BlurJob {
-                        read: range(),
-                        written: range(),
-                        levels: 1,
-                        edge: BlurEdgeMode::Clamp,
-                        radius: 1,
-                        kernel_at: 0,
-                    },
-                    blurred_over: numbered(2..3, blended()),
-                }),
-            },
-            runs: vec![numbered(4..5, blended())],
-        }],
-    };
-    let events = walk(working_images(1, 1), &[step])?;
-    assert!(events.contains(&Event::Rendered {
-        image: Image::Fade(0),
-        load: PassLoad::Keep,
-        draws: vec![layered(
-            2..3,
-            View::Scratch(0),
-            SampledWindow {
-                offset: [13, 9],
-                valid: [0, 0, 23, 16],
-                upsample: Some(HalfScaleUpsample {
-                    edge: BlurEdgeMode::Clamp,
-                    source_size: [23, 16],
-                }),
-            },
-        )],
-        written: range(),
-    }));
-    assert!(events.contains(&Event::Rendered {
-        image: Image::Target(0),
-        load: PassLoad::Keep,
-        draws: vec![layered(
-            4..5,
-            View::Of(Image::Fade(0)),
-            SampledWindow {
-                offset: [0, 0],
-                valid: READ_BOUNDS,
-                upsample: None,
-            },
-        )],
-        written: range(),
-    }));
-    Ok(())
-}
-
+mod backdrop_batching;
 mod backdrop_folding;
+mod folded_upsample;

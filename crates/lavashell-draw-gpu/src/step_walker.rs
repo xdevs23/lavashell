@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod blur;
 mod recorder;
 
 use crate::error::GpuDrawError;
-use crate::pass_constants::{BlurSourceWindow, HalfScaleUpsample, SampledWindow, valid_bounds};
+use crate::pass_constants::{SampledWindow, valid_bounds};
 use crate::pixel_ranges::{covering, covers_no_pixels};
+use crate::scratch_size::{ScratchShelves, plan_blur_batch};
 use crate::steps::{
-    BlurJob, DrawRun, FadeBelow, GeometryRun, PassClear, PassStart, ProgramSight, Step,
+    BackdropBatch, BlurJob, DrawRun, FadeBelow, GeometryRun, PassClear, PassStart, ProgramSight,
+    Step,
 };
 use crate::valid_pixels::ValidPixels;
+use blur::record_blur_batch;
 use lavashell_draw::{PixelExtent, PixelRange};
 use recorder::ClearReach;
 pub use recorder::{
-    CopyOutside, DrawInputs, PassLoad, RenderedPass, SampledLayer, ScratchSlot, StepRecorder,
-    WorkingImages,
+    BlurDraw, CopyOutside, DrawInputs, PassLoad, RenderedPass, SampledLayer, ScratchSlot,
+    StepRecorder, WorkingImages,
 };
 
 const VIEWS_THAT_ALTERNATE: usize = 2;
@@ -49,6 +53,7 @@ pub(crate) fn fade_views_needed<Sampling>(steps: &[Step<Sampling>]) -> usize {
 fn window(valid: Option<&PixelRange>) -> Result<SampledWindow, GpuDrawError> {
     Ok(SampledWindow {
         offset: [0, 0],
+        source_origin: [0, 0],
         valid: valid_bounds(valid)?,
         upsample: None,
     })
@@ -82,36 +87,9 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
             Step::Backdrop {
                 target,
                 fades,
-                blur,
-                run,
+                blurs,
                 following,
-                ..
-            } => {
-                let (seen, valid) = if fades.is_empty() {
-                    (
-                        self.images.targets[*target],
-                        self.valid.within(*target, &blur.read),
-                    )
-                } else {
-                    self.view_through_fades(*target, fades, &blur.read)?
-                };
-                let seen = self.recorder.view_of(seen);
-                let layer = self.blur(seen, valid_bounds(valid.as_ref())?, blur)?;
-                let image = self.images.targets[*target];
-                if run.reads.is_some() {
-                    self.draw_over(image, run, Some(&layer))?;
-                    return self.record_geometry_runs(
-                        *target,
-                        image,
-                        Pending::new(),
-                        None,
-                        following,
-                    );
-                }
-                let mut pending = Pending::new();
-                self.prepare_into(&mut pending, run, Some(&layer))?;
-                self.record_geometry_runs(*target, image, pending, None, following)
-            }
+            } => self.backdrop(*target, fades, blurs, following),
             Step::Composite {
                 source,
                 destination,
@@ -134,6 +112,80 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
                 self.draw_over(self.images.targets[*destination], run, Some(&layer))
             }
         }
+    }
+
+    fn backdrop(
+        &mut self,
+        target: usize,
+        fades: &[FadeBelow<Recorder::Sampling>],
+        blurs: &BackdropBatch<Recorder::Sampling>,
+        following: &[GeometryRun<Recorder::Sampling>],
+    ) -> Result<(), Recorder::Error> {
+        let image = self.images.targets[target];
+        let surface = [self.whole.columns.end, self.whole.rows.end];
+        let jobs: Vec<&BlurJob> = blurs.iter().map(|backdrop| &backdrop.blur).collect();
+        if blurs.count() > 1
+            && fades.is_empty()
+            && blurs.iter().all(|backdrop| backdrop.run.reads.is_none())
+            && let Some(shelves) = plan_blur_batch(&jobs, surface)
+        {
+            let seen = self.recorder.view_of(image);
+            let first_valid = self.valid.within(target, &blurs.first.blur.read);
+            let first = (&blurs.first.blur, valid_bounds(first_valid.as_ref())?);
+            let more: Vec<(&BlurJob, [i32; 4])> = blurs
+                .more
+                .iter()
+                .map(|backdrop| {
+                    let valid = self.valid.within(target, &backdrop.blur.read);
+                    Ok((&backdrop.blur, valid_bounds(valid.as_ref())?))
+                })
+                .collect::<Result<_, GpuDrawError>>()?;
+            let batch = record_blur_batch(&mut self.recorder, seen, first, &more, &shelves)?;
+            let mut pending = Pending::new();
+            for (backdrop, window) in blurs
+                .iter()
+                .zip(std::iter::once(batch.first).chain(batch.more))
+            {
+                self.prepare_into(&mut pending, &backdrop.run, Some((&batch.view, window)))?;
+            }
+            return self.record_geometry_runs(target, image, pending, None, following);
+        }
+        let (last, earlier) = match blurs.more.split_last() {
+            Some((last, middle)) => (last, Some((&blurs.first, middle))),
+            None => (&blurs.first, None),
+        };
+        if let Some((first, middle)) = earlier {
+            for backdrop in std::iter::once(first).chain(middle) {
+                let layer = self.backdrop_layer(target, fades, &backdrop.blur)?;
+                self.draw_over(image, &backdrop.run, Some(&layer))?;
+            }
+        }
+        let layer = self.backdrop_layer(target, fades, &last.blur)?;
+        if last.run.reads.is_some() {
+            self.draw_over(image, &last.run, Some(&layer))?;
+            return self.record_geometry_runs(target, image, Pending::new(), None, following);
+        }
+        let mut pending = Pending::new();
+        self.prepare_into(&mut pending, &last.run, Some((&layer.view, layer.window)))?;
+        self.record_geometry_runs(target, image, pending, None, following)
+    }
+
+    fn backdrop_layer(
+        &mut self,
+        target: usize,
+        fades: &[FadeBelow<Recorder::Sampling>],
+        blur: &BlurJob,
+    ) -> Result<SampledLayer<Recorder::View>, Recorder::Error> {
+        let (seen, valid) = if fades.is_empty() {
+            (
+                self.images.targets[target],
+                self.valid.within(target, &blur.read),
+            )
+        } else {
+            self.view_through_fades(target, fades, &blur.read)?
+        };
+        let seen = self.recorder.view_of(seen);
+        self.blur(seen, valid_bounds(valid.as_ref())?, blur)
     }
 
     fn geometry(
@@ -316,7 +368,11 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
             self.recorder.ready_to_sample(&copied)?;
         }
         let mut pending = Pending::new();
-        self.prepare_into(&mut pending, run, layer)?;
+        self.prepare_into(
+            &mut pending,
+            run,
+            layer.map(|layer| (&layer.view, layer.window)),
+        )?;
         self.render(image, pending, None)
     }
 
@@ -324,7 +380,7 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
         &mut self,
         pending: &mut Pending<Recorder::Draw>,
         run: &DrawRun<Recorder::Sampling>,
-        layer: Option<&SampledLayer<Recorder::View>>,
+        layer: Option<(&Recorder::View, SampledWindow)>,
     ) -> Result<(), Recorder::Error> {
         if covers_no_pixels(&run.scissor) {
             return Ok(());
@@ -334,8 +390,8 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
             .transpose()?
             .map(|copy| self.recorder.view_of(copy));
         let inputs = DrawInputs {
-            window: layer.map(|layer| layer.window),
-            layer: (layer.filter(|_| run.shading.samples_a_layer())).map(|layer| &layer.view),
+            window: layer.map(|(_, window)| window),
+            layer: (layer.filter(|_| run.shading.samples_a_layer())).map(|(view, _)| view),
             destination,
         };
         pending.draws.push(self.recorder.prepare(run, inputs)?);
@@ -349,28 +405,11 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
         valid: [i32; 4],
         job: &BlurJob,
     ) -> Result<SampledLayer<Recorder::View>, Recorder::Error> {
-        let first = job.first_source(valid)?;
-        let (mut source, mut window) = (view, first);
-        let slots = ScratchSlot::ALL.into_iter().cycle();
-        for (pass, slot) in job.pass_sequence().iter().zip(slots) {
-            self.recorder.ready_to_sample(&source)?;
-            if !covers_no_pixels(&pass.written) {
-                (self.recorder).blur_pass(pass, &source, window, slot, job)?;
-            }
-            source = self.recorder.scratch_view(slot)?;
-            window = BlurSourceWindow::written_in(pass.size, &pass.written)?;
-        }
-        self.recorder.ready_to_sample(&source)?;
+        let shelves = ScratchShelves::single(job.scratch_size());
+        let batch = record_blur_batch(&mut self.recorder, view, (job, valid), &[], &shelves)?;
         Ok(SampledLayer {
-            view: source,
-            window: SampledWindow {
-                offset: first.window.offset,
-                valid: window.window.valid,
-                upsample: (job.levels >= 1).then_some(HalfScaleUpsample {
-                    edge: job.edge,
-                    source_size: window.size,
-                }),
-            },
+            view: batch.view,
+            window: batch.first,
         })
     }
 

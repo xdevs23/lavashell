@@ -46,12 +46,12 @@ pub use staged_bytes::{
     MaskStaging, SpaceWrite, StagedBytes, StagedTexels, TexelStaging, staged_byte_range,
 };
 pub use step_walker::{
-    CopyOutside, DrawInputs, PassLoad, RenderedPass, SampledLayer, ScratchSlot, StepRecorder,
-    StepWalker, WorkingImages,
+    BlurDraw, CopyOutside, DrawInputs, PassLoad, RenderedPass, SampledLayer, ScratchSlot,
+    StepRecorder, StepWalker, WorkingImages,
 };
 pub use steps::{
-    BlurJob, BlurPass, DrawRun, FadeBelow, GeometryRun, ImageTexture, PassClear, PassStart,
-    ProgramSight, RootStart, Shading, SightBlur, Step,
+    BackdropBatch, BackdropDraw, BlurJob, BlurPass, DrawRun, FadeBelow, GeometryRun, ImageTexture,
+    PassClear, PassStart, ProgramSight, RootStart, Shading, SightBlur, Step,
 };
 pub use uploaded_images::{
     FrameImages, ImageKey, ImageLevels, ImageUse, LevelPlace, UploadedImages,

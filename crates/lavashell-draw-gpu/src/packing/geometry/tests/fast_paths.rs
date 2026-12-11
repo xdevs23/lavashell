@@ -131,15 +131,11 @@ fn geometry_after_backdrop_folds_into_backdrop_step_only_when_timing_labels_matc
         OutputColorSpace::SrgbRgba8.headroom(),
         true,
     )?;
-    assert_eq!(packer.frame.steps.len(), 3);
+    assert_eq!(packer.frame.steps.len(), 2);
     assert!(matches!(packer.frame.steps[0], Step::Geometry { .. }));
     assert!(matches!(
         &packer.frame.steps[1],
-        Step::Backdrop { following, .. } if following.is_empty()
-    ));
-    assert!(matches!(
-        &packer.frame.steps[2],
-        Step::Backdrop { following, .. } if !following.is_empty()
+        Step::Backdrop { blurs, following, .. } if blurs.count() == 2 && !following.is_empty()
     ));
 
     let mut timed_session = FrameSession::default();

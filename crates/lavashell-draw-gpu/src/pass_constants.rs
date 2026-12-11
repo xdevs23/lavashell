@@ -14,6 +14,7 @@ pub struct HalfScaleUpsample {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SampledWindow {
     pub offset: [i32; 2],
+    pub source_origin: [i32; 2],
     pub valid: [i32; 4],
     pub upsample: Option<HalfScaleUpsample>,
 }
@@ -52,6 +53,7 @@ pub fn draw_constants(
 ) -> Result<DrawConstants, GpuDrawError> {
     let SampledWindow {
         offset,
+        source_origin,
         valid: [min_x, min_y, max_x, max_y],
         upsample,
     } = layer.unwrap_or_default();
@@ -82,11 +84,17 @@ pub fn draw_constants(
         layer_valid_min: [min_x, min_y],
         layer_valid_max: [max_x, max_y],
         layer_source_size,
+        layer_source_origin: source_origin,
+        size_alignment: [0; 2],
     })
 }
 
 impl BlurJob {
-    pub fn constants(&self, source: BlurSourceWindow) -> Result<BlurConstants, GpuDrawError> {
+    pub fn constants(
+        &self,
+        source: BlurSourceWindow,
+        destination_offset: [i32; 2],
+    ) -> Result<BlurConstants, GpuDrawError> {
         let [min_x, min_y, max_x, max_y] = source.window.valid;
         Ok(BlurConstants {
             source_offset: source.window.offset,
@@ -96,10 +104,12 @@ impl BlurJob {
             ],
             valid_min: [min_x, min_y],
             valid_max: [max_x, max_y],
+            destination_offset,
             edge: self.edge.code(),
             first_weight: self.kernel_at,
             radius: self.radius,
             size_alignment: 0,
+            tail_alignment: [0; 2],
         })
     }
 
@@ -110,6 +120,7 @@ impl BlurJob {
                     signed_coordinate(self.read.columns.start)?,
                     signed_coordinate(self.read.rows.start)?,
                 ],
+                source_origin: [0, 0],
                 valid,
                 upsample: None,
             },
@@ -119,10 +130,15 @@ impl BlurJob {
 }
 
 impl BlurSourceWindow {
-    pub fn written_in(size: [u32; 2], written: &PixelRange) -> Result<Self, GpuDrawError> {
+    pub fn written_at(
+        size: [u32; 2],
+        origin: [i32; 2],
+        written: &PixelRange,
+    ) -> Result<Self, GpuDrawError> {
         Ok(Self {
             window: SampledWindow {
-                offset: [0, 0],
+                offset: origin,
+                source_origin: [0, 0],
                 valid: valid_bounds(Some(written))?,
                 upsample: None,
             },

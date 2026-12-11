@@ -4,7 +4,11 @@ use super::outlines::ClipRegion;
 use super::{Packing, local_edges, premultiplied_in, range_edges};
 use crate::error::{CountedValue, GpuDrawError};
 use crate::frame_inputs::ExternalSamplingKey;
-use crate::steps::{BlurJob, DrawRun, FadeBelow, GeometryRun, Shading, Step};
+use crate::pixel_ranges::{covers_no_pixels, overlap};
+use crate::scratch_size::plan_blur_batch;
+use crate::steps::{
+    BackdropBatch, BackdropDraw, BlurJob, DrawRun, FadeBelow, GeometryRun, Shading, Step,
+};
 use crate::word_space::narrow_to_f32;
 use crate::workload::DrawnShading;
 use lavashell_draw::{
@@ -21,7 +25,11 @@ pub(super) enum BackdropFold<Sampling> {
 }
 
 impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
-    pub(super) fn backdrop(&mut self, backdrop: &BackdropBlurPass) -> Result<(), GpuDrawError> {
+    pub(super) fn backdrop(
+        &mut self,
+        backdrop: &BackdropBlurPass,
+        timed: &[TimingLabel],
+    ) -> Result<(), GpuDrawError> {
         let Some(written) = backdrop.written().pixel_range(self.extent) else {
             return Ok(());
         };
@@ -58,10 +66,9 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let route = self.dual_source.route(BlendMode::Src, Coverage::Shared);
         let needs = region.fill_needs().and(clip.needs).and(placement_needs);
         let shading = self.routed_layer(route, needs, &written);
-        self.data.steps.push(Step::Backdrop {
-            target: backdrop.target().slot(),
+        let target = backdrop.target().slot();
+        let draw = BackdropDraw {
             written: written.clone(),
-            fades,
             blur,
             run: DrawRun {
                 shading,
@@ -73,6 +80,39 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 mask: None,
                 image: None,
             },
+        };
+        if fades.is_empty() && draw.run.reads.is_none() && self.last_step_matches_timing(timed) {
+            let surface = [self.extent.width(), self.extent.height()];
+            if let Some(Step::Backdrop {
+                target: backdrop_target,
+                fades: existing_fades,
+                blurs,
+                following,
+            }) = self.data.steps.last_mut()
+                && *backdrop_target == target
+                && existing_fades.is_empty()
+                && following.is_empty()
+                && blurs.iter().all(|earlier| {
+                    earlier.run.reads.is_none()
+                        && covers_no_pixels(&overlap(&earlier.written, &draw.blur.read))
+                        && covers_no_pixels(&overlap(&earlier.written, &draw.written))
+                })
+            {
+                let jobs: Vec<&BlurJob> = blurs
+                    .iter()
+                    .map(|earlier| &earlier.blur)
+                    .chain([&draw.blur])
+                    .collect();
+                if plan_blur_batch(&jobs, surface).is_some() {
+                    blurs.push(draw);
+                    return Ok(());
+                }
+            }
+        }
+        self.data.steps.push(Step::Backdrop {
+            target,
+            fades,
+            blurs: BackdropBatch::one(draw),
             following: Vec::new(),
         });
         Ok(())
@@ -89,12 +129,12 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         }
         if let Some(Step::Backdrop {
             target: backdrop_target,
-            run,
+            blurs,
             following,
             ..
         }) = self.data.steps.last_mut()
             && *backdrop_target == target
-            && run.reads.is_none()
+            && blurs.iter().all(|backdrop| backdrop.run.reads.is_none())
             && following.is_empty()
         {
             *following = runs;
@@ -295,3 +335,6 @@ fn symmetric_kernel(plan: BlurPyramidPlan) -> Result<Vec<[f32; 4]>, GpuDrawError
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

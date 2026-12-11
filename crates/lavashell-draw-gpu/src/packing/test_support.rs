@@ -227,9 +227,13 @@ pub(super) fn pack_specialized(
             } => {
                 collect_geometry_runs(step_runs, &packer.frame, &space_bytes, &mut runs);
             }
-            Step::Backdrop { run, following, .. } => {
-                if let Shading::Built(.., group) = run.shading {
-                    backdrop_groups.push(group);
+            Step::Backdrop {
+                blurs, following, ..
+            } => {
+                for backdrop in blurs.iter() {
+                    if let Shading::Built(.., group) = backdrop.run.shading {
+                        backdrop_groups.push(group);
+                    }
                 }
                 collect_geometry_runs(following, &packer.frame, &space_bytes, &mut runs);
             }

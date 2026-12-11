@@ -35,6 +35,8 @@ pub struct DrawConstants {
     pub layer_valid_min: [i32; 2],
     pub layer_valid_max: [i32; 2],
     pub layer_source_size: [i32; 2],
+    pub layer_source_origin: [i32; 2],
+    pub size_alignment: [u32; 2],
 }
 
 #[repr(C)]
@@ -44,10 +46,12 @@ pub struct BlurConstants {
     pub source_size: [i32; 2],
     pub valid_min: [i32; 2],
     pub valid_max: [i32; 2],
+    pub destination_offset: [i32; 2],
     pub edge: u32,
     pub first_weight: u32,
     pub radius: u32,
     pub size_alignment: u32,
+    pub tail_alignment: [u32; 2],
 }
 
 #[repr(C)]

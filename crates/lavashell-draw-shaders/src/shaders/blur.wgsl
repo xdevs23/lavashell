@@ -5,10 +5,12 @@ struct BlurConstants {
     source_size: vec2<i32>,
     valid_min: vec2<i32>,
     valid_max: vec2<i32>,
+    destination_offset: vec2<i32>,
     edge: u32,
     first_weight: u32,
     radius: u32,
     size_alignment: u32,
+    tail_alignment: vec2<u32>,
 };
 
 var<push_constant> blur: BlurConstants;
@@ -48,7 +50,7 @@ fn sample_source(x: i32, y: i32) -> vec4<f32> {
 }
 
 fn destination(position: vec4<f32>) -> vec2<i32> {
-    return vec2<i32>(floor(position.xy));
+    return vec2<i32>(floor(position.xy)) - blur.destination_offset;
 }
 
 fn source_inv_size() -> vec2<f32> {

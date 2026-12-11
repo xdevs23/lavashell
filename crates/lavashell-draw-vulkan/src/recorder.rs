@@ -13,11 +13,13 @@ use crate::uploaded_images::FrameImages;
 use ash::vk;
 use lavashell_draw::{PixelExtent, PixelRange};
 use lavashell_draw_gpu::{
-    BlurJob, BlurPass, BlurSourceWindow, CopyOutside, DrawInputs, PassLoad, RenderedPass,
-    ScratchSlot, StepRecorder, covering, draw_constants, signed_coordinate,
+    BlurDraw, CopyOutside, DrawInputs, PassLoad, RenderedPass, ScratchSlot, StepRecorder, covering,
+    draw_constants, signed_coordinate,
 };
 use lavashell_draw_shaders::records::DrawConstants;
-use lavashell_draw_shaders::{COVER_TRIANGLE_VERTICES, INSTANCE_QUAD_VERTICES, ShaderResource};
+use lavashell_draw_shaders::{
+    BlurStep, COVER_TRIANGLE_VERTICES, INSTANCE_QUAD_VERTICES, ShaderResource,
+};
 use lavashell_vulkan::{
     DescriptorSet, ExternalSampling, GraphicsPipeline, ImageView, Recording, RenderTarget,
     SampledLayout, ShaderStage,
@@ -138,12 +140,14 @@ impl<'frame> StepRecorder for Recorder<'frame> {
 
     fn blur_pass(
         &mut self,
-        pass: &BlurPass,
+        step: BlurStep,
         source: &SampledView<'frame>,
-        window: BlurSourceWindow,
         slot: ScratchSlot,
-        job: &BlurJob,
+        draws: &[BlurDraw<'_>],
     ) -> Result<(), VulkanDrawError> {
+        let Some(covered) = covering(draws.iter().map(|draw| &draw.written)) else {
+            return Ok(());
+        };
         let bind = VulkanDrawError::at(BackendStep::BindFrameData);
         let mut set = self.bindings.blur.allocate()?;
         let source_image = ShaderResource::SourceImage.binding().binding;
@@ -168,24 +172,33 @@ impl<'frame> StepRecorder for Recorder<'frame> {
         ))
         .map_err(bind)?;
         let set = Arc::new(set);
-        let constants = job.constants(window)?;
+        let prepared: Vec<_> = draws
+            .iter()
+            .map(|draw| {
+                Ok((
+                    rect_of(&draw.written)?,
+                    draw.job.constants(draw.window, draw.destination_offset)?,
+                ))
+            })
+            .collect::<Result<_, VulkanDrawError>>()?;
         let target = Arc::clone(self.scratch()?[slot.index()].framebuffer());
-        let pipeline = self.pipelines.pipeline(PipelineKey::Blur(
-            pass.step,
-            self.target_format.blur_format(),
-        ))?;
-        let scissor = rect_of(&pass.written)?;
-        let area = Self::recorded(target.aligned_area(scissor))?;
+        let pipeline = self
+            .pipelines
+            .pipeline(PipelineKey::Blur(step, self.target_format.blur_format()))?;
+        let area = Self::recorded(target.aligned_area(rect_of(&covered)?))?;
         self.passes += 1;
-        self.draws += 1;
+        self.draws += prepared.len();
         Self::recorded(
             self.recording
                 .record_render_pass_over(&target, area, |pass| {
-                    pass.set_scissor(scissor)?;
                     pass.bind_pipeline(pipeline)?;
                     pass.bind_descriptor_sets(&[&set])?;
-                    pass.push_constants(ShaderStage::Fragment, bytemuck::bytes_of(&constants))?;
-                    pass.draw(COVER_TRIANGLE_VERTICES, 1, 0)
+                    for (scissor, constants) in &prepared {
+                        pass.set_scissor(*scissor)?;
+                        pass.push_constants(ShaderStage::Fragment, bytemuck::bytes_of(constants))?;
+                        pass.draw(COVER_TRIANGLE_VERTICES, 1, 0)?;
+                    }
+                    Ok(())
                 }),
         )
     }
