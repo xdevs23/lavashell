@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{DrawShaderError, Program, ShaderProgram, ShaderResource, ShaderTarget, TextureSlot};
+use super::{
+    BlurOutput, DrawShaderError, Program, ShaderProgram, ShaderResource, ShaderTarget, TextureSlot,
+};
 use crate::blend_route::DualSource;
 use naga::ResourceBinding;
 use std::collections::HashSet;
 
-const PROGRAMS_WITHOUT_ARGUMENTS: [ShaderProgram; 6] = [
+const PROGRAMS_WITHOUT_ARGUMENTS: [ShaderProgram; 7] = [
     ShaderProgram::External,
-    ShaderProgram::Blur,
+    ShaderProgram::Blur(BlurOutput::Float16),
+    ShaderProgram::Blur(BlurOutput::Unorm8),
     ShaderProgram::Encode,
     ShaderProgram::Decode,
     ShaderProgram::Copy,

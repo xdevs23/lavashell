@@ -17,6 +17,7 @@ pub struct RenderPassRecording<'a> {
     kept_alive: &'a mut Vec<KeepAlive>,
     framebuffer: &'a Framebuffer,
     area: vk::Rect2D,
+    scissor: vk::Rect2D,
     pipeline: Option<BoundPipeline>,
 }
 
@@ -136,6 +137,7 @@ impl Recording {
             kept_alive: &mut self.kept_alive,
             framebuffer,
             area,
+            scissor: area,
             pipeline: None,
         });
         // SAFETY: ash 0.38 offers vkCmdEndRenderPass only as an unsafe function. The command buffer is inside the
@@ -156,10 +158,14 @@ impl RenderPassRecording<'_> {
         if !lies_within(scissor, self.area) {
             return Err(PassError::Scissor(scissor).into());
         }
+        if self.scissor == scissor {
+            return Ok(());
+        }
         // SAFETY: ash 0.38 offers vkCmdSetScissor only as an unsafe function. The command buffer is inside a render
         // pass. The check above shows that the scissor lies inside the render area, which lies inside the framebuffer,
         // so it starts at offsets of zero or more and ends inside the range of `i32`.
         unsafe { (self.device()).cmd_set_scissor(self.commands.buffer, 0, &[scissor]) };
+        self.scissor = scissor;
         Ok(())
     }
 

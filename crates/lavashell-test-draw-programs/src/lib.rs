@@ -4,7 +4,7 @@
 use lavashell_draw::{
     ProgramLayer, ProgramRegisteredTwice, ReadsCoverage, ReadsLayer, register_program,
 };
-use lavashell_draw_shaders::{DrawShaderError, Program, ShaderGroup, ShaderTarget};
+use lavashell_draw_shaders::{BlurOutput, DrawShaderError, Program, ShaderGroup, ShaderTarget};
 use lavashell_store::Store;
 
 #[derive(Debug, thiserror::Error)]
@@ -74,7 +74,8 @@ pub fn every_program(target: ShaderTarget) -> Result<Vec<Program>, ProgramsFailu
     }
     let built_in = [
         Program::parse_external(target),
-        Program::parse_blur(target),
+        Program::parse_blur(BlurOutput::Float16, target),
+        Program::parse_blur(BlurOutput::Unorm8, target),
         Program::parse_encode(target),
         Program::parse_decode(target),
         Program::parse_copy(target),

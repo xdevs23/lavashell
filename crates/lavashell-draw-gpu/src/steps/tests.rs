@@ -60,8 +60,7 @@ fn a_blur_downsamples_in_one_pass_per_level_and_upsamples_back_to_half_resolutio
         [
             full_pass(BlurStep::Downsample, [5, 4]),
             full_pass(BlurStep::Downsample, [3, 2]),
-            full_pass(BlurStep::ConvolveRows, [3, 2]),
-            full_pass(BlurStep::ConvolveColumns, [3, 2]),
+            full_pass(BlurStep::Convolve2d, [3, 2]),
             full_pass(BlurStep::Upsample, [5, 4]),
         ]
     );
@@ -69,7 +68,7 @@ fn a_blur_downsamples_in_one_pass_per_level_and_upsamples_back_to_half_resolutio
 
 #[test]
 fn a_blur_clips_convolution_and_upsample_passes_to_written_grown_by_upsample_reach() {
-    let job = BlurJob {
+    let convolve_2d_job = BlurJob {
         read: PixelRange {
             columns: 0..100,
             rows: 0..100,
@@ -84,20 +83,12 @@ fn a_blur_clips_convolution_and_upsample_passes_to_written_grown_by_upsample_rea
         kernel_at: 0,
     };
     assert_eq!(
-        job.pass_sequence(),
+        convolve_2d_job.pass_sequence(),
         [
             full_pass(BlurStep::Downsample, [50, 50]),
             full_pass(BlurStep::Downsample, [25, 25]),
             BlurPass {
-                step: BlurStep::ConvolveRows,
-                size: [25, 25],
-                written: PixelRange {
-                    columns: 9..16,
-                    rows: 7..18,
-                },
-            },
-            BlurPass {
-                step: BlurStep::ConvolveColumns,
+                step: BlurStep::Convolve2d,
                 size: [25, 25],
                 written: PixelRange {
                     columns: 9..16,
@@ -110,6 +101,43 @@ fn a_blur_clips_convolution_and_upsample_passes_to_written_grown_by_upsample_rea
                 written: PixelRange {
                     columns: 19..31,
                     rows: 19..31,
+                },
+            },
+        ]
+    );
+
+    let separable_job = BlurJob {
+        read: PixelRange {
+            columns: 0..100,
+            rows: 0..100,
+        },
+        written: PixelRange {
+            columns: 20..80,
+            rows: 20..80,
+        },
+        levels: 1,
+        edge: BlurEdgeMode::Clamp,
+        radius: 3,
+        kernel_at: 0,
+    };
+    assert_eq!(
+        separable_job.pass_sequence(),
+        [
+            full_pass(BlurStep::Downsample, [50, 50]),
+            BlurPass {
+                step: BlurStep::ConvolveRows,
+                size: [50, 50],
+                written: PixelRange {
+                    columns: 9..41,
+                    rows: 6..44,
+                },
+            },
+            BlurPass {
+                step: BlurStep::ConvolveColumns,
+                size: [50, 50],
+                written: PixelRange {
+                    columns: 9..41,
+                    rows: 9..41,
                 },
             },
         ]

@@ -41,7 +41,7 @@ fn parse(
     let parsed = match program {
         ShaderProgram::Draw(group) => Program::parse_draw(group, target),
         ShaderProgram::External => Program::parse_external(target),
-        ShaderProgram::Blur => Program::parse_blur(target),
+        ShaderProgram::Blur(output) => Program::parse_blur(output, target),
         ShaderProgram::Encode => Program::parse_encode(target),
         ShaderProgram::Decode => Program::parse_decode(target),
         ShaderProgram::Copy => Program::parse_copy(target),

@@ -8,9 +8,9 @@ use crate::steps::Shading;
 use lavashell_draw::{BlendMode, DrawError, ProgramId, ProgramLayer};
 use lavashell_draw_gpu::ProgramSupport;
 use lavashell_draw_shaders::{
-    BlendRoute, BlurStep, Brushing, COVER_VERTEX_ENTRY, Coverage, DECODE_ENTRY, DualSource,
-    ENCODE_ENTRY, FILL_ENTRY, HALVE_LEVEL_ENTRY, MenuGroup, PLACE_LEVEL_ENTRY, Partition,
-    ProgramBrushing, ShaderGroup, ShaderProgram, ShaderTarget, VS_INDEXED_ENTRY,
+    BlendRoute, BlurOutput, BlurStep, Brushing, COVER_VERTEX_ENTRY, Coverage, DECODE_ENTRY,
+    DualSource, ENCODE_ENTRY, FILL_ENTRY, HALVE_LEVEL_ENTRY, MenuGroup, PLACE_LEVEL_ENTRY,
+    Partition, ProgramBrushing, ShaderGroup, ShaderProgram, ShaderTarget, VS_INDEXED_ENTRY,
 };
 use lavashell_enum_values::FlagSet;
 use lavashell_webgpu::{
@@ -23,6 +23,18 @@ use std::sync::Arc;
 pub(crate) const WORKING_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 pub(crate) const BLUR_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 pub(crate) const LEVEL_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
+
+const fn blur_output(format: TextureFormat) -> BlurOutput {
+    match format {
+        TextureFormat::Rgba16Float | TextureFormat::R16Float | TextureFormat::Rgba32Float => {
+            BlurOutput::Float16
+        }
+        TextureFormat::Rgba8Unorm
+        | TextureFormat::Rgba8UnormSrgb
+        | TextureFormat::Bgra8Unorm
+        | TextureFormat::R8Unorm => BlurOutput::Unorm8,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PipelineKey {
@@ -58,7 +70,7 @@ impl PipelineKey {
         match self {
             Self::Draw(_, _, group) => ShaderProgram::Draw(group),
             Self::Program(program, _) => ShaderProgram::Registered(program),
-            Self::Blur(_) => ShaderProgram::Blur,
+            Self::Blur(_) => ShaderProgram::Blur(blur_output(BLUR_FORMAT)),
             Self::Encode(_) => ShaderProgram::Encode,
             Self::Decode | Self::Fill => ShaderProgram::Decode,
             Self::HalveLevel | Self::PlaceLevel => ShaderProgram::Levels,

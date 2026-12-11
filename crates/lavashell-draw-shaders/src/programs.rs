@@ -18,7 +18,7 @@ use naga::front::wgsl;
 pub enum ShaderProgram {
     Draw(ShaderGroup),
     External,
-    Blur,
+    Blur(BlurOutput),
     Encode,
     Decode,
     Copy,
@@ -76,10 +76,21 @@ enum_with_values! {
 
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum BlurOutput {
+        Float16,
+        Unorm8,
+    }
+
+    pub const ALL;
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub enum BlurStep {
         Downsample,
         ConvolveRows,
         ConvolveColumns,
+        Convolve2d,
         Upsample,
     }
 
@@ -208,6 +219,7 @@ impl BlurStep {
             Self::Downsample => "fs_downsample",
             Self::ConvolveRows => "fs_convolve_rows",
             Self::ConvolveColumns => "fs_convolve_columns",
+            Self::Convolve2d => "fs_convolve_2d",
             Self::Upsample => "fs_upsample",
         }
     }
@@ -275,7 +287,7 @@ impl ShaderProgram {
     const fn frame_tables(self) -> &'static [FrameTableSlot] {
         match self {
             Self::Draw(_) | Self::External | Self::Registered(_) => &DRAWN_FRAME_TABLES,
-            Self::Blur => &BLUR_FRAME_TABLES,
+            Self::Blur(_) => &BLUR_FRAME_TABLES,
             Self::Encode | Self::Decode | Self::Copy | Self::Levels => &[],
         }
     }
@@ -284,7 +296,7 @@ impl ShaderProgram {
         match self {
             Self::Draw(_) | Self::Registered(_) => &DRAWN_IMAGES,
             Self::External => &EXTERNAL_IMAGES,
-            Self::Blur => &BLUR_IMAGES,
+            Self::Blur(_) => &BLUR_IMAGES,
             Self::Copy => &SOURCE_IMAGE,
             Self::Encode => &WORKING_IMAGE,
             Self::Decode => &OUTPUT_IMAGE,
@@ -317,12 +329,17 @@ impl Program {
         )
     }
 
-    pub fn parse_blur(target: ShaderTarget) -> Result<Self, DrawShaderError> {
+    pub fn parse_blur(output: BlurOutput, target: ShaderTarget) -> Result<Self, DrawShaderError> {
+        let finish = match output {
+            BlurOutput::Float16 => include_str!("shaders/blur_finish_f16.wgsl"),
+            BlurOutput::Unorm8 => include_str!("shaders/blur_finish_unorm8.wgsl"),
+        };
         Self::parse(
-            ShaderProgram::Blur,
+            ShaderProgram::Blur(output),
             target,
             &[
                 include_str!("shaders/cover.wgsl"),
+                finish,
                 include_str!("shaders/blur.wgsl"),
             ],
         )

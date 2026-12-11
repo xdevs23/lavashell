@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod blur;
+mod clusters;
 mod recorder;
 
 use crate::error::GpuDrawError;
@@ -12,6 +13,7 @@ use crate::steps::{
 };
 use crate::valid_pixels::ValidPixels;
 use blur::record_blur_batch;
+use clusters::DrawClusters;
 use lavashell_draw::{PixelExtent, PixelRange};
 use recorder::ClearReach;
 pub use recorder::{
@@ -141,14 +143,16 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
                 })
                 .collect::<Result<_, GpuDrawError>>()?;
             let batch = record_blur_batch(&mut self.recorder, seen, first, &more, &shelves)?;
-            let mut pending = Pending::new();
+            let mut clusters = DrawClusters::new();
             for (backdrop, window) in blurs
                 .iter()
                 .zip(std::iter::once(batch.first).chain(batch.more))
             {
-                self.prepare_into(&mut pending, &backdrop.run, Some((&batch.view, window)))?;
+                if let Some(draw) = self.prepare_draw(&backdrop.run, Some((&batch.view, window)))? {
+                    clusters.push_backdrop(draw, backdrop.run.scissor.clone());
+                }
             }
-            return self.record_geometry_runs(target, image, pending, None, following);
+            return self.record_clustered_runs(target, image, clusters, following);
         }
         let (last, earlier) = match blurs.more.split_last() {
             Some((last, middle)) => (last, Some((&blurs.first, middle))),
@@ -260,6 +264,45 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
             }
         }
         self.flush(image, &mut pending, &mut clear)
+    }
+
+    fn record_clustered_runs(
+        &mut self,
+        target: usize,
+        image: Recorder::Image,
+        mut clusters: DrawClusters<Recorder::Draw>,
+        runs: &[GeometryRun<Recorder::Sampling>],
+    ) -> Result<(), Recorder::Error> {
+        for run in runs {
+            let (input, runs) = match run {
+                GeometryRun::Draw(run) if run.reads.is_none() => {
+                    if let Some(draw) = self.prepare_draw(run, None)? {
+                        clusters.push_following(draw, run.scissor.clone());
+                    }
+                    continue;
+                }
+                GeometryRun::Draw(run) => {
+                    let flush_regions = [run.reads.as_ref(), Some(&run.scissor)];
+                    for cluster in clusters.take_overlapping(flush_regions.into_iter().flatten()) {
+                        self.recorder.render(image, cluster.into_pass())?;
+                    }
+                    (None, std::slice::from_ref(run))
+                }
+                GeometryRun::Program { sight, runs } => {
+                    for cluster in clusters.take_all() {
+                        self.recorder.render(image, cluster.into_pass())?;
+                    }
+                    (Some(self.sight(target, sight)?), runs.as_slice())
+                }
+            };
+            for run in runs {
+                self.draw_over(image, run, input.as_ref())?;
+            }
+        }
+        for cluster in clusters.take_all() {
+            self.recorder.render(image, cluster.into_pass())?;
+        }
+        Ok(())
     }
 
     fn flush(
@@ -376,14 +419,13 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
         self.render(image, pending, None)
     }
 
-    fn prepare_into(
+    fn prepare_draw(
         &mut self,
-        pending: &mut Pending<Recorder::Draw>,
         run: &DrawRun<Recorder::Sampling>,
         layer: Option<(&Recorder::View, SampledWindow)>,
-    ) -> Result<(), Recorder::Error> {
+    ) -> Result<Option<Recorder::Draw>, Recorder::Error> {
         if covers_no_pixels(&run.scissor) {
-            return Ok(());
+            return Ok(None);
         }
         let destination = (run.route.reads_destination())
             .then(|| self.destination_copy())
@@ -394,8 +436,19 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
             layer: (layer.filter(|_| run.shading.samples_a_layer())).map(|(view, _)| view),
             destination,
         };
-        pending.draws.push(self.recorder.prepare(run, inputs)?);
-        pending.scissors.push(run.scissor.clone());
+        Ok(Some(self.recorder.prepare(run, inputs)?))
+    }
+
+    fn prepare_into(
+        &mut self,
+        pending: &mut Pending<Recorder::Draw>,
+        run: &DrawRun<Recorder::Sampling>,
+        layer: Option<(&Recorder::View, SampledWindow)>,
+    ) -> Result<(), Recorder::Error> {
+        if let Some(draw) = self.prepare_draw(run, layer)? {
+            pending.draws.push(draw);
+            pending.scissors.push(run.scissor.clone());
+        }
         Ok(())
     }
 

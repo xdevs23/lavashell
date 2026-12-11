@@ -228,4 +228,5 @@ fn a_draw_group_built_before_the_full_group_parses_only_its_own_program()
     Ok(())
 }
 
+mod convolve_2d;
 mod registered_programs;

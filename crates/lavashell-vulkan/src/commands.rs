@@ -202,30 +202,25 @@ impl Recording {
         let from = self.images.state(image)?;
         let family = self.commands.device().queue_family();
         let (barriers, accessed) = transition::barriers(from, to, access, family)?;
-        let barriers = barriers
-            .into_iter()
-            .map(|barrier| {
-                barrier
-                    .image(image.handle())
-                    .subresource_range(Image::subresources())
-            })
-            .collect::<Vec<_>>();
-        if !barriers.is_empty() {
-            let stages = vk::PipelineStageFlags::ALL_COMMANDS;
-            let device = self.commands.device().ash();
-            let buffer = self.commands.buffer;
+        let device = self.commands.device().ash();
+        let buffer = self.commands.buffer;
+        for planned in barriers {
+            let barrier = planned
+                .barrier
+                .image(image.handle())
+                .subresource_range(Image::subresources());
             // SAFETY: ash 0.38 offers vkCmdPipelineBarrier only as an unsafe function. The buffer is recording. The
             // image belongs to the device of the buffer and exists as long as these commands. The old states are the
             // states tracked by this recording.
             unsafe {
                 device.cmd_pipeline_barrier(
                     buffer,
-                    stages,
-                    stages,
+                    planned.src_stage,
+                    planned.dst_stage,
                     vk::DependencyFlags::empty(),
                     &[],
                     &[],
-                    &barriers,
+                    &[barrier],
                 );
             };
         }

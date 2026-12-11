@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{DrawShaderError, Program, ShaderGroup, ShaderTarget};
+use super::{BlurOutput, DrawShaderError, Program, ShaderGroup, ShaderTarget};
 use crate::blend_route::DualSource;
 use crate::records::{
     BlurConstants, DecodeConstants, DrawConstants, EncodeConstants, LevelConstants,
@@ -93,7 +93,14 @@ fn every_constants_block_keeps_the_std140_layout_and_size_of_its_record()
             Program::parse_draw(ShaderGroup::full(), target)?,
             size_of::<DrawConstants>(),
         ),
-        (Program::parse_blur(target)?, size_of::<BlurConstants>()),
+        (
+            Program::parse_blur(BlurOutput::Float16, target)?,
+            size_of::<BlurConstants>(),
+        ),
+        (
+            Program::parse_blur(BlurOutput::Unorm8, target)?,
+            size_of::<BlurConstants>(),
+        ),
         (Program::parse_levels(target)?, size_of::<LevelConstants>()),
         (Program::parse_encode(target)?, size_of::<EncodeConstants>()),
         (Program::parse_decode(target)?, size_of::<DecodeConstants>()),

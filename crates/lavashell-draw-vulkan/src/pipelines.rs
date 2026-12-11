@@ -64,7 +64,7 @@ impl PipelineKey {
             Self::Draw(_, _, group, _) => ShaderProgram::Draw(group),
             Self::Program(program, _) => ShaderProgram::Registered(program),
             Self::External(_) => ShaderProgram::External,
-            Self::Blur(_, _) => ShaderProgram::Blur,
+            Self::Blur(_, format) => ShaderProgram::Blur(format.blur_output()),
             Self::Encode(_) => ShaderProgram::Encode,
             Self::Decode => ShaderProgram::Decode,
             Self::Copy(_) => ShaderProgram::Copy,
@@ -110,7 +110,9 @@ fn words_of(
         ShaderProgram::Draw(group) => {
             ProgramWords::Separate(parsed(Program::parse_draw(group, target))?)
         }
-        ShaderProgram::Blur => ProgramWords::Separate(parsed(Program::parse_blur(target))?),
+        ShaderProgram::Blur(output) => {
+            ProgramWords::Separate(parsed(Program::parse_blur(output, target))?)
+        }
         ShaderProgram::Encode => ProgramWords::Separate(parsed(Program::parse_encode(target))?),
         ShaderProgram::Decode => ProgramWords::Separate(parsed(Program::parse_decode(target))?),
         ShaderProgram::Copy => ProgramWords::Separate(parsed(Program::parse_copy(target))?),

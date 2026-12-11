@@ -28,13 +28,13 @@ fn a_multilevel_blur_folds_its_final_upsample_into_the_sampled_layer_window()
     let blur_passes = (events.iter())
         .filter(|event| matches!(event, Event::BlurredInto { .. }))
         .count();
-    assert_eq!(blur_passes, 3);
+    assert_eq!(blur_passes, 2);
     assert!(events.contains(&Event::Rendered {
         image: Image::Target(0),
         load: PassLoad::Keep,
         draws: vec![layered(
             7..8,
-            View::Scratch(0),
+            View::Scratch(1),
             SampledWindow {
                 offset: [13, 9],
                 source_origin: [0, 0],
@@ -79,13 +79,13 @@ fn a_composite_with_folded_decal_blur_on_odd_dimensions_sets_half_scale_window()
     let blur_passes = (events.iter())
         .filter(|event| matches!(event, Event::BlurredInto { .. }))
         .count();
-    assert_eq!(blur_passes, 3);
+    assert_eq!(blur_passes, 2);
     assert!(events.contains(&Event::Rendered {
         image: Image::Target(0),
         load: PassLoad::Keep,
         draws: vec![layered(
             6..7,
-            View::Scratch(0),
+            View::Scratch(1),
             SampledWindow {
                 offset: [5, 3],
                 source_origin: [0, 0],
@@ -132,7 +132,7 @@ fn a_program_sight_blur_uses_half_scale_for_blurred_over_and_direct_one_to_one_f
         load: PassLoad::Keep,
         draws: vec![layered(
             2..3,
-            View::Scratch(0),
+            View::Scratch(1),
             SampledWindow {
                 offset: [13, 9],
                 source_origin: [0, 0],

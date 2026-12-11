@@ -15,22 +15,8 @@ struct BlurConstants {
 
 var<push_constant> blur: BlurConstants;
 
-// https://www.w3.org/TR/WGSL/#pack2x16float-builtin
-const F16_MAX: f32 = 65504.0;
-
 fn frame_floats_at(index: u32) -> vec4<f32> {
     return bitcast<vec4<f32>>(frame_word(index));
-}
-
-fn round_f16(color: vec4<f32>) -> vec4<f32> {
-    let clamped = clamp(color, vec4<f32>(-F16_MAX), vec4<f32>(F16_MAX));
-    let safe = select(vec4<f32>(0.0), clamped, color == color);
-    let rounded = vec4<f32>(
-        unpack2x16float(pack2x16float(safe.xy)),
-        unpack2x16float(pack2x16float(safe.zw)),
-    );
-    let in_range = (color == color) & (abs(color) <= vec4<f32>(F16_MAX));
-    return select(color, rounded, in_range);
 }
 
 fn sample_source(x: i32, y: i32) -> vec4<f32> {
@@ -78,11 +64,8 @@ fn convolve(at: vec2<i32>, step: vec2<i32>) -> vec4<f32> {
     if (all(center - reach >= safe_bilinear_min()) && all(center + reach <= safe_bilinear_max())) {
         let inv_size = source_inv_size();
         var sum = textureLoad(source_image, base, 0) * kernel_weight(0u);
-        var distance = 1u;
-        loop {
-            if (distance + 1u > blur.radius) {
-                break;
-            }
+        let paired_end = blur.radius - (blur.radius & 1u);
+        for (var distance = 1u; distance < paired_end; distance += 2u) {
             let w0 = kernel_weight(distance);
             let w1 = kernel_weight(distance + 1u);
             let w = w0 + w1;
@@ -91,15 +74,14 @@ fn convolve(at: vec2<i32>, step: vec2<i32>) -> vec4<f32> {
             sum += (textureSampleLevel(source_image, source_sampler, (center + offset) * inv_size, 0.0)
                 + textureSampleLevel(source_image, source_sampler, (center - offset) * inv_size, 0.0))
                 * w;
-            distance += 2u;
         }
-        if (distance == blur.radius) {
-            let offset = step * i32(distance);
+        if ((blur.radius & 1u) == 1u) {
+            let offset = step * i32(blur.radius);
             sum += (textureLoad(source_image, base + offset, 0)
                 + textureLoad(source_image, base - offset, 0))
-                * kernel_weight(distance);
+                * kernel_weight(blur.radius);
         }
-        return round_f16(sum);
+        return finish_blur(sum);
     }
     var sum = sample_source(at.x, at.y) * kernel_weight(0u);
     for (var distance = 1u; distance <= blur.radius; distance++) {
@@ -109,7 +91,27 @@ fn convolve(at: vec2<i32>, step: vec2<i32>) -> vec4<f32> {
         sum += (sample_source(pos.x, pos.y) + sample_source(neg.x, neg.y))
             * kernel_weight(distance);
     }
-    return round_f16(sum);
+    return finish_blur(sum);
+}
+
+fn paired_tap(distance: u32) -> vec2<f32> {
+    let w0 = kernel_weight(distance);
+    if (distance + 1u <= blur.radius) {
+        let w1 = kernel_weight(distance + 1u);
+        let w = w0 + w1;
+        let delta = select(0.0, w1 / w, w > 0.0);
+        return vec2<f32>(f32(distance) + delta, w);
+    }
+    return vec2<f32>(f32(distance), w0);
+}
+
+fn convolve_row_exact(x: i32, y: i32) -> vec4<f32> {
+    var sum = sample_source(x, y) * kernel_weight(0u);
+    for (var distance = 1u; distance <= blur.radius; distance++) {
+        let d = i32(distance);
+        sum += (sample_source(x + d, y) + sample_source(x - d, y)) * kernel_weight(distance);
+    }
+    return sum;
 }
 
 @fragment
@@ -122,7 +124,7 @@ fn fs_downsample(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f3
         let inv_size = source_inv_size();
         let p0 = lo_xy * inv_size;
         let p1 = hi_xy * inv_size;
-        return round_f16(0.25 * (
+        return finish_blur(0.25 * (
             textureSampleLevel(source_image, source_sampler, vec2<f32>(p0.x, p0.y), 0.0)
                 + textureSampleLevel(source_image, source_sampler, vec2<f32>(p1.x, p0.y), 0.0)
                 + textureSampleLevel(source_image, source_sampler, vec2<f32>(p0.x, p1.y), 0.0)
@@ -139,7 +141,7 @@ fn fs_downsample(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f3
         }
         sum += row * wy.y;
     }
-    return round_f16(sum);
+    return finish_blur(sum);
 }
 
 @fragment
@@ -150,6 +152,52 @@ fn fs_convolve_rows(@builtin(position) position: vec4<f32>) -> @location(0) vec4
 @fragment
 fn fs_convolve_columns(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     return convolve(destination(position), vec2<i32>(0, 1));
+}
+
+@fragment
+fn fs_convolve_2d(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let at = destination(position);
+    let base = at + blur.source_offset;
+    let center = vec2<f32>(base) + vec2<f32>(0.5);
+    let reach = vec2<f32>(f32(blur.radius) + select(0.0, 1.0, (blur.radius & 1u) == 1u));
+    if (all(center - reach >= safe_bilinear_min()) && all(center + reach <= safe_bilinear_max())) {
+        let inv_size = source_inv_size();
+        let center_weight = kernel_weight(0u);
+        var sum = textureLoad(source_image, base, 0) * (center_weight * center_weight);
+        for (var distance_x = 1u; distance_x <= blur.radius; distance_x += 2u) {
+            let tap_x = paired_tap(distance_x);
+            let offset_x = vec2<f32>(tap_x.x, 0.0);
+            sum += (textureSampleLevel(source_image, source_sampler, (center + offset_x) * inv_size, 0.0)
+                + textureSampleLevel(source_image, source_sampler, (center - offset_x) * inv_size, 0.0))
+                * (tap_x.y * center_weight);
+        }
+        for (var distance_y = 1u; distance_y <= blur.radius; distance_y += 2u) {
+            let tap_y = paired_tap(distance_y);
+            let offset_y = vec2<f32>(0.0, tap_y.x);
+            var row = (textureSampleLevel(source_image, source_sampler, (center + offset_y) * inv_size, 0.0)
+                + textureSampleLevel(source_image, source_sampler, (center - offset_y) * inv_size, 0.0))
+                * center_weight;
+            for (var column_distance = 1u; column_distance <= blur.radius; column_distance += 2u) {
+                let tap_x = paired_tap(column_distance);
+                let offset_same = vec2<f32>(tap_x.x, tap_y.x);
+                let offset_flipped = vec2<f32>(tap_x.x, -tap_y.x);
+                row += (textureSampleLevel(source_image, source_sampler, (center + offset_same) * inv_size, 0.0)
+                    + textureSampleLevel(source_image, source_sampler, (center - offset_same) * inv_size, 0.0)
+                    + textureSampleLevel(source_image, source_sampler, (center + offset_flipped) * inv_size, 0.0)
+                    + textureSampleLevel(source_image, source_sampler, (center - offset_flipped) * inv_size, 0.0))
+                    * tap_x.y;
+            }
+            sum += row * tap_y.y;
+        }
+        return finish_blur(sum);
+    }
+    var sum = convolve_row_exact(at.x, at.y) * kernel_weight(0u);
+    for (var distance = 1u; distance <= blur.radius; distance++) {
+        let d = i32(distance);
+        sum += (convolve_row_exact(at.x, at.y + d) + convolve_row_exact(at.x, at.y - d))
+            * kernel_weight(distance);
+    }
+    return finish_blur(sum);
 }
 
 fn upsample_weight_after(index: i32) -> f32 {
@@ -163,12 +211,12 @@ fn fs_upsample(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32>
     let coord = (vec2<f32>(at) + vec2<f32>(0.5)) * 0.5 + vec2<f32>(blur.source_offset);
     if (all(coord >= safe_bilinear_min()) && all(coord <= safe_bilinear_max())) {
         let uv = coord * source_inv_size();
-        return round_f16(textureSampleLevel(source_image, source_sampler, uv, 0.0));
+        return finish_blur(textureSampleLevel(source_image, source_sampler, uv, 0.0));
     }
     let first = (at - vec2<i32>(1)) >> vec2<u32>(1u);
     let tx = upsample_weight_after(at.x);
     let ty = upsample_weight_after(at.y);
-    return round_f16(
+    return finish_blur(
         sample_source(first.x, first.y) * ((1.0 - tx) * (1.0 - ty))
             + sample_source(first.x + 1, first.y) * (tx * (1.0 - ty))
             + sample_source(first.x, first.y + 1) * ((1.0 - tx) * ty)

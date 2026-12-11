@@ -10,7 +10,7 @@ use lavashell_draw_shaders::records::{
     BlurConstants, DecodeConstants, DrawConstants, EncodeConstants, LevelConstants,
 };
 use lavashell_draw_shaders::{
-    BlendRoute, DualSource, FRAME_GROUP, ProgramBrushing, ShaderResource, TEXTURE_GROUP,
+    BlendRoute, BlurOutput, DualSource, FRAME_GROUP, ProgramBrushing, ShaderResource, TEXTURE_GROUP,
 };
 use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{
@@ -48,6 +48,13 @@ impl TargetFormat {
         match self {
             Self::Rgba16F => Self::Rgba16F,
             Self::Rgba8Srgb | Self::Bgra8Srgb => Self::Rgba8Srgb,
+        }
+    }
+
+    pub(crate) const fn blur_output(self) -> BlurOutput {
+        match self.blur_format() {
+            Self::Rgba16F => BlurOutput::Float16,
+            Self::Rgba8Srgb | Self::Bgra8Srgb => BlurOutput::Unorm8,
         }
     }
 

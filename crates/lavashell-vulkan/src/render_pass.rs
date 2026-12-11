@@ -184,7 +184,7 @@ impl RenderPass {
             vk::SubpassDependency::default()
                 .src_subpass(vk::SUBPASS_EXTERNAL)
                 .dst_subpass(0)
-                .src_stage_mask(vk::PipelineStageFlags::ALL_COMMANDS)
+                .src_stage_mask(drawn.stage)
                 .dst_stage_mask(output)
                 .src_access_mask(drawn.writes)
                 .dst_access_mask(drawn.any()),
@@ -192,7 +192,7 @@ impl RenderPass {
                 .src_subpass(0)
                 .dst_subpass(vk::SUBPASS_EXTERNAL)
                 .src_stage_mask(output)
-                .dst_stage_mask(vk::PipelineStageFlags::ALL_COMMANDS)
+                .dst_stage_mask(ended.stage)
                 .src_access_mask(drawn.writes)
                 .dst_access_mask(ended.any()),
         ];

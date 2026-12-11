@@ -25,7 +25,7 @@ pub use entry_point_module::{EntryPointModule, GlslEsSource};
 pub use error::DrawShaderError;
 pub use frame_tables::{FrameStorage, TEXEL_TABLE_WORDS_PER_TEXEL};
 pub use programs::{
-    BlurStep, Brushing, COPY_ENTRY, COVER_VERTEX_ENTRY, DECODE_ENTRY, ENCODE_ENTRY,
+    BlurOutput, BlurStep, Brushing, COPY_ENTRY, COVER_VERTEX_ENTRY, DECODE_ENTRY, ENCODE_ENTRY,
     ExternalBrushing, FILL_ENTRY, HALVE_LEVEL_ENTRY, PLACE_LEVEL_ENTRY, Program, ProgramBrushing,
     ShaderProgram, VS_INDEXED_ENTRY,
 };

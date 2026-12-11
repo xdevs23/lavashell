@@ -147,7 +147,11 @@ impl ScratchShelves {
 #[must_use]
 pub(crate) fn plan_blur_batch(jobs: &[&BlurJob], surface: [u32; 2]) -> Option<ScratchShelves> {
     let first = jobs.first()?;
-    if jobs.iter().any(|job| job.levels != first.levels) {
+    let first_convolve_2d = first.uses_convolve_2d();
+    if jobs
+        .iter()
+        .any(|job| job.levels != first.levels || job.uses_convolve_2d() != first_convolve_2d)
+    {
         return None;
     }
     let sizes: Vec<[u32; 2]> = jobs.iter().map(|job| job.scratch_size()).collect();
