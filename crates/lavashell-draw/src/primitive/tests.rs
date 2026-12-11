@@ -150,8 +150,115 @@ fn same_without_placement_ignores_leaf_offset_changes_and_detects_local_changes(
         return Err(DrawError::GeometryOverflow);
     };
     assert_ne!(first, scrolled);
-    assert!(first.same_without_placement(&scrolled));
-    assert!(!first.same_without_placement(&recolored));
+    assert!(first.same_without_placement_in(&first_shapes, &scrolled, &scrolled_shapes));
+    assert!(!first.same_without_placement_in(&first_shapes, &recolored, &scrolled_shapes));
+    Ok(())
+}
+
+#[test]
+fn same_without_placement_in_matches_across_shifted_shape_and_clip_indices() -> Result<(), DrawError>
+{
+    let rect = RoundedRect::new(
+        PixelRect::from_origin_size(0.0, 0.0, 20.0, 10.0)?,
+        crate::geometry::CornerRadii::uniform(4.0)?,
+    );
+    let clip_rect = RoundedRect::new(
+        PixelRect::from_origin_size(0.0, 0.0, 18.0, 8.0)?,
+        crate::geometry::CornerRadii::uniform(3.0)?,
+    );
+    let red = Paint::solid(WorkingColor::from_srgb_u8(220, 40, 40, 255));
+    let command = PrimitiveCommand::FillRoundedRect {
+        shape: rect,
+        paint: red,
+    };
+    let mut paths = PathCache::default();
+
+    let mut first_shapes = ShapeArena::default();
+    let filler = RoundedRectShape::new(rect, AffineTransform::IDENTITY)?;
+    let filler_id = first_shapes.push(filler);
+    let first_clip = first_shapes.clip_within(
+        None,
+        RoundedRectShape::new(clip_rect, AffineTransform::IDENTITY)?,
+    );
+    let first_scope = LoweringScope {
+        transform: AffineTransform::translation(10.0, 20.0)?,
+        ..LoweringScope::ROOT
+    }
+    .entering_leaf()?;
+    let first_scope = LoweringScope {
+        clip: first_clip,
+        ..first_scope
+    };
+    let first = PrimitiveOp::lower(&command, first_scope, &mut first_shapes, &mut paths)?
+        .ok_or(DrawError::GeometryOverflow)?;
+
+    let mut second_shapes = ShapeArena::default();
+    let second_clip = second_shapes.clip_within(
+        None,
+        RoundedRectShape::new(clip_rect, AffineTransform::IDENTITY)?,
+    );
+    let second_scope = LoweringScope {
+        transform: AffineTransform::translation(10.0, 84.0)?,
+        ..LoweringScope::ROOT
+    }
+    .entering_leaf()?;
+    let second_scope = LoweringScope {
+        clip: second_clip,
+        ..second_scope
+    };
+    let second = PrimitiveOp::lower(&command, second_scope, &mut second_shapes, &mut paths)?
+        .ok_or(DrawError::GeometryOverflow)?;
+
+    assert_ne!(filler_id, first_shapes.push(filler));
+    assert_ne!(first.shape(), second.shape());
+    assert_ne!(first.clip(), second.clip());
+    assert!(first.same_without_placement_in(&first_shapes, &second, &second_shapes));
+    Ok(())
+}
+
+#[test]
+fn rebasing_a_field_op_shifts_exact_member_ring_shape_ids() -> Result<(), DrawError> {
+    let rect = RoundedRect::new(
+        PixelRect::from_origin_size(0.0, 0.0, 20.0, 12.0)?,
+        crate::geometry::CornerRadii::uniform(4.0)?,
+    );
+    let field = Arc::new(crate::field::UnionField::new(
+        crate::field::FieldMember::Rounded(crate::field::RoundedBox::of(&rect)?),
+        Vec::new(),
+        crate::scalar::NonNegativeScalar::new(2.0)?,
+    )?);
+    let command = PrimitiveCommand::FillField {
+        field,
+        area: crate::field::FieldArea::INSIDE,
+        paint: Paint::solid(WorkingColor::from_srgb_u8(200, 120, 40, 255)),
+    };
+    let mut paths = PathCache::default();
+    let (local_arena, op) = crate::shape::LocalShapeArena::build(|shapes| {
+        PrimitiveOp::lower(&command, LoweringScope::ROOT, shapes, &mut paths)?
+            .ok_or(DrawError::GeometryOverflow)
+    })?;
+
+    let mut target_arena = ShapeArena::default();
+    let filler = RoundedRectShape::new(rect, AffineTransform::IDENTITY)?;
+    let first_filler = target_arena.push(filler);
+    let second_filler = target_arena.push(filler);
+    assert_ne!(first_filler, second_filler);
+    let (shape_base, outline_base) = target_arena.append(&local_arena);
+    let rebased = op.rebased(shape_base, outline_base, Placement::ROOT);
+
+    let PrimitiveShape::Field(shifted_field) = rebased.shape() else {
+        return Err(DrawError::GeometryOverflow);
+    };
+    let Some(crate::shape::ExactMemberArea::Rings(rings)) = shifted_field.members()[0].exact()
+    else {
+        return Err(DrawError::GeometryOverflow);
+    };
+    assert_ne!(rings.as_slice(), []);
+    let mut direct_arena = ShapeArena::default();
+    let direct = PrimitiveOp::lower(&command, LoweringScope::ROOT, &mut direct_arena, &mut paths)?
+        .ok_or(DrawError::GeometryOverflow)?;
+    assert_ne!(rebased.shape(), direct.shape());
+    assert!(rebased.same_without_placement_in(&target_arena, &direct, &direct_arena));
     Ok(())
 }
 

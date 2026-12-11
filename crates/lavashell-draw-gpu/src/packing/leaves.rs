@@ -12,6 +12,7 @@ use crate::frame_inputs::ExternalSamplingKey;
 use crate::instance_space::{InstanceSpace, LeafHeaderRecords, LeafKey, ResidentLeaf};
 use lavashell_draw::{
     ExecutionPlan, FramesInFlight, PixelRect, Placement, PlannedLeaf, PrimitiveOp, PrimitiveShape,
+    ShapeArena,
 };
 use lavashell_draw_shaders::records::{BLOCK_WORDS, PlacementRecord, Words, words_of};
 use std::ops::Range;
@@ -54,6 +55,8 @@ pub(super) struct PlacedLeaf<Sampling> {
 pub(crate) struct PackedLeaf<Sampling> {
     working_space: WorkingSpace,
     ops: Vec<PrimitiveOp>,
+    shapes: ShapeArena,
+    path_mask_support: Vec<PathMaskClipSupport>,
     inputs: Vec<LeafInput<Sampling>>,
     pieces: Vec<Vec<OpPiece<Sampling>>>,
     range: RangePack,
@@ -132,10 +135,24 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 }
             };
             let header = LeafHeader::try_from_slice(&self.data.leaf_range.header)?;
+            let path_mask_support = (ops.iter())
+                .map(|op| self.op_path_mask_support(op))
+                .collect::<Result<Vec<_>, _>>()?;
+            let inputs = std::mem::take(&mut self.inputs)
+                .into_iter()
+                .filter(|input| {
+                    !matches!(
+                        input,
+                        LeafInput::Shape { .. } | LeafInput::OutlineClips { .. }
+                    )
+                })
+                .collect();
             let packed = PackedLeaf {
                 working_space: self.working_space,
                 ops: ops.to_vec(),
-                inputs: std::mem::take(&mut self.inputs),
+                shapes: plan.shapes().snapshot(leaf.shapes(), leaf.outline_clips()),
+                path_mask_support,
+                inputs,
                 pieces,
                 range: std::mem::take(&mut self.data.leaf_range),
             };
@@ -149,6 +166,16 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         }
         space.return_leaf_keys(keys);
         Ok(())
+    }
+
+    fn op_path_mask_support(&self, op: &PrimitiveOp) -> Result<PathMaskClipSupport, GpuDrawError> {
+        if !matches!(op.shape(), PrimitiveShape::Path(_)) {
+            return Ok(PathMaskClipSupport::Allowed);
+        }
+        let Some(quad) = op.visible_local_bounds().map(PixelRect::covered_pixels) else {
+            return Ok(PathMaskClipSupport::Allowed);
+        };
+        self.placement_clip_path_mask_support(op.placement(), quad)
     }
 
     fn match_reused_header(
@@ -166,7 +193,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let has_body_placements = packed.range.placement_at.len() > old_header.len();
         let mut mapped = [None; HEADER_RECORDS];
         for (op_index, (old_op, new_op)) in packed.ops.iter().zip(ops).enumerate() {
-            if !old_op.same_without_placement(new_op) {
+            if !old_op.same_without_placement_in(&packed.shapes, new_op, self.shapes) {
                 return Ok(None);
             }
             for piece in &packed.pieces[op_index] {
@@ -197,8 +224,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 if (used_mask && !clip_allows_mask)
                     || (!used_mask
                         && clip_allows_mask
-                        && self.placement_clip_path_mask_support(old_op.placement(), quad)?
-                            != PathMaskClipSupport::Allowed)
+                        && packed.path_mask_support[op_index] != PathMaskClipSupport::Allowed)
                 {
                     return Ok(None);
                 }
@@ -209,7 +235,11 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                     Some(existing) if existing == new_op.placement() => {}
                     Some(_) => return Ok(None),
                 }
-            } else if has_body_placements && old_op.placement() != new_op.placement() {
+            } else if has_body_placements
+                && (old_op.placement().offset() != new_op.placement().offset()
+                    || old_op.placement().clip().is_some()
+                    || new_op.placement().clip().is_some())
+            {
                 return Ok(None);
             }
         }
@@ -217,8 +247,11 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             return Ok(None);
         }
         let mut placements = [Placement::ROOT; HEADER_RECORDS];
-        for (slot, &old_placement) in old_header.iter().enumerate() {
-            placements[slot] = mapped[slot].unwrap_or(old_placement);
+        for (slot, mapped_placement) in mapped.iter().take(old_header.len()).enumerate() {
+            let Some(placement) = *mapped_placement else {
+                return Ok(None);
+            };
+            placements[slot] = placement;
         }
         Ok(Some(LeafHeader {
             placements,

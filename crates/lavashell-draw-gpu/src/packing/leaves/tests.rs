@@ -3,8 +3,8 @@ use super::*;
 use crate::error::GpuDrawError;
 use crate::packing::test_support::{NoExternalImages, SurfacePacker};
 use lavashell_draw::{
-    AffineTransform, DrawError, FramePlanner, FrameSession, OutputHeadroom, Paint, PixelExtent,
-    PixelRect, RetainedLeaf, RoundedRect, WorkingColor,
+    AffineTransform, CornerRadii, DrawError, FramePlanner, FrameSession, OutputHeadroom, Paint,
+    PixelExtent, PixelRect, RetainedLeaf, RoundedRect, WorkingColor,
 };
 use lavashell_draw_shaders::records::PlacementRecord;
 use lavashell_test_draw_gpu::StandInSampling;
@@ -146,5 +146,226 @@ fn uncommitted_scroll_and_eviction_roll_back_cleanly_on_the_next_frame()
         &resident_packed(&packer, &first)?
     ));
     assert_eq!(packer.frame.space_writes, Vec::new());
+    Ok(())
+}
+
+fn clipped_card_leaf() -> Result<RetainedLeaf, DrawError> {
+    let outer = RoundedRect::new(
+        PixelRect::from_origin_size(0.0, 0.0, 40.0, 20.0)?,
+        CornerRadii::uniform(6.0)?,
+    );
+    let inner_clip = RoundedRect::new(
+        PixelRect::from_origin_size(2.0, 2.0, 36.0, 16.0)?,
+        CornerRadii::uniform(4.0)?,
+    );
+    let badge = RoundedRect::new(
+        PixelRect::from_origin_size(6.0, 4.0, 20.0, 10.0)?,
+        CornerRadii::uniform(4.0)?,
+    );
+    let card_paint = Paint::solid(WorkingColor::from_srgb_u8(180, 70, 90, 255));
+    let badge_paint = Paint::solid(WorkingColor::from_srgb_u8(60, 120, 220, 255));
+    RetainedLeaf::record(|leaf| {
+        leaf.fill_rounded_rect(outer, card_paint);
+        leaf.clipped(inner_clip, |clipped| {
+            clipped.fill_rounded_rect(badge, badge_paint);
+        });
+    })
+}
+
+#[test]
+fn scrolling_past_earlier_culled_leaves_reuses_remaining_leaf_bodies_despite_shape_id_shifts()
+-> Result<(), LeafPackTestFailure> {
+    let top = clipped_card_leaf()?;
+    let bottom = clipped_card_leaf()?;
+    let mut packer = SurfacePacker::new(SIDE)?;
+    let mut planner = FramePlanner::default();
+    let mut session = FrameSession::default();
+    let extent = PixelExtent::new(SIDE, SIDE)?;
+
+    let pack_scene = |packer: &mut SurfacePacker,
+                      planner: &mut FramePlanner,
+                      session: &mut FrameSession,
+                      scroll_y: f64|
+     -> Result<(), LeafPackTestFailure> {
+        let top_shift = AffineTransform::translation(8.0, 10.0 + scroll_y)?;
+        let bottom_shift = AffineTransform::translation(8.0, 70.0 + scroll_y)?;
+        let mut draft = session.begin(extent);
+        draft.draw(|frame| {
+            frame.transformed(top_shift, |placed| placed.place_retained(&top));
+            frame.transformed(bottom_shift, |placed| placed.place_retained(&bottom));
+        });
+        let plan = planner.plan(draft.finish_borrowed())?;
+        packer.pack_plan(&plan, &NoExternalImages, OutputHeadroom::Unbounded, true)?;
+        Ok(())
+    };
+
+    pack_scene(&mut packer, &mut planner, &mut session, 0.0)?;
+    let initial_bottom = resident_packed(&packer, &bottom)?;
+
+    pack_scene(&mut packer, &mut planner, &mut session, -40.0)?;
+    let scrolled_bottom = resident_packed(&packer, &bottom)?;
+    assert!(Arc::ptr_eq(&initial_bottom, &scrolled_bottom));
+    assert_eq!(packer.frame.space_writes.len(), 1);
+    assert_eq!(
+        usize::try_from(packer.frame.space_writes[0].size.get())?,
+        size_of::<PlacementRecord>()
+    );
+
+    pack_scene(&mut packer, &mut planner, &mut session, -2.0)?;
+    let returned_bottom = resident_packed(&packer, &bottom)?;
+    assert!(Arc::ptr_eq(&initial_bottom, &returned_bottom));
+    Ok(())
+}
+
+#[test]
+fn pixel_snapped_fractional_density_scroll_reuses_packed_body_with_header_only_write()
+-> Result<(), LeafPackTestFailure> {
+    let leaf = clipped_card_leaf()?;
+    let mut packer = SurfacePacker::new(SIDE)?;
+    let mut planner = FramePlanner::default();
+    let mut session = FrameSession::default();
+    let extent = PixelExtent::new(SIDE, SIDE)?;
+    let density = 3.5;
+    let scale = AffineTransform::scale(density, density)?;
+
+    let pack_at_logical_scroll = |packer: &mut SurfacePacker,
+                                  planner: &mut FramePlanner,
+                                  session: &mut FrameSession,
+                                  base_dp: f64,
+                                  scroll_dp: f64|
+     -> Result<(), LeafPackTestFailure> {
+        let snapped_dp = (scroll_dp * density).round() / density;
+        let scroll = AffineTransform::translation(0.0, snapped_dp)?;
+        let card_pos = AffineTransform::translation(4.0, base_dp)?;
+        let mut draft = session.begin(extent);
+        draft.draw(|frame| {
+            frame.transformed(scale, |scaled| {
+                scaled.transformed(scroll, |scrolled| {
+                    scrolled.transformed(card_pos, |placed| placed.place_retained(&leaf));
+                });
+            });
+        });
+        let plan = planner.plan(draft.finish_borrowed())?;
+        packer.pack_plan(&plan, &NoExternalImages, OutputHeadroom::Unbounded, true)?;
+        Ok(())
+    };
+
+    let base_dp = 1173.0;
+    pack_at_logical_scroll(&mut packer, &mut planner, &mut session, base_dp, -1169.43)?;
+    let initial = resident_packed(&packer, &leaf)?;
+
+    for logical_scroll in [-1167.29, -1163.81, -1158.14] {
+        pack_at_logical_scroll(
+            &mut packer,
+            &mut planner,
+            &mut session,
+            base_dp,
+            logical_scroll,
+        )?;
+        assert!(Arc::ptr_eq(&initial, &resident_packed(&packer, &leaf)?));
+        assert_eq!(packer.frame.space_writes.len(), 1);
+        assert_eq!(
+            usize::try_from(packer.frame.space_writes[0].size.get())?,
+            size_of::<PlacementRecord>()
+        );
+    }
+    Ok(())
+}
+
+fn clone_packed_with_range(
+    source: &PackedLeaf<StandInSampling>,
+    range: RangePack,
+) -> Arc<PackedLeaf<StandInSampling>> {
+    Arc::new(PackedLeaf {
+        working_space: source.working_space,
+        ops: source.ops.clone(),
+        shapes: source.shapes.clone(),
+        path_mask_support: source.path_mask_support.clone(),
+        inputs: source.inputs.clone(),
+        pieces: source.pieces.clone(),
+        range,
+    })
+}
+
+#[test]
+fn body_placement_leaf_with_clip_repacks_instead_of_reusing_stale_body_records()
+-> Result<(), LeafPackTestFailure> {
+    let leaf = card_leaf()?;
+    let clip = RoundedRect::new(
+        PixelRect::from_origin_size(0.0, 0.0, 100.0, 100.0)?,
+        CornerRadii::uniform(8.0)?,
+    );
+    let mut packer = SurfacePacker::new(SIDE)?;
+    pack_leaf_at(&mut packer, &leaf, [10.0, 12.0], Some(clip), true)?;
+    let key = LeafKey {
+        id: leaf.id().clone(),
+        occurrence: 0,
+    };
+    let (blocks, header, body_written_in, initial) = {
+        let resident = packer
+            .space
+            .leaf(&key)
+            .ok_or(LeafPackTestFailure::MissingResidentLeaf)?;
+        (
+            resident.blocks.clone(),
+            resident.header,
+            resident.body_written_in(),
+            Arc::clone(&resident.packed),
+        )
+    };
+    let mut range = RangePack::default();
+    range
+        .placement_at
+        .extend([(initial.ops[0].placement(), 0_u32)]);
+    let body_placed = clone_packed_with_range(&initial, range);
+    packer.space.hold_leaf(
+        key,
+        ResidentLeaf::with_body(blocks, header, Arc::clone(&body_placed), body_written_in),
+    );
+
+    pack_leaf_at(&mut packer, &leaf, [10.0, 12.0], Some(clip), true)?;
+    assert!(!Arc::ptr_eq(
+        &body_placed,
+        &resident_packed(&packer, &leaf)?
+    ));
+    Ok(())
+}
+
+#[test]
+fn unmapped_header_slot_prevents_leaf_reuse() -> Result<(), LeafPackTestFailure> {
+    let leaf = card_leaf()?;
+    let mut packer = SurfacePacker::new(SIDE)?;
+    pack_leaf_at(&mut packer, &leaf, [10.0, 12.0], None, true)?;
+    let key = LeafKey {
+        id: leaf.id().clone(),
+        occurrence: 0,
+    };
+    let (blocks, header, body_written_in, initial) = {
+        let resident = packer
+            .space
+            .leaf(&key)
+            .ok_or(LeafPackTestFailure::MissingResidentLeaf)?;
+        (
+            resident.blocks.clone(),
+            resident.header,
+            resident.body_written_in(),
+            Arc::clone(&resident.packed),
+        )
+    };
+    let mut range = RangePack::default();
+    let op_placement = initial.ops[0].placement();
+    range.header.push(op_placement);
+    range.header.push(Placement::ROOT);
+    range
+        .placement_at
+        .extend([(op_placement, 0_u32), (Placement::ROOT, 1_u32)]);
+    let unmapped = clone_packed_with_range(&initial, range);
+    packer.space.hold_leaf(
+        key,
+        ResidentLeaf::with_body(blocks, header, Arc::clone(&unmapped), body_written_in),
+    );
+
+    pack_leaf_at(&mut packer, &leaf, [10.0, 24.0], None, true)?;
+    assert!(!Arc::ptr_eq(&unmapped, &resident_packed(&packer, &leaf)?));
     Ok(())
 }

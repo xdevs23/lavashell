@@ -45,7 +45,9 @@ pub(crate) use presence::Stretch;
 pub use presence::{Presence, PresenceMap, PresenceParts, ScaleOrigin};
 pub use rebuild::RebuildError;
 pub use scope::{GroupScope, SharedScope};
-pub use slot::{Clamp, Group, GroupValues, Slot, SlotMotion, SlotValue, TransformMotion};
+pub use slot::{
+    Clamp, Group, GroupValues, Slot, SlotMotion, SlotValue, TransformMotion, TranslationAlignment,
+};
 pub use snapshot::SceneSnapshot;
 
 use crate::geometry::Rect;

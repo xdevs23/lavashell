@@ -10,11 +10,13 @@ use crate::paint::StreamFrames;
 use crate::shader_fills::ShaderFills;
 use crate::source_filters::SourceFilters;
 use crate::text::TextPainting;
+use lavashell_core::geometry::Point;
 use lavashell_core::scene::Affine;
 use lavashell_core::scene::tree::{
     GroupScope, GroupValues, LeafContent, NamespaceId, NodeKey, PaintVisitor, PlacedLeaf, Presented,
 };
 use lavashell_core::surface::SurfaceId;
+use lavashell_core::units::Dp;
 use lavashell_draw::{AffineTransform, LeafDraft, RetainedLeaf};
 
 pub(crate) enum Planned<'a> {
@@ -139,6 +141,7 @@ struct GroupFrame<'a> {
 
 struct Walk<'p, 'a> {
     recorder: LeafRecorder<'p>,
+    tree: Presented<'a>,
     dp_to_output: Affine,
     cache: SurfacePacketCache<'p>,
     frame: GroupFrame<'a>,
@@ -152,6 +155,7 @@ pub(crate) fn plan<'a>(
 ) -> Vec<Planned<'a>> {
     let mut walk = Walk {
         recorder,
+        tree,
         dp_to_output,
         cache: cache.surface(recorder.surface),
         frame: GroupFrame {
@@ -163,7 +167,7 @@ pub(crate) fn plan<'a>(
     let Walk {
         frame, mut cache, ..
     } = walk;
-    cache.retain_shown();
+    cache.retain_live(|key| tree.contains_node(key));
     frame.steps
 }
 
@@ -192,7 +196,6 @@ impl<'a> Walk<'_, 'a> {
             Ok(retained) => retained,
             Err(failure) => {
                 (self.recorder.failures).record_caused(DrawFailure::of(&failure), &failure);
-                self.cache.mark_shown(key);
                 return None;
             }
         };
@@ -209,9 +212,13 @@ impl<'a> Walk<'_, 'a> {
 impl<'a> PaintVisitor<'a> for Walk<'_, 'a> {
     type Saved = GroupFrame<'a>;
 
-    fn group(&mut self, _: NodeKey, values: GroupValues, world: Affine) -> GroupFrame<'a> {
+    fn group(&mut self, key: NodeKey, mut values: GroupValues, world: Affine) -> GroupFrame<'a> {
+        let output = self.dp_to_output.then(world);
+        if self.tree.snaps_group_translation(key) {
+            values.transform = snap_translation_to_pixels(values.transform, output);
+        }
         let placement = LeafPlacement {
-            pixels_per_dp: self.dp_to_output.then(world).stretch(),
+            pixels_per_dp: output.stretch(),
         };
         self.open(Some((values, placement)))
     }
@@ -224,7 +231,6 @@ impl<'a> PaintVisitor<'a> for Walk<'_, 'a> {
         let world = self.dp_to_output.then(leaf.world);
         match bridge::transform_mapping(world) {
             Ok(TransformMapping::Collapsed) => {
-                self.cache.mark_shown(leaf.key);
                 return;
             }
             Ok(TransformMapping::Shown(_)) => {}
@@ -234,7 +240,6 @@ impl<'a> PaintVisitor<'a> for Walk<'_, 'a> {
             pixels_per_dp: world.stretch(),
         };
         if !cacheable(leaf.content) {
-            self.cache.mark_shown(leaf.key);
             self.cache.stats.uncached_leaves += 1;
             self.frame.steps.push(Planned::Recorded {
                 content: leaf.content,
@@ -292,6 +297,26 @@ impl<'a> PaintVisitor<'a> for Walk<'_, 'a> {
     }
 }
 
+fn snap_translation_to_pixels(transform: Affine, output: Affine) -> Affine {
+    let unit = 1.0_f64.to_bits();
+    let is_pure_translation = transform.xx.to_bits() == unit
+        && transform.xy == 0.0
+        && transform.yx == 0.0
+        && transform.yy.to_bits() == unit;
+    let is_axis_aligned_output =
+        output.xy == 0.0 && output.yx == 0.0 && output.xx != 0.0 && output.yy != 0.0;
+    if !is_pure_translation || !is_axis_aligned_output {
+        return transform;
+    }
+    let tx = (transform.translation.x.get() * output.xx).round() / output.xx;
+    let ty = (transform.translation.y.get() * output.yy).round() / output.yy;
+    if tx.is_finite() && ty.is_finite() {
+        Affine::translate(Point::new(Dp::new(tx), Dp::new(ty)))
+    } else {
+        transform
+    }
+}
+
 fn cacheable(content: LeafContent<'_>) -> bool {
     match content {
         LeafContent::Packet(packet) => packet.footprint().cacheable,
@@ -299,3 +324,6 @@ fn cacheable(content: LeafContent<'_>) -> bool {
         LeafContent::Stream(_) => false,
     }
 }
+
+#[cfg(test)]
+mod tests;

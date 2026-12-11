@@ -99,7 +99,6 @@ struct CachedLeaf {
     content: CachedContent,
     recorded_scale: RecordedScale,
     leaf: RetainedLeaf,
-    shown: bool,
 }
 
 pub(crate) struct PacketCache {
@@ -130,7 +129,6 @@ impl SurfacePacketCache<'_> {
         });
         if let Some(cached) = cached {
             cached.content.update_from(wanted);
-            cached.shown = true;
             self.stats.cache_hits += 1;
             Some(cached.leaf.clone())
         } else {
@@ -153,20 +151,12 @@ impl SurfacePacketCache<'_> {
             content: CachedContent::from_key(content),
             recorded_scale,
             leaf,
-            shown: true,
         };
-        let _replaced_cached_leaf = self.leaves.insert(key, cached);
+        drop(self.leaves.insert(key, cached));
     }
 
-    pub fn mark_shown(&mut self, key: NodeKey) {
-        if let Some(cached) = self.leaves.get_mut(&key) {
-            cached.shown = true;
-        }
-    }
-
-    pub fn retain_shown(&mut self) {
-        self.leaves
-            .retain(|_, cached| std::mem::take(&mut cached.shown));
+    pub fn retain_live(&mut self, mut is_live: impl FnMut(NodeKey) -> bool) {
+        self.leaves.retain(|&key, _| is_live(key));
     }
 }
 
@@ -390,6 +380,90 @@ mod tests {
                 .is_none()
         );
         assert_eq!((cache.stats.cache_misses, cache.stats.cache_hits), (3, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn retain_live_keeps_nodes_in_scene_tree_and_evicts_removed_nodes() -> Result<(), TestError> {
+        let packet = Packet::new(Arc::from([DrawCommand::Fill {
+            shape: Rect::new(Dp::ZERO, Dp::ZERO, Dp::new(8.0), Dp::new(8.0)).into(),
+            brush: Color::WHITE.into(),
+        }]))?;
+        let retained = RetainedLeaf::record(|_| {})?;
+        let surface = lavashell_test_fixtures::issued_surface_id(7)?;
+        let placement = LeafPlacement { pixels_per_dp: 1.0 };
+        let mut tree = SceneTree::default();
+        let kept_id = SceneNodeId(1);
+        let removed_id = SceneNodeId(2);
+        let kept_key = NodeKey::new(SceneTree::ROOT, kept_id);
+        let removed_key = NodeKey::new(SceneTree::ROOT, removed_id);
+        tree.apply_change(
+            SceneTree::ROOT,
+            lavashell_core::scene::tree::Change::Insert {
+                id: kept_id,
+                parent: None,
+                index: 0,
+                node: lavashell_core::scene::tree::Node::Leaf(
+                    lavashell_core::scene::tree::Content::Packet(packet.clone()),
+                ),
+            },
+        )?;
+        tree.apply_change(
+            SceneTree::ROOT,
+            lavashell_core::scene::tree::Change::Insert {
+                id: removed_id,
+                parent: None,
+                index: 1,
+                node: lavashell_core::scene::tree::Node::Leaf(
+                    lavashell_core::scene::tree::Content::Packet(packet.clone()),
+                ),
+            },
+        )?;
+
+        let mut cache = PacketCache::new();
+        cache.surface(surface).keep(
+            kept_key,
+            CacheKey::WholeLeaf(packet.generation()),
+            RecordedScale::Any,
+            retained.clone(),
+        );
+        cache.surface(surface).keep(
+            removed_key,
+            CacheKey::WholeLeaf(packet.generation()),
+            RecordedScale::Any,
+            retained,
+        );
+
+        tree.apply_change(
+            SceneTree::ROOT,
+            lavashell_core::scene::tree::Change::Remove { id: removed_id },
+        )?;
+        let snapshot = tree.snapshot();
+        let presented = snapshot.at(std::time::Duration::ZERO);
+        cache
+            .surface(surface)
+            .retain_live(|key| presented.contains_node(key));
+
+        assert!(
+            cache
+                .surface(surface)
+                .leaf(
+                    kept_key,
+                    &CacheKey::WholeLeaf(packet.generation()),
+                    placement
+                )
+                .is_some()
+        );
+        assert!(
+            cache
+                .surface(surface)
+                .leaf(
+                    removed_key,
+                    &CacheKey::WholeLeaf(packet.generation()),
+                    placement,
+                )
+                .is_none()
+        );
         Ok(())
     }
 }

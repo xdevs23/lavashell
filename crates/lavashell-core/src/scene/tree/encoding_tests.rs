@@ -56,6 +56,7 @@ fn changes_read_back_one_at_a_time_as_the_same_changes() -> TestResult {
             }
             .into(),
         ),
+        translation_alignment: TranslationAlignment::Pixel,
     };
     let leaf = fill(square());
     let changes = [
@@ -82,6 +83,10 @@ fn changes_read_back_one_at_a_time_as_the_same_changes() -> TestResult {
         Change::SetSlot {
             id: SceneNodeId(1),
             slot: SlotChange::Scope(group.scope.clone()),
+        },
+        Change::SetSlot {
+            id: SceneNodeId(1),
+            slot: SlotChange::TranslationAlignment(group.translation_alignment),
         },
     ];
     let mut tree = SceneTree::default();

@@ -427,6 +427,7 @@ wire_enums! {
         1 => Opacity,
         2 => Clip,
         3 => Scope,
+        4 => TranslationAlignment,
     }
     "SurfaceAccess" for crate::SurfaceAccess {
         0 => Cpu,
@@ -505,6 +506,10 @@ wire_enums! {
         1 => Clamp,
         2 => Presence,
         3 => Rotate,
+    }
+    "TranslationAlignment" for lavashell_core::scene::tree::TranslationAlignment {
+        0 => Exact,
+        1 => Pixel,
     }
     "UnionMember" for lavashell_core::shape::UnionMember {
         0 => Rounded,

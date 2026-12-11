@@ -3,7 +3,7 @@ use super::Playback;
 use super::group::{OpenGroup, Unwind};
 use crate::geometry::{Axis, Point, Rect};
 use crate::reactive::untracked;
-use crate::scene::tree::{Clamp, Slot};
+use crate::scene::tree::{Clamp, Slot, TranslationAlignment};
 use crate::scene::{Affine, Transform};
 use crate::scroll::ScrollState;
 use crate::shape::{Corners, Radius};
@@ -103,7 +103,13 @@ impl View {
         outer: Transform,
     ) -> OpenGroup {
         match scrolled.slot {
-            ScrolledSlot::Painted(slot) => self.open_group(group, slot, Slot::Value(1.0), outer),
+            ScrolledSlot::Painted(slot) => self.open_aligned_group(
+                group,
+                slot,
+                Slot::Value(1.0),
+                TranslationAlignment::Pixel,
+                outer,
+            ),
             ScrolledSlot::Follows(follower) => self.open_follower(follower, outer),
         }
     }

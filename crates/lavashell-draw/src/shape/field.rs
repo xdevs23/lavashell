@@ -167,6 +167,15 @@ impl ExactMemberArea {
             Self::Polygon(_) => true,
         }
     }
+
+    fn shifted(&self, shape_base: usize) -> Self {
+        match self {
+            Self::Rings(rings) => {
+                Self::Rings(rings.iter().map(|id| id.shifted(shape_base)).collect())
+            }
+            Self::Polygon(path) => Self::Polygon(path.clone()),
+        }
+    }
 }
 
 impl LoweredMember {
@@ -182,6 +191,13 @@ impl LoweredMember {
             reach: ReachBox::around(reached)?,
             exact: ExactMemberArea::of(member, area, transform, shapes)?,
         })
+    }
+
+    fn shifted(&self, shape_base: usize) -> Self {
+        Self {
+            reach: self.reach,
+            exact: self.exact.as_ref().map(|exact| exact.shifted(shape_base)),
+        }
     }
 
     #[must_use]
@@ -255,6 +271,21 @@ impl FieldShape {
     #[must_use]
     pub const fn bounds(&self) -> PixelRect {
         self.bounds
+    }
+
+    pub(crate) fn shifted(&self, shape_base: usize) -> Self {
+        Self {
+            field: Arc::clone(&self.field),
+            area: self.area,
+            local_from_device: self.local_from_device,
+            members: self
+                .members
+                .iter()
+                .map(|member| member.shifted(shape_base))
+                .collect(),
+            reached: self.reached,
+            bounds: self.bounds,
+        }
     }
 
     pub(crate) fn resolution_at(&self, pixel: [f64; 2]) -> FieldResolution {

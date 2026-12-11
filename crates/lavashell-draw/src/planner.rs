@@ -19,6 +19,7 @@ use std::ops::Range;
 mod backdrop_batch;
 mod damage;
 mod discarded;
+mod leaf_cache;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WorkingTargetId(usize);
@@ -141,6 +142,8 @@ pub struct PlannedLeaf {
     id: LeafId,
     ops: Range<usize>,
     placement: Placement,
+    shapes: Range<usize>,
+    outline_clips: Range<usize>,
 }
 
 impl PlannedLeaf {
@@ -157,6 +160,16 @@ impl PlannedLeaf {
     #[must_use]
     pub const fn placement(&self) -> Placement {
         self.placement
+    }
+
+    #[must_use]
+    pub fn shapes(&self) -> Range<usize> {
+        self.shapes.clone()
+    }
+
+    #[must_use]
+    pub fn outline_clips(&self) -> Range<usize> {
+        self.outline_clips.clone()
     }
 }
 
@@ -475,6 +488,7 @@ pub struct PlanningScratch {
     lowered_children: Vec<PrimitiveOp>,
     child_pixels: Vec<PixelRect>,
     blurs: BlurPlanCache,
+    leaves: leaf_cache::LeafLoweringCache,
 }
 
 impl PlanningScratch {
@@ -491,6 +505,7 @@ impl PlanningScratch {
         }
         paths.forget_unused();
         self.blurs.forget_unused();
+        self.leaves.forget_unused();
         planned
     }
 
@@ -513,6 +528,7 @@ impl PlanningScratch {
             child_pixels: &mut self.child_pixels,
             paths,
             blurs: &mut self.blurs,
+            leaves: &mut self.leaves,
         };
         let mut root = OpenPass {
             target: WorkingTargetId::ROOT,
@@ -562,6 +578,7 @@ struct Planning<'run> {
     child_pixels: &'run mut Vec<PixelRect>,
     paths: &'run mut PathCache,
     blurs: &'run mut BlurPlanCache,
+    leaves: &'run mut leaf_cache::LeafLoweringCache,
 }
 
 impl Planning<'_> {
@@ -598,7 +615,7 @@ impl Planning<'_> {
                 if let Some(op) =
                     PrimitiveOp::lower(primitive, scope, &mut self.plan.shapes, self.paths)?
                 {
-                    self.push_op(op, pass);
+                    self.plan.push_op(op, pass);
                 }
                 Ok(())
             }
@@ -654,13 +671,22 @@ impl Planning<'_> {
             .is_some_and(|visible| area.meets(visible))
         {
             let first = self.plan.ops.len();
+            let first_shape = self.plan.shapes.shape_count();
+            let first_outline = self.plan.shapes.outline_clip_count();
             let inside = scope.entering_leaf()?;
-            self.emit(leaf.commands(), inside, pass)?;
+            if scope.leaf.is_none() && leaf_cache::is_cacheable_leaf(leaf.commands()) {
+                self.leaves
+                    .emit_cached(leaf, inside, self.paths, self.plan, pass)?;
+            } else {
+                self.emit(leaf.commands(), inside, pass)?;
+            }
             if scope.leaf.is_none() {
                 self.plan.leaves.push(PlannedLeaf {
                     id: leaf.id().clone(),
                     ops: first..self.plan.ops.len(),
                     placement: inside.placement(),
+                    shapes: first_shape..self.plan.shapes.shape_count(),
+                    outline_clips: first_outline..self.plan.shapes.outline_clip_count(),
                 });
             }
             Ok(())
@@ -882,37 +908,9 @@ impl Planning<'_> {
     ) {
         let mut lowered = std::mem::take(self.lowered_children);
         for op in lowered.drain(..) {
-            self.push_op(placed(op), pass);
+            self.plan.push_op(placed(op), pass);
         }
         *self.lowered_children = lowered;
-    }
-
-    fn push_op(&mut self, op: PrimitiveOp, pass: &OpenPass) {
-        let Some(bounds) = (op.visible_bounds()).and_then(|bounds| bounds.intersect(pass.scissor))
-        else {
-            self.plan.culled_count += 1;
-            return;
-        };
-        let blend = op.blend();
-        self.plan.ops.push(op);
-        let end = self.plan.ops.len();
-        let batches_in_pass = self.plan.batches.len() - pass.first_batch;
-        match self.plan.batches.last_mut() {
-            Some(last)
-                if batches_in_pass > 0
-                    && last.blend == blend
-                    && (blend.coverage_folds_into_source()
-                        || !last.bounds.shares_a_pixel_with(bounds)) =>
-            {
-                last.bounds = last.bounds.union(bounds);
-                last.ops.end = end;
-            }
-            _ => self.plan.batches.push(PlannedBatch {
-                blend,
-                bounds,
-                ops: end - 1..end,
-            }),
-        }
     }
 
     fn close(&mut self, pass: &mut OpenPass) -> Result<(), DrawError> {
@@ -975,6 +973,36 @@ impl Planning<'_> {
             scissor: pass.scissor,
             batches,
         }));
+    }
+}
+
+impl ExecutionPlan {
+    fn push_op(&mut self, op: PrimitiveOp, pass: &OpenPass) {
+        let Some(bounds) = (op.visible_bounds()).and_then(|bounds| bounds.intersect(pass.scissor))
+        else {
+            self.culled_count += 1;
+            return;
+        };
+        let blend = op.blend();
+        self.ops.push(op);
+        let end = self.ops.len();
+        let batches_in_pass = self.batches.len() - pass.first_batch;
+        match self.batches.last_mut() {
+            Some(last)
+                if batches_in_pass > 0
+                    && last.blend == blend
+                    && (blend.coverage_folds_into_source()
+                        || !last.bounds.shares_a_pixel_with(bounds)) =>
+            {
+                last.bounds = last.bounds.union(bounds);
+                last.ops.end = end;
+            }
+            _ => self.batches.push(PlannedBatch {
+                blend,
+                bounds,
+                ops: end - 1..end,
+            }),
+        }
     }
 }
 

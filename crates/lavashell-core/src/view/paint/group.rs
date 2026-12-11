@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::animation::{Animatable, Animation, Playing};
-use crate::scene::tree::{Group, Slot, SlotValue};
+use crate::scene::tree::{Group, Slot, SlotValue, TranslationAlignment};
 use crate::scene::{Affine, DrawCommand, Transform};
 use crate::view::View;
 use crate::view::moving::GroupMotion;
@@ -90,8 +90,19 @@ impl View {
         opacity: Slot<f64>,
         outer: Transform,
     ) -> OpenGroup {
+        self.open_aligned_group(id, transform, opacity, TranslationAlignment::Exact, outer)
+    }
+
+    pub(in crate::view) fn open_aligned_group(
+        &mut self,
+        id: GroupId,
+        transform: Slot<Affine>,
+        opacity: Slot<f64>,
+        translation_alignment: TranslationAlignment,
+        outer: Transform,
+    ) -> OpenGroup {
         let opened = (self.routing.moving).open(id, outer, &transform, self.motion.now());
-        self.push_group(id, transform, opacity, opened)
+        self.push_group(id, transform, opacity, translation_alignment, opened)
     }
 
     pub(in crate::view) fn open_unapplied_group(
@@ -102,7 +113,7 @@ impl View {
         outer: Transform,
     ) -> OpenGroup {
         let opened = (self.routing.moving).open_unapplied(id, outer, &transform);
-        self.push_group(id, transform, opacity, opened)
+        self.push_group(id, transform, opacity, TranslationAlignment::Exact, opened)
     }
 
     fn push_group(
@@ -110,6 +121,7 @@ impl View {
         id: GroupId,
         transform: Slot<Affine>,
         opacity: Slot<f64>,
+        translation_alignment: TranslationAlignment,
         opened: GroupMotion,
     ) -> OpenGroup {
         let group = Group {
@@ -117,6 +129,7 @@ impl View {
             opacity,
             clip: None,
             scope: None,
+            translation_alignment,
         };
         self.painting.canvas.open_group(id, group);
         OpenGroup(opened)
@@ -135,6 +148,7 @@ impl View {
             opacity: slots.opacity,
             clip: None,
             scope: None,
+            translation_alignment: TranslationAlignment::Exact,
         };
         self.painting.canvas.open_group(id, group);
         OpenGroup(opened)
@@ -153,6 +167,7 @@ impl View {
             opacity: Slot::Value(1.0),
             clip: None,
             scope: None,
+            translation_alignment: TranslationAlignment::Pixel,
         };
         self.painting.canvas.open_group(follower.group, group);
         self.followers.push(follower);

@@ -1,7 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
-use crate::geometry::{AffineTransform, PixelRect, pixel_at_or_below};
+use crate::geometry::{AffineTransform, LARGEST_FRAMEBUFFER_PX, PixelRect, pixel_at_or_below};
 use crate::shape::ClipStack;
+
+const FRAMEBUFFER_BITS: u32 = LARGEST_FRAMEBUFFER_PX.bit_width();
+const LEAF_SUBPIXEL_HALF_BITS: u32 = (f64::MANTISSA_DIGITS - 1 - FRAMEBUFFER_BITS - 1) / 2;
+
+fn split_leaf_coordinate(value: f64) -> Result<(i32, f64), DrawError> {
+    let base = pixel_at_or_below(value)?;
+    let half = f64::from(1_u32 << LEAF_SUBPIXEL_HALF_BITS);
+    let scale = half * half;
+    let frac = ((value - f64::from(base)) * scale).round() / scale;
+    if frac >= 1.0 {
+        let next = base.checked_add(1).ok_or(DrawError::GeometryOverflow)?;
+        Ok((next, 0.0))
+    } else {
+        Ok((base, frac))
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Placement {
@@ -19,11 +35,17 @@ impl Placement {
         transform: AffineTransform,
         clip: Option<ClipStack>,
     ) -> Result<(Self, AffineTransform), DrawError> {
-        let [.., x, y] = transform.matrix();
-        let offset = [pixel_at_or_below(x)?, pixel_at_or_below(y)?];
-        let [left, top] = offset.map(f64::from);
-        let local = AffineTransform::translation(-left, -top)?.concat(transform)?;
-        Ok((Self { offset, clip }, local))
+        let [m0, m1, m2, m3, x, y] = transform.matrix();
+        let (left, local_x) = split_leaf_coordinate(x)?;
+        let (top, local_y) = split_leaf_coordinate(y)?;
+        let local = AffineTransform::new([m0, m1, m2, m3, local_x, local_y])?;
+        Ok((
+            Self {
+                offset: [left, top],
+                clip,
+            },
+            local,
+        ))
     }
 
     #[must_use]

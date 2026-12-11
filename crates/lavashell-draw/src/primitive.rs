@@ -20,6 +20,8 @@ use crate::stroke::{Stroke, StrokeKey};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
+mod compare;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PrimitiveShape {
     RoundedRect(ShapeId),
@@ -418,7 +420,7 @@ struct DecomposedPathTransform {
     to_device: AffineTransform,
 }
 
-fn normalized_matrix_bits(transform: AffineTransform) -> [u64; 6] {
+pub(crate) fn normalized_matrix_bits(transform: AffineTransform) -> [u64; 6] {
     transform.matrix().map(|entry| (entry + 0.0).to_bits())
 }
 
@@ -691,25 +693,6 @@ impl PrimitiveOp {
     #[must_use]
     pub const fn placement(&self) -> Placement {
         self.placement
-    }
-
-    #[must_use]
-    pub fn same_without_placement(&self, other: &Self) -> bool {
-        let Self {
-            shape,
-            paint,
-            paint_from_local,
-            clip,
-            placement: _compared_separately,
-            group_opacity,
-            bounds,
-        } = self;
-        *shape == other.shape
-            && *paint == other.paint
-            && *paint_from_local == other.paint_from_local
-            && *clip == other.clip
-            && *group_opacity == other.group_opacity
-            && *bounds == other.bounds
     }
 
     #[must_use]

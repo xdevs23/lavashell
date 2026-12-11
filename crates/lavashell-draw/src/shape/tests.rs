@@ -42,3 +42,47 @@ fn leaves_placed_at_one_offset_under_different_sharp_clips_take_distinct_placeme
     assert_eq!(placements.len(), 2);
     Ok(())
 }
+
+#[test]
+fn shape_arena_snapshot_matches_identical_shapes_and_clips_at_shifted_indices()
+-> Result<(), DrawError> {
+    let rounded = RoundedRect::new(
+        PixelRect::from_edges(0.0, 0.0, 20.0, 12.0)?,
+        crate::geometry::CornerRadii::uniform(4.0)?,
+    );
+    let shape = RoundedRectShape::new(rounded, AffineTransform::IDENTITY)?;
+    let different = RoundedRectShape::new(
+        RoundedRect::new(
+            PixelRect::from_edges(0.0, 0.0, 24.0, 12.0)?,
+            crate::geometry::CornerRadii::uniform(4.0)?,
+        ),
+        AffineTransform::IDENTITY,
+    )?;
+
+    let mut first_arena = ShapeArena::default();
+    let filler_a = first_arena.push(different);
+    let filler_b = first_arena.push(different);
+    assert_ne!(filler_a, filler_b);
+    let start_shape = first_arena.shape_count();
+    let start_outline = first_arena.outline_clip_count();
+    let first_id = first_arena.push(shape);
+    let first_clip = first_arena.clip_within(None, shape);
+    let snapshot = first_arena.snapshot(
+        start_shape..first_arena.shape_count(),
+        start_outline..first_arena.outline_clip_count(),
+    );
+
+    let mut second_arena = ShapeArena::default();
+    let second_id = second_arena.push(shape);
+    let second_clip = second_arena.clip_within(None, shape);
+    let other_id = second_arena.push(different);
+    let other_clip = second_arena.clip_within(None, different);
+
+    assert_ne!(first_id, second_id);
+    assert_ne!(first_clip, second_clip);
+    assert!(snapshot.same_shape(first_id, &second_arena, second_id));
+    assert!(!snapshot.same_shape(first_id, &second_arena, other_id));
+    assert!(snapshot.same_clip(first_clip, &second_arena, second_clip));
+    assert!(!snapshot.same_clip(first_clip, &second_arena, other_clip));
+    Ok(())
+}

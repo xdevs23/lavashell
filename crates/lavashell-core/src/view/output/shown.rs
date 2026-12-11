@@ -3,7 +3,7 @@ use super::{GroupId, GroupSlots, Painted, PaintedLeaf};
 use crate::retained::UnbalancedRestore;
 use crate::scene::tree::{
     ApplyError, Change, Content, Group, GroupValues, NamespaceId, Node, NodeKey, Packet,
-    SceneNodeId, SceneTree, SharedScope, Slot, SlotChange,
+    SceneNodeId, SceneTree, SharedScope, Slot, SlotChange, TranslationAlignment,
 };
 use crate::scene::{Affine, ChangeSink, SinkId};
 use crate::shape::RoundedRect;
@@ -340,6 +340,7 @@ impl Shown {
                     &opacity,
                     clip.as_ref(),
                     values.scope.as_ref(),
+                    TranslationAlignment::Exact,
                 )
             },
             sink,
@@ -366,6 +367,7 @@ impl Shown {
                     &group.opacity,
                     group.clip.as_ref(),
                     group.scope.as_ref(),
+                    group.translation_alignment,
                 )
             },
             sink,
@@ -481,6 +483,7 @@ fn diff_group_slots(
     opacity: &Slot<f64>,
     clip: Option<&Slot<RoundedRect>>,
     scope: Option<&SharedScope>,
+    translation_alignment: TranslationAlignment,
 ) -> Vec<SlotChange> {
     let mut slots = Vec::new();
     if shown.transform != *transform {
@@ -494,6 +497,9 @@ fn diff_group_slots(
     }
     if shown.scope.as_ref() != scope {
         slots.push(SlotChange::Scope(scope.cloned()));
+    }
+    if shown.translation_alignment != translation_alignment {
+        slots.push(SlotChange::TranslationAlignment(translation_alignment));
     }
     slots
 }

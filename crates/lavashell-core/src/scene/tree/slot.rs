@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Namespaces, NodeKey, Presence, PresenceMap, SharedScope};
+use super::{Namespaces, NodeKey, Presence, PresenceMap, Presented, SharedScope};
 use crate::animation::{Animatable, Playing};
 use crate::geometry::{Axis, Point};
 use crate::scene::{Affine, fade_of_opacity};
@@ -174,6 +174,14 @@ impl Clamp {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum TranslationAlignment {
+    #[default]
+    Exact,
+    Pixel,
+}
+
 #[derive(Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Group {
@@ -181,6 +189,8 @@ pub struct Group {
     pub opacity: Slot<f64>,
     pub clip: Option<Slot<RoundedRect>>,
     pub scope: Option<SharedScope>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub translation_alignment: TranslationAlignment,
 }
 
 impl Default for Group {
@@ -204,6 +214,14 @@ impl Group {
         self.transform.moves()
             || self.opacity.moves()
             || self.clip.as_ref().is_some_and(Slot::moves)
+    }
+
+    pub(crate) fn snaps_translation(&self) -> bool {
+        self.translation_alignment == TranslationAlignment::Pixel
+            || matches!(
+                &self.transform,
+                Slot::Motion(motion) if matches!(motion.as_ref(), TransformMotion::Clamp { .. })
+            )
     }
 
     fn next_change(&self, now: Duration) -> Option<Duration> {
@@ -252,6 +270,7 @@ impl From<GroupValues> for Group {
             opacity: Slot::Value(values.opacity),
             clip: values.clip.map(Slot::Value),
             scope: values.scope,
+            translation_alignment: TranslationAlignment::Exact,
         }
     }
 }
@@ -265,5 +284,19 @@ impl Namespaces {
         (moving.iter())
             .filter_map(|key| self.group(*key)?.next_change(now))
             .min()
+    }
+}
+
+impl Presented<'_> {
+    #[must_use]
+    pub fn contains_node(self, key: NodeKey) -> bool {
+        self.namespaces.node(key).is_some()
+    }
+
+    #[must_use]
+    pub fn snaps_group_translation(self, key: NodeKey) -> bool {
+        self.namespaces
+            .group(key)
+            .is_some_and(Group::snaps_translation)
     }
 }

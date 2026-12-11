@@ -21,6 +21,7 @@ pub enum ChangeField {
     Opacity,
     Clip,
     Scope,
+    TranslationAlignment,
 }
 
 impl Change {
@@ -55,6 +56,7 @@ impl SlotChange {
             Self::Opacity(_) => ChangeField::Opacity,
             Self::Clip(_) => ChangeField::Clip,
             Self::Scope(_) => ChangeField::Scope,
+            Self::TranslationAlignment(_) => ChangeField::TranslationAlignment,
         }
     }
 }

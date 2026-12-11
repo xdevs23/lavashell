@@ -173,3 +173,85 @@ fn a_clamp_with_crossed_or_missing_bounds_still_moves_the_group() {
         Point::new(Dp::ZERO, Dp::new(-25.0))
     );
 }
+
+#[test]
+fn presented_reports_live_nodes_and_clamp_translation_snapping() -> TestResult {
+    let step = Dp::visible_step(Viewport::default().pixel());
+    let offset = Program::target(
+        Vector::zero(),
+        Vector::try_new([100.0])?,
+        Vector::zero(),
+        MotionSpec::Tween(Tween::new(Duration::from_millis(200))),
+        step,
+    )?;
+    let scroll_group = Group {
+        transform: Slot::Motion(Box::new(TransformMotion::Clamp {
+            offset: Playing::new(Dp::new(100.0), offset, FROM_START)?,
+            clamp: Clamp {
+                min: Dp::ZERO,
+                max: Dp::new(100.0),
+                axis: Axis::Vertical,
+                scale: -1.0,
+            },
+        })),
+        ..Group::default()
+    };
+    let mut tree = SceneTree::default();
+    tree.apply_change(
+        SceneTree::ROOT,
+        Change::Insert {
+            id: SceneNodeId(1),
+            parent: None,
+            index: 0,
+            node: Node::Group(scroll_group),
+        },
+    )?;
+    tree.apply_change(
+        SceneTree::ROOT,
+        Change::Insert {
+            id: SceneNodeId(2),
+            parent: None,
+            index: 1,
+            node: Node::Group(Group::default()),
+        },
+    )?;
+    let snapshot = tree.snapshot();
+    let presented = snapshot.at(START);
+    let scroll_key = NodeKey::new(SceneTree::ROOT, SceneNodeId(1));
+    let static_key = NodeKey::new(SceneTree::ROOT, SceneNodeId(2));
+    let absent_key = NodeKey::new(SceneTree::ROOT, SceneNodeId(3));
+    assert!(presented.contains_node(scroll_key));
+    assert!(presented.contains_node(static_key));
+    assert!(!presented.contains_node(absent_key));
+    assert!(presented.snaps_group_translation(scroll_key));
+    assert!(!presented.snaps_group_translation(static_key));
+    assert!(!presented.snaps_group_translation(absent_key));
+
+    let plain_scroll_key = NodeKey::new(SceneTree::ROOT, SceneNodeId(4));
+    tree.apply_change(
+        SceneTree::ROOT,
+        Change::Insert {
+            id: SceneNodeId(4),
+            parent: None,
+            index: 2,
+            node: Node::Group(Group {
+                transform: Slot::Value(Affine::translate(Point::new(Dp::ZERO, Dp::new(-12.3)))),
+                translation_alignment: TranslationAlignment::Pixel,
+                ..Group::default()
+            }),
+        },
+    )?;
+    tree.apply_change(
+        SceneTree::ROOT,
+        Change::SetSlot {
+            id: SceneNodeId(4),
+            slot: SlotChange::Transform(Slot::Value(Affine::translate(Point::new(
+                Dp::ZERO,
+                Dp::new(-45.6),
+            )))),
+        },
+    )?;
+    let updated = tree.snapshot();
+    assert!(updated.at(START).snaps_group_translation(plain_scroll_key));
+    Ok(())
+}
