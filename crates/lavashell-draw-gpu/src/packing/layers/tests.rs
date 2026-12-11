@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod following_split;
+
 use crate::error::GpuDrawError;
+use crate::packing::FrameData;
 use crate::packing::test_support::{NoExternalImages, SurfacePacker};
 use crate::steps::Step;
 use lavashell_draw::{
@@ -9,12 +12,12 @@ use lavashell_draw::{
 };
 use lavashell_test_draw_gpu::StandInSampling;
 
-fn pack_scene(
+fn pack_frame(
     width: u32,
     height: u32,
-    dual_source: bool,
+    commit: bool,
     record: impl FnOnce(&mut LeafDraft) -> Result<(), GpuDrawError>,
-) -> Result<Vec<Step<StandInSampling>>, GpuDrawError> {
+) -> Result<FrameData<StandInSampling>, GpuDrawError> {
     let extent = PixelExtent::new(width, height)?;
     let mut session = FrameSession::default();
     let mut draft = session.begin(extent);
@@ -27,9 +30,18 @@ fn pack_scene(
         &plan,
         &NoExternalImages,
         OutputColorSpace::SrgbRgba8.headroom(),
-        dual_source,
+        commit,
     )?;
-    Ok(packer.frame.steps)
+    Ok(packer.frame)
+}
+
+fn pack_scene(
+    width: u32,
+    height: u32,
+    commit: bool,
+    record: impl FnOnce(&mut LeafDraft) -> Result<(), GpuDrawError>,
+) -> Result<Vec<Step<StandInSampling>>, GpuDrawError> {
+    Ok(pack_frame(width, height, commit, record)?.steps)
 }
 
 fn sharp_rect(left: f64, top: f64, right: f64, bottom: f64) -> Result<RoundedRect, GpuDrawError> {

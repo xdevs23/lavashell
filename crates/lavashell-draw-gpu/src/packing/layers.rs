@@ -118,6 +118,34 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         Ok(())
     }
 
+    pub(super) fn folding_backdrop_regions(
+        &self,
+        target: usize,
+        timed: &[TimingLabel],
+    ) -> Option<Vec<PixelRange>> {
+        if !self.last_step_matches_timing(timed) {
+            return None;
+        }
+        let Some(Step::Backdrop {
+            target: backdrop_target,
+            blurs,
+            following,
+            ..
+        }) = self.data.steps.last()
+        else {
+            return None;
+        };
+        if blurs.count() <= 1 || !is_foldable_backdrop(*backdrop_target, blurs, following, target) {
+            return None;
+        }
+        Some(
+            blurs
+                .iter()
+                .map(|backdrop| backdrop.run.scissor.clone())
+                .collect(),
+        )
+    }
+
     pub(super) fn try_fold_into_backdrop(
         &mut self,
         target: usize,
@@ -127,20 +155,20 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         if runs.is_empty() || !self.last_step_matches_timing(timed) {
             return BackdropFold::Separate(runs);
         }
-        if let Some(Step::Backdrop {
-            target: backdrop_target,
-            blurs,
-            following,
-            ..
-        }) = self.data.steps.last_mut()
-            && *backdrop_target == target
-            && blurs.iter().all(|backdrop| backdrop.run.reads.is_none())
-            && following.is_empty()
-        {
-            *following = runs;
-            return BackdropFold::Folded;
+        match self.data.steps.last_mut() {
+            Some(Step::Backdrop {
+                target: backdrop_target,
+                blurs,
+                following,
+                ..
+            }) if is_foldable_backdrop(*backdrop_target, blurs, following, target) => {
+                *following = runs;
+                BackdropFold::Folded
+            }
+            Some(Step::Geometry { .. } | Step::Backdrop { .. } | Step::Composite { .. }) | None => {
+                BackdropFold::Separate(runs)
+            }
         }
-        BackdropFold::Separate(runs)
     }
 
     fn last_step_matches_timing(&self, timed: &[TimingLabel]) -> bool {
@@ -317,6 +345,17 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             kernel_at,
         })
     }
+}
+
+fn is_foldable_backdrop<Sampling>(
+    backdrop_target: usize,
+    blurs: &BackdropBatch<Sampling>,
+    following: &[GeometryRun<Sampling>],
+    target: usize,
+) -> bool {
+    backdrop_target == target
+        && following.is_empty()
+        && blurs.iter().all(|backdrop| backdrop.run.reads.is_none())
 }
 
 fn symmetric_kernel(plan: BlurPyramidPlan) -> Result<Vec<[f32; 4]>, GpuDrawError> {

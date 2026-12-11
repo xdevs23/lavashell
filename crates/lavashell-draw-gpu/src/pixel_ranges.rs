@@ -19,6 +19,12 @@ pub(crate) fn covers_no_pixels(range: &PixelRange) -> bool {
     range.columns.is_empty() || range.rows.is_empty()
 }
 
+#[must_use]
+pub(crate) fn non_empty_overlap(a: &PixelRange, b: &PixelRange) -> Option<PixelRange> {
+    let shared = overlap(a, b);
+    (!covers_no_pixels(&shared)).then_some(shared)
+}
+
 pub fn covering<'a>(ranges: impl IntoIterator<Item = &'a PixelRange>) -> Option<PixelRange> {
     let span = |a: &Range<u32>, b: &Range<u32>| a.start.min(b.start)..a.end.max(b.end);
     (ranges.into_iter())

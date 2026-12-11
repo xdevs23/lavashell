@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod clustered;
 mod paint;
 mod quads;
 
@@ -10,12 +11,13 @@ use super::layers::BackdropFold;
 use super::needs::PieceNeeds;
 use super::outlines::{ClipRegion, PackedClip};
 use super::runs::{PieceSource, RunPiece};
-use super::{Packing, RangeId, order_pieces, premultiplied_in};
+use super::{Packing, RangeId, premultiplied_in};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::glyph_pages::AtlasPage;
 use crate::steps::{ImageTexture, PassClear, PassStart, Step};
 use crate::word_space::{narrow_to_f32, rect_edges};
+use clustered::PassPieceCollector;
 use lavashell_draw::{
     DeviceProgramRead, ExecutionPlan, GeometryPass, PixelRect, PrimitiveOp, PrimitivePaint,
     PrimitiveShape, ShapeId, TargetStart, TimingLabel,
@@ -88,11 +90,16 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             Some(TargetStart::Clear(color)) => Some(PassStart::Clear(cleared_to(color)?)),
             None => None,
         };
-        let mut pieces = std::mem::take(&mut self.data.pass_pieces);
+        let target = geometry.target().slot();
+        let backdrop_regions = start
+            .is_none()
+            .then(|| self.folding_backdrop_regions(target, timed))
+            .flatten();
+        let mut collector = PassPieceCollector::for_pass(self, backdrop_regions);
         for batch in plan.batches_of(geometry) {
             let reads =
                 (batch.bounds().intersect(scissor)).and_then(|read| read.pixel_range(self.extent));
-            let batch_id = pieces.start_batch(batch.blend(), reads);
+            let mut sink = collector.start_batch(batch.blend(), reads);
             for (index, op) in batch.ops().zip(plan.ops_of(batch)) {
                 let op_pieces = match self.data.leaf_pieces(plan, index) {
                     Some(op_pieces) => op_pieces,
@@ -103,7 +110,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 {
                     let sight = self.sight_run(op, call, reach, blur, geometry, op_pieces)?;
                     if let Some(sight) = sight {
-                        pieces.add_closed(sight);
+                        sink.add_closed(self, &written, sight)?;
                     }
                     continue;
                 }
@@ -122,8 +129,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                         }
                         None => PieceNeeds::default(),
                     };
-                    pieces.add(
-                        batch_id,
+                    sink.add_piece(
                         RunPiece {
                             coverage: piece.coverage,
                             source: piece_source(op.paint(), piece.mask, piece.image),
@@ -132,19 +138,13 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                             instances: piece.instances,
                             needs: piece.needs.and(placement_needs).shader_features(),
                         },
+                        self.extent,
+                        &written,
                     );
                 }
             }
         }
-        let runs = pieces.plan_runs(
-            self.extent,
-            &written,
-            self.dual_source,
-            &mut self.routing,
-            |pieces| order_pieces(&mut self.data.order, pieces),
-        )?;
-        self.data.pass_pieces = pieces;
-        let target = geometry.target().slot();
+        let runs = collector.finish(self, &written)?;
         let runs = if start.is_none() {
             match self.try_fold_into_backdrop(target, timed, runs) {
                 BackdropFold::Folded => return Ok(()),

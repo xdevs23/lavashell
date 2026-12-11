@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod blur;
-mod clusters;
 mod recorder;
 
+use crate::draw_clusters::{DrawCluster, DrawClusters};
 use crate::error::GpuDrawError;
 use crate::pass_constants::{SampledWindow, valid_bounds};
 use crate::pixel_ranges::{covering, covers_no_pixels};
@@ -13,7 +13,6 @@ use crate::steps::{
 };
 use crate::valid_pixels::ValidPixels;
 use blur::record_blur_batch;
-use clusters::DrawClusters;
 use lavashell_draw::{PixelExtent, PixelRange};
 use recorder::ClearReach;
 pub use recorder::{
@@ -50,6 +49,14 @@ pub(crate) fn fade_views_needed<Sampling>(steps: &[Step<Sampling>]) -> usize {
         .max()
         .unwrap_or(0)
         .min(VIEWS_THAT_ALTERNATE)
+}
+
+fn cluster_pass<Draw>(cluster: DrawCluster<Draw>) -> RenderedPass<Draw> {
+    RenderedPass {
+        load: PassLoad::Keep,
+        draws: cluster.items,
+        written: cluster.written,
+    }
 }
 
 fn window(valid: Option<&PixelRange>) -> Result<SampledWindow, GpuDrawError> {
@@ -284,13 +291,13 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
                 GeometryRun::Draw(run) => {
                     let flush_regions = [run.reads.as_ref(), Some(&run.scissor)];
                     for cluster in clusters.take_overlapping(flush_regions.into_iter().flatten()) {
-                        self.recorder.render(image, cluster.into_pass())?;
+                        self.recorder.render(image, cluster_pass(cluster))?;
                     }
                     (None, std::slice::from_ref(run))
                 }
                 GeometryRun::Program { sight, runs } => {
                     for cluster in clusters.take_all() {
-                        self.recorder.render(image, cluster.into_pass())?;
+                        self.recorder.render(image, cluster_pass(cluster))?;
                     }
                     (Some(self.sight(target, sight)?), runs.as_slice())
                 }
@@ -300,7 +307,7 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
             }
         }
         for cluster in clusters.take_all() {
-            self.recorder.render(image, cluster.into_pass())?;
+            self.recorder.render(image, cluster_pass(cluster))?;
         }
         Ok(())
     }

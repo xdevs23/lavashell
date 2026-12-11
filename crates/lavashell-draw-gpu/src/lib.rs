@@ -3,6 +3,7 @@
 
 mod buffer_capacity;
 mod cost_table;
+mod draw_clusters;
 mod error;
 mod frame_cpu_time;
 mod frame_inputs;
