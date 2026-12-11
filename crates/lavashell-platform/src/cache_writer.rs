@@ -1,62 +1,62 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{CacheFile, CacheFileError};
+use crate::{CacheError, CacheSlot};
 use lavashell_actor::{
     Actor, Closed, Flow, Handle, JoinError, Merge, MergeEffect, Sender, SpawnError, mailbox, spawn,
 };
 use std::convert::Infallible;
 
-type FailedWriteReport = Box<dyn FnMut(CacheFileError) + Send>;
+type FailedWriteReport = Box<dyn FnMut(CacheError) + Send>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("the thread that writes the cache file has stopped")]
-pub struct CacheFileWriterStopped;
+#[error("the thread that writes the cache entry has stopped")]
+pub struct CacheWriterStopped;
 
-impl From<Closed> for CacheFileWriterStopped {
+impl From<Closed> for CacheWriterStopped {
     fn from(Closed: Closed) -> Self {
         Self
     }
 }
 
-pub struct CacheFileWriter {
-    writes: Sender<CacheFileWrite>,
-    actor: Option<Handle<CacheFilePersister>>,
+pub struct CacheWriter {
+    writes: Sender<CacheWrite>,
+    actor: Option<Handle<CachePersister>>,
 }
 
-enum CacheFileWrite {
+enum CacheWrite {
     Replace(Vec<u8>),
     Stop { last: Option<Vec<u8>> },
 }
 
 #[derive(PartialEq, Eq, Hash)]
-struct LatestCacheFileBody;
+struct LatestCacheBody;
 
-impl Merge for CacheFileWrite {
-    type Key = LatestCacheFileBody;
+impl Merge for CacheWrite {
+    type Key = LatestCacheBody;
 
-    fn effect(&self) -> MergeEffect<LatestCacheFileBody> {
+    fn effect(&self) -> MergeEffect<LatestCacheBody> {
         match self {
-            Self::Replace(_) => MergeEffect::Overwrites(LatestCacheFileBody),
+            Self::Replace(_) => MergeEffect::Overwrites(LatestCacheBody),
             Self::Stop { .. } => MergeEffect::Appends,
         }
     }
 }
 
-struct CacheFilePersister {
-    file: CacheFile,
-    on_disk: Option<Vec<u8>>,
+struct CachePersister {
+    slot: CacheSlot,
+    stored: Option<Vec<u8>>,
     unwritten: Option<Vec<u8>>,
     report_failed_write: FailedWriteReport,
 }
 
-impl CacheFilePersister {
+impl CachePersister {
     fn persist(&mut self, bytes: Vec<u8>) {
-        if self.on_disk.as_ref() == Some(&bytes) {
+        if self.stored.as_ref() == Some(&bytes) {
             self.unwritten = None;
             return;
         }
-        match self.file.replace(&bytes) {
+        match self.slot.replace(&bytes) {
             Ok(()) => {
-                self.on_disk = Some(bytes);
+                self.stored = Some(bytes);
                 self.unwritten = None;
             }
             Err(failure) => {
@@ -67,14 +67,14 @@ impl CacheFilePersister {
     }
 }
 
-impl Actor for CacheFilePersister {
-    type Input = CacheFileWrite;
+impl Actor for CachePersister {
+    type Input = CacheWrite;
     type Error = Infallible;
 
-    fn handle(&mut self, write: CacheFileWrite) -> Result<Flow, Infallible> {
+    fn handle(&mut self, write: CacheWrite) -> Result<Flow, Infallible> {
         match write {
-            CacheFileWrite::Replace(bytes) => self.persist(bytes),
-            CacheFileWrite::Stop { last } => {
+            CacheWrite::Replace(bytes) => self.persist(bytes),
+            CacheWrite::Stop { last } => {
                 if let Some(bytes) = last.or_else(|| self.unwritten.take()) {
                     self.persist(bytes);
                 }
@@ -85,18 +85,18 @@ impl Actor for CacheFilePersister {
     }
 }
 
-impl CacheFileWriter {
+impl CacheWriter {
     pub fn start(
-        file: CacheFile,
-        on_disk: Option<Vec<u8>>,
-        report_failed_write: impl FnMut(CacheFileError) + Send + 'static,
+        slot: CacheSlot,
+        stored: Option<Vec<u8>>,
+        report_failed_write: impl FnMut(CacheError) + Send + 'static,
     ) -> Result<Self, SpawnError<Infallible>> {
         let (writes, inbox) = mailbox();
         let report_failed_write: FailedWriteReport = Box::new(report_failed_write);
-        let actor = spawn("cache file writer", inbox, move || {
-            Ok(CacheFilePersister {
-                file,
-                on_disk,
+        let actor = spawn("cache writer", inbox, move || {
+            Ok(CachePersister {
+                slot,
+                stored,
                 unwritten: None,
                 report_failed_write,
             })
@@ -107,8 +107,8 @@ impl CacheFileWriter {
         })
     }
 
-    pub fn replace(&self, bytes: Vec<u8>) -> Result<(), CacheFileWriterStopped> {
-        Ok(self.writes.push(CacheFileWrite::Replace(bytes))?)
+    pub fn replace(&self, bytes: Vec<u8>) -> Result<(), CacheWriterStopped> {
+        Ok(self.writes.push(CacheWrite::Replace(bytes))?)
     }
 
     pub fn stop(&mut self) -> Result<(), JoinError<Infallible>> {
@@ -123,14 +123,14 @@ impl CacheFileWriter {
         let Some(actor) = self.actor.take() else {
             return Ok(());
         };
-        let _stopped_writer_needs_no_stop = self.writes.push(CacheFileWrite::Stop { last });
+        let _stopped_writer_needs_no_stop = self.writes.push(CacheWrite::Stop { last });
         actor.join()
     }
 }
 
-impl Drop for CacheFileWriter {
+impl Drop for CacheWriter {
     fn drop(&mut self) {
-        let _panicked_writer_left_the_file_as_it_was = self.stop();
+        let _panicked_writer_left_the_entry_as_it_was = self.stop();
     }
 }
 

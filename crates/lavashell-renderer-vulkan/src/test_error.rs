@@ -62,14 +62,14 @@ pub(crate) enum TestError {
     #[error(transparent)]
     PlanReference(#[from] lavashell_renderer::FramePlanError<Infallible>),
     #[error(transparent)]
-    Io(#[from] std::io::Error),
+    Cache(#[from] lavashell_platform::CacheError),
     #[error(transparent)]
-    CacheFile(#[from] lavashell_platform::CacheFileError),
+    CacheStore(#[from] crate::test_cache_store::MemoryStoreError),
     #[error(transparent)]
-    StartCacheFileWriter(#[from] lavashell_actor::SpawnError<Infallible>),
+    StartCacheWriter(#[from] lavashell_actor::SpawnError<Infallible>),
     #[error(transparent)]
-    StopCacheFileWriter(#[from] lavashell_actor::JoinError<Infallible>),
-    #[error("the cache file writer stopped before it reported a failed write")]
+    StopCacheWriter(#[from] lavashell_actor::JoinError<Infallible>),
+    #[error("the cache writer stopped before it reported a failed write")]
     NoFailedWriteReported(#[from] std::sync::mpsc::RecvError),
     #[error(transparent)]
     Points(#[from] lavashell_core::shape::PointsError),

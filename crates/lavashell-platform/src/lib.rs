@@ -2,9 +2,9 @@
 
 mod accessibility;
 mod backend;
-mod cache_file;
+mod cache_store;
 #[cfg(unix)]
-mod cache_file_writer;
+mod cache_writer;
 mod capability;
 mod clipboard;
 mod control;
@@ -28,6 +28,8 @@ mod streams;
 mod surface;
 mod surface_renderer;
 #[cfg(test)]
+mod test_cache_store;
+#[cfg(test)]
 mod test_links;
 #[cfg(test)]
 mod test_merge;
@@ -43,9 +45,9 @@ pub use accessibility::{AccessibilityEvent, AccessibilityRequest, tree_differenc
 pub use backend::{
     Backend, HeadlessRendererBackend, RendererBackend, RendererSetup, RendererStart,
 };
-pub use cache_file::{CacheDirectory, CacheFile, CacheFileDefect, CacheFileError, CacheFileName};
+pub use cache_store::{CacheDefect, CacheEntry, CacheError, CacheSlot, CacheStorage, CacheStore};
 #[cfg(unix)]
-pub use cache_file_writer::{CacheFileWriter, CacheFileWriterStopped};
+pub use cache_writer::{CacheWriter, CacheWriterStopped};
 pub use capability::Capability;
 pub use clipboard::{
     ClipboardEvent, ClipboardRequest, FormatId, ReceiveId, ReceiveRefusal, SelectionId,

@@ -38,8 +38,7 @@ use crate::wayland_display::WaylandDisplay;
 use lavashell_actor::MonotonicClock;
 use lavashell_error_chain::message_chain;
 use lavashell_platform::{
-    CacheDirectory, Capability, HostFacts, NativeDisplay, Platform, PlatformLinks,
-    RegisteredBackend, Reports,
+    Capability, HostFacts, NativeDisplay, Platform, PlatformLinks, RegisteredBackend, Reports,
 };
 use lavashell_renderer::select_renderer;
 use lavashell_store::{Selected, Store};
@@ -133,7 +132,6 @@ impl Platform for Wayland {
             backend: Some(backend),
             host,
             clock,
-            cache_directory: CacheDirectory::in_user_cache(),
         })
     }
 

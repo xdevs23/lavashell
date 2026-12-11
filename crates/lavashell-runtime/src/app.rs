@@ -28,6 +28,7 @@ use lavashell_core::transfer::{DragEvent, DropAcceptance};
 use lavashell_core::ui::Ui;
 use lavashell_core::view::{ComponentFailure, InputEvent, View};
 use lavashell_draw::{Program, ProgramError, ReadsCoverage, ReadsLayer};
+use lavashell_platform::{CacheStorage, CacheStore};
 use lavashell_renderer::{
     DamageMode, FontRegistrationError, Fonts, FrameTiming, PacketCaching, Shaders,
 };
@@ -161,6 +162,12 @@ impl App {
     #[must_use]
     pub fn packet_caching(mut self, caching: PacketCaching) -> Self {
         self.setup.renderer.packet_caching = caching;
+        self
+    }
+
+    #[must_use]
+    pub fn cache_store(mut self, store: impl CacheStore + 'static) -> Self {
+        self.setup.renderer.cache_store = Some(CacheStorage::new(store));
         self
     }
 

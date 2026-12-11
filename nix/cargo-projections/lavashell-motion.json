@@ -2016,7 +2016,6 @@
           "lavashell-test-fixtures",
           "log",
           "raw-window-handle",
-          "tempfile",
           "thiserror 2.0.21"
         ]
       },
@@ -2077,7 +2076,6 @@
           "lavashell-vulkan",
           "log",
           "raw-window-handle",
-          "tempfile",
           "thiserror 2.0.21"
         ]
       },

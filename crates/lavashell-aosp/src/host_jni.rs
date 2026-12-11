@@ -17,7 +17,6 @@ use lavashell_aosp_host::{ConfigurationReading, HostConfiguration};
 use lavashell_aosp_host::{DisplayReading, HostDisplay};
 use lavashell_core::platform::AnimationSpeed;
 use lavashell_core::units::{Dp, Px, RefreshRate, Sp};
-use std::path::PathBuf;
 
 const REFERENCES_PER_LOCALE: usize = 2;
 const SCREEN_AXES: usize = 2;
@@ -48,43 +47,6 @@ pub fn configuration_of(
     ensure_no_exception(env)?;
     let reading = read_configuration(env, context).map_err(JavaObjectError::ReadConfiguration)?;
     Ok(HostConfiguration::from(reading))
-}
-
-pub fn cache_directory_of(
-    env: &mut Env<'_>,
-    context: &JObject<'_>,
-) -> Result<Option<PathBuf>, JavaObjectError> {
-    ensure_no_exception(env)?;
-    (read_cache_directory(env, context))
-        .map(|directory| directory.map(PathBuf::from))
-        .map_err(JavaObjectError::ReadCacheDirectory)
-}
-
-fn read_cache_directory(
-    env: &mut Env<'_>,
-    context: &JObject<'_>,
-) -> jni::errors::Result<Option<String>> {
-    let directory = object_of(
-        env,
-        context,
-        jni_str!("getCacheDir"),
-        jni_sig!("()Ljava/io/File;"),
-    )?;
-    if directory.as_raw().is_null() {
-        return Ok(None);
-    }
-    let path = object_of(
-        env,
-        &directory,
-        jni_str!("getAbsolutePath"),
-        jni_sig!("()Ljava/lang/String;"),
-    )?;
-    if path.as_raw().is_null() {
-        return Ok(None);
-    }
-    env.cast_local::<JString>(path)?
-        .try_to_string(env)
-        .map(Some)
 }
 
 pub fn animation_speed_of(

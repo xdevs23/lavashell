@@ -6,12 +6,9 @@ use crate::ndk_api::Ndk;
 use crate::performance_hints::AospFrameWorkHints;
 use crate::presentation::AospPresentation;
 use lavashell_aosp_host::{AospBackend, AospError, AospLinks, DisplayFrameDelivery, aosp_backend};
-use lavashell_platform::{
-    CacheDirectory, Capability, Connection, FrameWorkHints, HostFacts, Platform,
-};
+use lavashell_platform::{Capability, Connection, FrameWorkHints, HostFacts, Platform};
 use lavashell_store::Store;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 pub struct Aosp {
@@ -21,7 +18,6 @@ pub struct Aosp {
 pub struct AospSetup {
     link: lavashell_aosp_host::HostLink<Ndk>,
     registered: Arc<Store>,
-    cache_directory: Option<PathBuf>,
 }
 
 pub fn register_drawn_fonts(registered: &mut Store, link: &HostLink) {
@@ -30,11 +26,10 @@ pub fn register_drawn_fonts(registered: &mut Store, link: &HostLink) {
 
 impl AospSetup {
     #[must_use]
-    pub fn new(link: HostLink, registered: Store, cache_directory: Option<PathBuf>) -> Self {
+    pub fn new(link: HostLink, registered: Store) -> Self {
         Self {
             link: link.0,
             registered: Arc::new(registered),
-            cache_directory,
         }
     }
 }
@@ -45,13 +40,7 @@ impl Platform for Aosp {
     type Backend = AospBackend<Ndk>;
     type Control = NativeWindow;
 
-    fn connect(
-        AospSetup {
-            link,
-            registered,
-            cache_directory,
-        }: AospSetup,
-    ) -> Result<Connection<Self>, AospError> {
+    fn connect(AospSetup { link, registered }: AospSetup) -> Result<Connection<Self>, AospError> {
         let backend = aosp_backend(AospPresentation, registered);
         let clock = link.start_clock()?;
         let main_screen = link.main_screen();
@@ -63,7 +52,6 @@ impl Platform for Aosp {
                 reports_presentation: false,
             },
             clock,
-            cache_directory: cache_directory.map(CacheDirectory::in_directory),
         })
     }
 

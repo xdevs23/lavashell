@@ -79,7 +79,6 @@ impl Views {
             backend: Some(TestBackend::default()),
             host,
             clock: Arc::clone(&clock),
-            cache_directory: None,
             frame_work_hints: None,
         };
         let actor = ViewActor::<StandIn>::start(

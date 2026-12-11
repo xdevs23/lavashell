@@ -1,31 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_error_chain::message_chain;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use lavashell_platform::{CacheFile, CacheFileError, CacheFileWriter, RendererStart};
+use lavashell_platform::{CacheError, CacheSlot, CacheWriter, RendererStart};
 use lavashell_vulkan::{MeasuredShaderCalibration, OfferedShaderCalibration, ShaderProbes};
 
 pub(super) struct StoredShaderCalibration {
-    file: CacheFile,
+    slot: CacheSlot,
     bytes: Option<Vec<u8>>,
 }
 
 pub(super) struct PersistedShaderCalibration {
     measured: MeasuredShaderCalibration,
-    writer: CacheFileWriter,
+    writer: CacheWriter,
 }
 
 impl StoredShaderCalibration {
-    pub(super) fn read(file: CacheFile) -> Self {
-        let bytes = file.read().unwrap_or_else(|failure| {
+    pub(super) fn read(slot: CacheSlot) -> Self {
+        let bytes = slot.read().unwrap_or_else(|failure| {
             log::warn!(
-                "the shader calibration file cannot be used, so the renderer measures its GPU \
-                 again; the cause: {}. {}",
+                "the shader calibration cache entry cannot be used, so the renderer measures its \
+                 GPU again; the cause: {}. {}",
                 message_chain(&failure),
                 failure.next_step()
             );
             None
         });
-        Self { file, bytes }
+        Self { slot, bytes }
     }
 
     pub(super) fn offer(&self, offered: &mut OfferedShaderCalibration) {
@@ -38,7 +38,7 @@ impl StoredShaderCalibration {
         self,
         offered: &OfferedShaderCalibration,
     ) -> Option<PersistedShaderCalibration> {
-        match CacheFileWriter::start(self.file, self.bytes, warn_of_failed_write) {
+        match CacheWriter::start(self.slot, self.bytes, warn_of_failed_write) {
             Ok(writer) => Some(PersistedShaderCalibration {
                 measured: offered.measured().clone(),
                 writer,
@@ -63,11 +63,11 @@ pub(super) const fn shader_probes(start: RendererStart) -> ShaderProbes {
     }
 }
 
-fn warn_of_failed_write(failure: CacheFileError) {
+fn warn_of_failed_write(failure: CacheError) {
     let next_step = failure.next_step();
     log::warn!(
-        "the shader calibration file cannot be written, so the app measures its GPU again at the \
-         next start; the cause: {}. {next_step}",
+        "the shader calibration cache entry cannot be written, so the app measures its GPU again \
+         at the next start; the cause: {}. {next_step}",
         message_chain(failure)
     );
 }

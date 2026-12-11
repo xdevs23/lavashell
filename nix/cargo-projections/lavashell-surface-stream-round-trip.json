@@ -1750,7 +1750,6 @@
           "lavashell-test-fixtures",
           "log",
           "raw-window-handle",
-          "tempfile",
           "thiserror 2.0.21"
         ]
       },
@@ -1811,7 +1810,6 @@
           "lavashell-vulkan",
           "log",
           "raw-window-handle",
-          "tempfile",
           "thiserror 2.0.21"
         ]
       },
@@ -3692,7 +3690,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "a4fc42d28ab6b222883221e8a7cebed297bd0562023b1e6b2d1f60c2d9f7c359"
+      "registry": "aa4a4b8f659f0ee5947dfbf4a143237d759069e970d2dd69c55782d197263a23"
     }
   }
 }

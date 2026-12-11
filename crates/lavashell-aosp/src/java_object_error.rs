@@ -44,8 +44,6 @@ pub enum JavaObjectError {
     ReadConfiguration(#[source] jni::errors::Error),
     #[error("cannot read the animator duration scale setting or whether animators are enabled")]
     ReadAnimatorScale(#[source] jni::errors::Error),
-    #[error("cannot read the cache directory of the Context")]
-    ReadCacheDirectory(#[source] jni::errors::Error),
     #[error("the Context is null")]
     NullContext,
     #[error("cannot check whether the object is a Context")]

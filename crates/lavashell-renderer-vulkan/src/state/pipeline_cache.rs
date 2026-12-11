@@ -1,35 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_error_chain::message_chain;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use lavashell_platform::{CacheFile, CacheFileError, CacheFileWriter};
+use lavashell_platform::{CacheError, CacheSlot, CacheWriter};
 use lavashell_store::Store;
 use lavashell_vulkan::{Device, OfferedPipelineCache, PipelineCache};
 use std::sync::Arc;
 
 pub(super) struct StoredPipelineCache {
-    file: CacheFile,
+    slot: CacheSlot,
     bytes: Option<Vec<u8>>,
 }
 
 pub(super) struct PersistedPipelineCache {
     cache: Arc<PipelineCache>,
-    writer: CacheFileWriter,
+    writer: CacheWriter,
     pipelines_at_last_attempt: u64,
     pipelines_handed_to_writer: u64,
 }
 
 impl StoredPipelineCache {
-    pub(super) fn read(file: CacheFile) -> Self {
-        let bytes = file.read().unwrap_or_else(|failure| {
+    pub(super) fn read(slot: CacheSlot) -> Self {
+        let bytes = slot.read().unwrap_or_else(|failure| {
             log::warn!(
-                "the pipeline cache file cannot be used, so the renderer builds its GPU pipelines \
+                "the pipeline cache entry cannot be used, so the renderer builds its GPU pipelines \
                  anew; the cause: {}. {}",
                 message_chain(&failure),
                 failure.next_step()
             );
             None
         });
-        Self { file, bytes }
+        Self { slot, bytes }
     }
 
     pub(super) fn offer(&self, offered: &mut Store) {
@@ -57,7 +57,7 @@ impl StoredPipelineCache {
                 return None;
             }
         };
-        match CacheFileWriter::start(self.file, self.bytes, warn_of_failed_write) {
+        match CacheWriter::start(self.slot, self.bytes, warn_of_failed_write) {
             Ok(writer) => Some(PersistedPipelineCache {
                 cache,
                 writer,
@@ -78,10 +78,10 @@ impl StoredPipelineCache {
     }
 }
 
-fn warn_of_failed_write(failure: CacheFileError) {
+fn warn_of_failed_write(failure: CacheError) {
     let next_step = failure.next_step();
     log::warn!(
-        "the pipeline cache file cannot be written, so the app builds its GPU pipelines anew at \
+        "the pipeline cache entry cannot be written, so the app builds its GPU pipelines anew at \
          the next start; the cause: {}. {next_step}",
         message_chain(failure)
     );

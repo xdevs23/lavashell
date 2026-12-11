@@ -156,7 +156,7 @@ pub(super) fn setup() -> RendererSetup {
         frame_timing: lavashell_renderer::FrameTiming::Off,
         damage: DamageMode::Tracked,
         packet_caching: PacketCaching::Enabled,
-        cache_directory: None,
+        cache_store: None,
         exported_surfaces: None,
     }
 }

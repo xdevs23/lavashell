@@ -103,7 +103,6 @@ impl Platform for WebPlatform {
             backend: Some(backend),
             host: host_facts,
             clock: Arc::new(clock),
-            cache_directory: None,
         })
     }
 

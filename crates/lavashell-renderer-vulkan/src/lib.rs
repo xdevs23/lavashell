@@ -25,6 +25,8 @@ pub use vulkan::{
 };
 
 #[cfg(test)]
+mod test_cache_store;
+#[cfg(test)]
 mod test_error;
 #[cfg(test)]
 mod test_foreign;

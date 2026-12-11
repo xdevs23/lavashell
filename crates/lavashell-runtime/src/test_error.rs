@@ -115,6 +115,8 @@ pub(crate) enum TestError {
     SceneStopped(#[from] Arc<crate::scene_pipeline::Error>),
     #[error("the scene builder sent another report: {0:?}")]
     UnexpectedReport(BuilderReport),
+    #[error(transparent)]
+    Cache(#[from] lavashell_platform::CacheError),
     #[error("{0} is missing")]
     Missing(&'static str),
 }

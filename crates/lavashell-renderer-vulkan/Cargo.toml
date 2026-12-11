@@ -37,4 +37,3 @@ lavashell-test-fixtures.workspace = true
 lavashell-test-platform-stand-ins.workspace = true
 lavashell-test-vulkan.workspace = true
 lavashell-test-vulkan-readback.workspace = true
-tempfile.workspace = true

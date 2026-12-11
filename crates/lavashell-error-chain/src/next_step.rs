@@ -15,7 +15,7 @@ enum_with_values! {
         ChangeTheScene,
         ChangeTheStreamProducer,
         RepeatTheTransfer,
-        RepairTheCacheDirectory,
+        CheckCacheStorage,
         LetTheAppRebuildTheCache,
         ReportTheFailure,
     }
@@ -54,13 +54,13 @@ impl fmt::Display for NextStep {
                  message describes."
             }
             Self::RepeatTheTransfer => "Copy, paste or drag the data again.",
-            Self::RepairTheCacheDirectory => {
-                "Make the cache directory of the app readable and writable and free space on its \
-                 disk, so that the next start of the app reuses the GPU pipelines it built."
+            Self::CheckCacheStorage => {
+                "Make the cache storage of the app readable and writable, so that the next start \
+                 of the app reuses the GPU pipelines it built."
             }
             Self::LetTheAppRebuildTheCache => {
-                "Nothing needs to be done, because the app writes the cache file anew from the GPU \
-                 pipelines it builds."
+                "Nothing needs to be done, because the app writes the cache entry anew from the \
+                 GPU pipelines it builds."
             }
             Self::ReportTheFailure => "Report the failure with this log.",
         })

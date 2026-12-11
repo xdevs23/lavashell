@@ -37,7 +37,7 @@ pub use host::{
     AospHost, AospStreams, Error, FrameTimeline, HostLink, HostScreen, NativeWindow, SurfaceStream,
     run_on_streams,
 };
-pub use host_jni::{animation_speed_of, cache_directory_of, configuration_of, display_of};
+pub use host_jni::{animation_speed_of, configuration_of, display_of};
 pub use java_object_error::JavaObjectError;
 pub use key_event_jni::{KeyEventError, key_input_of};
 pub use lavashell_aosp_host::{

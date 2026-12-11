@@ -15,7 +15,6 @@ pub fn connection_without_outputs<P: Platform>(platform: P) -> Connection<P> {
             reports_presentation: false,
         },
         clock: Arc::new(SystemClock::start()),
-        cache_directory: None,
     }
 }
 

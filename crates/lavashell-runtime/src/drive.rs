@@ -48,7 +48,6 @@ fn connect_views<P: RenderedPlatform>(
             backend: connection.backend.map(configure_backend),
             host: connection.host,
             clock: connection.clock,
-            cache_directory: connection.cache_directory,
             frame_work_hints,
         },
         offered,

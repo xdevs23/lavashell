@@ -7,8 +7,9 @@ use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_draw::PathData;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
-    Attach, Backend, CommitOutcome, Drawn, FrameOutcome, PresentFrame, Reattach, RendererBackend,
-    RendererSetup, RendererStart, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
+    Attach, Backend, CacheStorage, CommitOutcome, Drawn, FrameOutcome, PresentFrame, Reattach,
+    RendererBackend, RendererSetup, RendererStart, StreamTask, SurfaceContents, SurfaceControl,
+    SurfaceRenderer,
 };
 use lavashell_renderer::Painter;
 use lavashell_store::Store;
@@ -26,6 +27,7 @@ pub(crate) enum DeviceLoss {
 #[derive(Default)]
 pub(crate) struct TestBackend {
     start_notice: Option<mpsc::Sender<RendererStart>>,
+    cache_store_notice: Option<mpsc::Sender<Option<CacheStorage>>>,
     device_losses: Vec<DeviceLoss>,
     started_devices: Cell<usize>,
     entries_after_retire: Option<mpsc::Sender<usize>>,
@@ -36,6 +38,15 @@ impl TestBackend {
     pub(crate) fn noticing_start(start_notice: mpsc::Sender<RendererStart>) -> Self {
         Self {
             start_notice: Some(start_notice),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn noticing_cache_store(
+        cache_store_notice: mpsc::Sender<Option<CacheStorage>>,
+    ) -> Self {
+        Self {
+            cache_store_notice: Some(cache_store_notice),
             ..Self::default()
         }
     }
@@ -92,6 +103,9 @@ impl<C: SurfaceControl> RendererBackend<C> for TestBackend {
         let painter = setup.painter(&registered)?;
         if let Some(notice) = &self.start_notice {
             let _test_gone = notice.send(start);
+        }
+        if let Some(notice) = &self.cache_store_notice {
+            let _test_gone = notice.send(setup.cache_store.clone());
         }
         let device = self.started_devices.get();
         self.started_devices.set(device + 1);

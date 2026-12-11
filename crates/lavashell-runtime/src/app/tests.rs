@@ -135,3 +135,29 @@ fn facts_given_to_the_app_reach_the_windows_added_before_and_after_and_the_views
     assert_eq!(view_facts(&app), vec![lavashell_test_fixtures::facts(); 3]);
     Ok(())
 }
+
+struct EmptyCacheStore;
+
+impl CacheStore for EmptyCacheStore {
+    type Error = std::convert::Infallible;
+
+    fn read(&self, _entry: lavashell_platform::CacheEntry) -> Result<Option<Vec<u8>>, Self::Error> {
+        Ok(None)
+    }
+
+    fn write(
+        &self,
+        _entry: lavashell_platform::CacheEntry,
+        _bytes: &[u8],
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+#[test]
+fn an_app_has_no_cache_store_by_default_and_accepts_a_consumer_store() {
+    assert!(App::new().into_setup().renderer.cache_store.is_none());
+    let shared = std::sync::Arc::new(EmptyCacheStore);
+    let configured = App::new().cache_store(std::sync::Arc::clone(&shared));
+    assert!(configured.into_setup().renderer.cache_store.is_some());
+}

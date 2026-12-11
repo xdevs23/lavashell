@@ -46,7 +46,7 @@ use actors::{ActorSetup, Actors};
 use lavashell_actor::{ActorHome, Clock, Closed, Merge, MergeEffect, Outlet, Sender};
 use lavashell_core::platform::PlatformFacts;
 use lavashell_platform::{
-    Backend, CacheDirectory, Capability, FrameWorkHints, HostFacts, PlatformEvent, PlatformRequest,
+    Backend, Capability, FrameWorkHints, HostFacts, PlatformEvent, PlatformRequest,
     RenderedPlatform, Reports, SessionLockRequest,
 };
 use lavashell_renderer::SystemFonts;
@@ -197,7 +197,6 @@ pub(crate) struct Connected<P: RenderedPlatform> {
     pub(crate) backend: Option<P::Backend>,
     pub(crate) host: HostFacts,
     pub(crate) clock: Arc<dyn Clock>,
-    pub(crate) cache_directory: Option<CacheDirectory>,
     pub(crate) frame_work_hints: Option<Arc<dyn FrameWorkHints>>,
 }
 
@@ -218,7 +217,6 @@ impl<P: RenderedPlatform> ViewActor<P> {
             backend,
             host,
             clock,
-            cache_directory,
             frame_work_hints,
         } = connected;
         let view_thread = frame_work_hints
@@ -245,9 +243,8 @@ impl<P: RenderedPlatform> ViewActor<P> {
             hosted,
             exported_surfaces,
         } = setup;
-        let renderer_setup =
-            (renderer_choices.into_setup(system_fonts, cache_directory, exported_surfaces))
-                .map_err(RunError::RegisterFonts)?;
+        let renderer_setup = (renderer_choices.into_setup(system_fonts, exported_surfaces))
+            .map_err(RunError::RegisterFonts)?;
         let fonts = renderer_setup.fonts.clone();
         let actor_setup = ActorSetup {
             backend,

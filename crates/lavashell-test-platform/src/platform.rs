@@ -45,7 +45,6 @@ impl<B: HeadlessRendererBackend> Platform for TestPlatform<B> {
                 reports_presentation: true,
             },
             clock: Arc::new(clock.clone()),
-            cache_directory: None,
             platform: Self {
                 clock,
                 host,

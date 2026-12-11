@@ -95,7 +95,7 @@ fn start_exported_renderer(
         frame_timing: FrameTiming::Off,
         damage: DamageMode::Tracked,
         packet_caching: PacketCaching::Enabled,
-        cache_directory: None,
+        cache_store: None,
         exported_surfaces: Some(queue),
     };
     Ok(backend.start(&setup, RendererStart::Initial)?)

@@ -98,7 +98,6 @@ impl Platform for LoopStandIn {
             backend: Some(scenario.backend),
             host: scenario.host,
             clock: Arc::new(scenario.clock),
-            cache_directory: None,
         })
     }
 

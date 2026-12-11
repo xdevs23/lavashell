@@ -5,6 +5,7 @@ use crate::state::RendererState;
 use crate::state::tests::{
     RecordedEvents, RecordingControl, attach_recording, frame, registered, scene, setup, surface,
 };
+use crate::test_cache_store::MemoryCacheStore;
 use crate::test_error::TestError;
 use lavashell_core::prelude::{
     DpExt, Image, ImageFit, PixelFormat, PixelSize, Rect, SceneSnapshot,
@@ -12,11 +13,10 @@ use lavashell_core::prelude::{
 use lavashell_core::scene::tree::{Content, ImageLeaf};
 use lavashell_core::surface::SurfaceState;
 use lavashell_platform::{
-    CacheDirectory, CacheFile, CacheFileError, CacheFileName, CacheFileWriter, RendererSetup,
-    SurfaceRenderer,
+    CacheEntry, CacheError, CacheSlot, CacheStorage, CacheWriter, RendererSetup, SurfaceRenderer,
 };
 use lavashell_test_fixtures::tree_of_leaves;
-use std::os::unix::fs::MetadataExt;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
 fn started(setup: &RendererSetup) -> Result<RendererState<RecordingControl>, TestError> {
@@ -49,11 +49,14 @@ fn image_scene() -> Result<SceneSnapshot, TestError> {
     Ok(tree_of_leaves([Content::Image(shown)])?.snapshot())
 }
 
-fn written_cache(file: &CacheFile) -> Result<(Vec<u8>, u64), TestError> {
-    let bytes = file
+fn written_cache(
+    store: &MemoryCacheStore,
+    slot: &CacheSlot,
+) -> Result<(Vec<u8>, usize), TestError> {
+    let bytes = slot
         .read()?
         .ok_or(TestError::Missing("a written pipeline cache"))?;
-    Ok((bytes, std::fs::metadata(file.path())?.ino()))
+    Ok((bytes, store.write_count()?))
 }
 
 fn persisted_cache(
@@ -64,20 +67,20 @@ fn persisted_cache(
 
 fn finish_handed_writes(
     state: &mut RendererState<RecordingControl>,
-    file: &CacheFile,
+    slot: &CacheSlot,
 ) -> Result<(), TestError> {
     let persisted = persisted_cache(state)?;
     persisted.writer.stop()?;
-    persisted.writer = CacheFileWriter::start(file.clone(), file.read()?, warn_of_failed_write)?;
+    persisted.writer = CacheWriter::start(slot.clone(), slot.read()?, warn_of_failed_write)?;
     Ok(())
 }
 
 fn report_failed_writes(
     state: &mut RendererState<RecordingControl>,
-    file: &CacheFile,
-) -> Result<Receiver<CacheFileError>, TestError> {
+    slot: &CacheSlot,
+) -> Result<Receiver<CacheError>, TestError> {
     let (failed, failures) = mpsc::channel();
-    persisted_cache(state)?.writer = CacheFileWriter::start(file.clone(), None, move |failure| {
+    persisted_cache(state)?.writer = CacheWriter::start(slot.clone(), None, move |failure| {
         let _test_gone_needs_no_failure = failed.send(failure);
     })?;
     Ok(failures)
@@ -89,54 +92,54 @@ fn pipelines_handed_to_writer(
     Ok(persisted_cache(state)?.pipelines_handed_to_writer)
 }
 
-fn setup_with(cache: &CacheDirectory) -> RendererSetup {
+fn setup_with(cache: &CacheStorage) -> RendererSetup {
     RendererSetup {
-        cache_directory: Some(cache.clone()),
+        cache_store: Some(cache.clone()),
         ..setup()
     }
 }
 
-fn pipeline_cache_of(cache: &CacheDirectory) -> CacheFile {
-    cache.file(CacheFileName::PipelineCache)
+fn pipeline_cache_of(cache: &CacheStorage) -> CacheSlot {
+    cache.slot(CacheEntry::PipelineCache)
 }
 
 #[test]
-fn a_frame_that_builds_pipelines_writes_the_cache_file_while_the_renderer_runs()
+fn a_frame_that_builds_pipelines_writes_the_cache_entry_while_the_renderer_runs()
 -> Result<(), TestError> {
-    let directory = tempfile::tempdir()?;
-    let cache = CacheDirectory::in_directory(directory.path().join("cache"));
-    let file = pipeline_cache_of(&cache);
+    let store = MemoryCacheStore::shared();
+    let cache = store.storage();
+    let slot = pipeline_cache_of(&cache);
     let mut state = started(&setup_with(&cache))?;
     let cache_uuid = state.gpu.device().physical_device().pipeline_cache_uuid();
     draw_one_frame(&mut state)?;
-    finish_handed_writes(&mut state, &file)?;
-    let (written, file_written) = written_cache(&file)?;
+    finish_handed_writes(&mut state, &slot)?;
+    let (written, writes_after_first) = written_cache(&store, &slot)?;
     assert_eq!(written.get(16..32), Some(cache_uuid.as_slice()));
     draw_one_frame(&mut state)?;
-    finish_handed_writes(&mut state, &file)?;
-    let (unchanged, file_after_the_same_frame) = written_cache(&file)?;
-    assert_eq!(file_after_the_same_frame, file_written);
+    finish_handed_writes(&mut state, &slot)?;
+    let (unchanged, writes_after_same_frame) = written_cache(&store, &slot)?;
+    assert_eq!(writes_after_same_frame, writes_after_first);
     assert_eq!(unchanged, written);
     drop(state);
     Ok(())
 }
 
 #[test]
-fn a_renderer_that_builds_no_pipeline_writes_no_cache_file() -> Result<(), TestError> {
-    let directory = tempfile::tempdir()?;
-    let cache = CacheDirectory::in_directory(directory.path().join("cache"));
-    let file = pipeline_cache_of(&cache);
+fn a_renderer_that_builds_no_pipeline_writes_no_cache_entry() -> Result<(), TestError> {
+    let store = MemoryCacheStore::shared();
+    let cache = store.storage();
+    let slot = pipeline_cache_of(&cache);
     drop(started(&setup_with(&cache))?);
-    assert_eq!(file.read()?, None);
+    assert_eq!(slot.read()?, None);
     Ok(())
 }
 
 #[test]
-fn a_renderer_started_over_the_cache_file_of_an_earlier_renderer_keeps_a_cache_of_its_device()
+fn a_renderer_started_over_the_cache_entry_of_an_earlier_renderer_keeps_a_cache_of_its_device()
 -> Result<(), TestError> {
-    let directory = tempfile::tempdir()?;
-    let cache = CacheDirectory::in_directory(directory.path().join("cache"));
-    let file = pipeline_cache_of(&cache);
+    let store = MemoryCacheStore::shared();
+    let cache = store.storage();
+    let slot = pipeline_cache_of(&cache);
     let mut first = started(&setup_with(&cache))?;
     let cache_uuid = first.gpu.device().physical_device().pipeline_cache_uuid();
     draw_one_frame(&mut first)?;
@@ -144,74 +147,70 @@ fn a_renderer_started_over_the_cache_file_of_an_earlier_renderer_keeps_a_cache_o
     let mut second = started(&setup_with(&cache))?;
     draw_one_frame(&mut second)?;
     drop(second);
-    let (written, _file) = written_cache(&file)?;
+    let (written, _writes) = written_cache(&store, &slot)?;
     assert_eq!(written.get(16..32), Some(cache_uuid.as_slice()));
     Ok(())
 }
 
-fn assert_started_over(cache: &CacheDirectory) -> Result<(), TestError> {
-    let file = pipeline_cache_of(cache);
+fn assert_started_over(
+    store: &Arc<MemoryCacheStore>,
+    cache: &CacheStorage,
+) -> Result<(), TestError> {
+    let slot = pipeline_cache_of(cache);
     let mut state = started(&setup_with(cache))?;
     let cache_uuid = state.gpu.device().physical_device().pipeline_cache_uuid();
     draw_one_frame(&mut state)?;
     drop(state);
-    let (written, _file) = written_cache(&file)?;
+    let (written, _writes) = written_cache(store, &slot)?;
     assert_eq!(written.get(16..32), Some(cache_uuid.as_slice()));
     Ok(())
 }
 
 #[test]
-fn a_renderer_starts_over_a_pipeline_cache_file_that_holds_no_cache() -> Result<(), TestError> {
-    let directory = tempfile::tempdir()?;
-    let cache = CacheDirectory::in_directory(directory.path().to_path_buf());
-    let file = pipeline_cache_of(&cache);
-    file.replace(b"no pipeline cache")?;
-    assert_started_over(&cache)
+fn a_renderer_starts_over_a_pipeline_cache_entry_that_holds_no_cache() -> Result<(), TestError> {
+    let store = MemoryCacheStore::shared();
+    let cache = store.storage();
+    let slot = pipeline_cache_of(&cache);
+    slot.replace(b"no pipeline cache")?;
+    assert_started_over(&store, &cache)
 }
 
 #[test]
-fn a_renderer_starts_over_a_corrupted_pipeline_cache_file() -> Result<(), TestError> {
-    let directory = tempfile::tempdir()?;
-    let cache = CacheDirectory::in_directory(directory.path().to_path_buf());
-    let file = pipeline_cache_of(&cache);
-    std::fs::write(file.path(), b"no pipeline cache")?;
-    assert!(matches!(file.read(), Err(CacheFileError::Corrupted { .. })));
-    assert_started_over(&cache)
-}
-
-fn blocked_cache_directory(
-    directory: &tempfile::TempDir,
-) -> Result<(CacheDirectory, std::path::PathBuf), TestError> {
-    let blocker = directory.path().join("cache");
-    std::fs::write(&blocker, b"a file where the cache directory belongs")?;
-    Ok((CacheDirectory::in_directory(blocker.clone()), blocker))
+fn a_renderer_starts_over_a_corrupted_pipeline_cache_entry() -> Result<(), TestError> {
+    let store = MemoryCacheStore::shared();
+    let cache = store.storage();
+    let slot = pipeline_cache_of(&cache);
+    store.set_raw(CacheEntry::PipelineCache, b"no pipeline cache".to_vec())?;
+    assert!(matches!(slot.read(), Err(CacheError::Corrupted { .. })));
+    assert_started_over(&store, &cache)
 }
 
 #[test]
-fn after_a_failed_cache_write_only_a_frame_that_builds_a_pipeline_writes_the_cache_file()
+fn after_a_failed_cache_write_only_a_frame_that_builds_a_pipeline_writes_the_cache_entry()
 -> Result<(), TestError> {
-    let directory = tempfile::tempdir()?;
-    let (cache, blocker) = blocked_cache_directory(&directory)?;
-    let file = pipeline_cache_of(&cache);
+    let store = MemoryCacheStore::shared();
+    store.set_blocked(true)?;
+    let cache = store.storage();
+    let slot = pipeline_cache_of(&cache);
     let mut state = started(&setup_with(&cache))?;
-    let failures = report_failed_writes(&mut state, &file)?;
+    let failures = report_failed_writes(&mut state, &slot)?;
     let cache_uuid = state.gpu.device().physical_device().pipeline_cache_uuid();
     draw_one_frame(&mut state)?;
     draw_one_frame(&mut state)?;
-    assert!(matches!(failures.recv()?, CacheFileError::Write { .. }));
-    assert!(file.read().is_err());
-    std::fs::remove_file(&blocker)?;
+    assert!(matches!(failures.recv()?, CacheError::Write { .. }));
+    assert!(slot.read().is_err());
+    store.set_blocked(false)?;
     let handed_before_the_same_frame = pipelines_handed_to_writer(&mut state)?;
     draw_one_frame(&mut state)?;
     assert_eq!(
         pipelines_handed_to_writer(&mut state)?,
         handed_before_the_same_frame
     );
-    assert_eq!(file.read()?, None);
+    assert_eq!(slot.read()?, None);
     draw_frame_of(&mut state, &image_scene()?)?;
     assert!(pipelines_handed_to_writer(&mut state)? > handed_before_the_same_frame);
-    finish_handed_writes(&mut state, &file)?;
-    let (written, _file) = written_cache(&file)?;
+    finish_handed_writes(&mut state, &slot)?;
+    let (written, _writes) = written_cache(&store, &slot)?;
     assert_eq!(written.get(16..32), Some(cache_uuid.as_slice()));
     drop(state);
     assert_eq!(failures.iter().count(), 0);
@@ -220,19 +219,20 @@ fn after_a_failed_cache_write_only_a_frame_that_builds_a_pipeline_writes_the_cac
 
 #[test]
 fn a_renderer_that_failed_to_write_the_cache_writes_it_when_it_stops() -> Result<(), TestError> {
-    let directory = tempfile::tempdir()?;
-    let (cache, blocker) = blocked_cache_directory(&directory)?;
-    let file = pipeline_cache_of(&cache);
+    let store = MemoryCacheStore::shared();
+    store.set_blocked(true)?;
+    let cache = store.storage();
+    let slot = pipeline_cache_of(&cache);
     let mut state = started(&setup_with(&cache))?;
-    let failures = report_failed_writes(&mut state, &file)?;
+    let failures = report_failed_writes(&mut state, &slot)?;
     let cache_uuid = state.gpu.device().physical_device().pipeline_cache_uuid();
     draw_one_frame(&mut state)?;
-    assert!(matches!(failures.recv()?, CacheFileError::Write { .. }));
-    assert!(file.read().is_err());
-    std::fs::remove_file(&blocker)?;
+    assert!(matches!(failures.recv()?, CacheError::Write { .. }));
+    assert!(slot.read().is_err());
+    store.set_blocked(false)?;
     drop(state);
     assert_eq!(failures.iter().count(), 0);
-    let (written, _file) = written_cache(&file)?;
+    let (written, _writes) = written_cache(&store, &slot)?;
     assert_eq!(written.get(16..32), Some(cache_uuid.as_slice()));
     Ok(())
 }

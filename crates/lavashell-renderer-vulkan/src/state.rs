@@ -18,7 +18,7 @@ use lavashell_core::prelude::{OutputInfo, OutputRequest, ScaledViewport, SceneSn
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_draw::{PathData, select_backend};
 use lavashell_platform::{
-    Attach, CacheFileName, CommitOutcome, Drawn, ExportedSurfaceService, PresentFrame, Reattach,
+    Attach, CacheEntry, CommitOutcome, Drawn, ExportedSurfaceService, PresentFrame, Reattach,
     RendererSetup, RendererStart, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use lavashell_renderer::{DamageMode, Painter, StreamBackend};
@@ -84,19 +84,17 @@ impl<C: SurfaceControl, S: StreamBackend<Gpu = VulkanRenderer, Import = ForeignI
             .map_err(StateError::CreatePainter)?;
         let mut offered = Store::default();
         offered.layer(|layer: &mut OfferedDevice| layer.offer(Arc::clone(gpu.device())));
-        let cache_directory = setup.cache_directory.as_ref();
-        let calibration = cache_directory.map(|directory| {
-            StoredShaderCalibration::read(directory.file(CacheFileName::ShaderCalibration))
-        });
+        let cache_store = setup.cache_store.as_ref();
+        let calibration = cache_store
+            .map(|store| StoredShaderCalibration::read(store.slot(CacheEntry::ShaderCalibration)));
         offered.layer(|layer: &mut OfferedShaderCalibration| {
             if let Some(calibration) = &calibration {
                 calibration.offer(layer);
             }
             layer.set_probes(shader_probes(start));
         });
-        let stored = cache_directory.map(|directory| {
-            StoredPipelineCache::read(directory.file(CacheFileName::PipelineCache))
-        });
+        let stored = cache_store
+            .map(|store| StoredPipelineCache::read(store.slot(CacheEntry::PipelineCache)));
         if let Some(stored) = &stored {
             stored.offer(&mut offered);
         }

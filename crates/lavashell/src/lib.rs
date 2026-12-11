@@ -185,7 +185,7 @@ pub mod prelude {
     pub use lavashell_runtime::watches::Error as WatchError;
     pub use lavashell_runtime::window::{OpeningSize, Window};
     pub use lavashell_runtime::{
-        App, HostedView, HostedViews, KeyboardPolicy, Layer, OutputId, PanelOptions,
-        WindowPlacement,
+        App, CacheEntry, CacheStore, HostedView, HostedViews, KeyboardPolicy, Layer, OutputId,
+        PanelOptions, WindowPlacement,
     };
 }
