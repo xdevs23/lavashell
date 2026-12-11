@@ -100,8 +100,8 @@ pub use render_pass::{
 };
 pub use sampler_conversion::{ConversionKey, SamplerConversion};
 pub use shader::{
-    CombineSamplerError, ImageSamplerPair, PairRole, ResourceSlot, ShaderError, ShaderModule,
-    ShaderStage, ShaderStages, ValidatedShaderWords,
+    CombineSamplerError, ImageSamplerPair, PairRole, RelaxPrecisionError, ResourceSlot,
+    ShaderError, ShaderModule, ShaderPrecision, ShaderStage, ShaderStages, ValidatedShaderWords,
 };
 pub use shader_calibration::{MeasuredShaderCalibration, OfferedShaderCalibration, ShaderProbes};
 pub use signaled_semaphore::SignaledSemaphore;

@@ -3,11 +3,14 @@ use super::*;
 use crate::external_layouts::EXTERNAL_PAIR;
 use lavashell_draw::BlendMode;
 use lavashell_draw_shaders::{
-    BlendRoute, Brushing, Coverage, DrawShaderError, DualSource, ExternalBrushing, MenuGroup,
-    ShaderTarget,
+    BlendRoute, BlurOutput, BlurStep, Brushing, Coverage, DrawShaderError, DualSource,
+    ExternalBrushing, MenuGroup, ShaderTarget,
 };
 use lavashell_test_draw_programs::{ProgramsFailure, every_program};
-use lavashell_test_vulkan::{SpirvValError, UnreadableSpirv, validate_with_spirv_val};
+use lavashell_test_vulkan::{
+    RelaxedOpKind, SpirvValError, UnreadableSpirv, inspect_relaxed_precision,
+    validate_with_spirv_val,
+};
 use lavashell_vulkan::ShaderError;
 use std::collections::HashSet;
 
@@ -35,6 +38,12 @@ enum EntryPointWordsFailure {
     },
     #[error("the size queries of the entry point {entry} cannot be read")]
     SizeQueries {
+        entry: String,
+        #[source]
+        source: UnreadableSpirv,
+    },
+    #[error("the relaxed precision decorations of the entry point {entry} cannot be read")]
+    RelaxedAudit {
         entry: String,
         #[source]
         source: UnreadableSpirv,
@@ -181,6 +190,102 @@ fn ramp_entries_omit_image_sampling_functions() -> Result<(), EntryPointWordsFai
         assert!(!names.contains(&"image_mipmapped"), "{entry}: {names:?}");
         assert!(!names.contains(&"image_bilinear"), "{entry}: {names:?}");
         assert!(!names.contains(&"paint_position"), "{entry}: {names:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn relaxed_precision_blur_and_draw_fragments_pass_spirv_val_and_decorate_color_ops()
+-> Result<(), EntryPointWordsFailure> {
+    let blur = Program::parse_blur(BlurOutput::Unorm8, ShaderTarget::VULKAN)?;
+    for step in BlurStep::ALL {
+        let entry = step.fragment_entry();
+        let compiled = fragment_words(&blur, entry, ShaderPrecision::RelaxedFragmentColor)?;
+        validate_with_spirv_val(&compiled).map_err(|source| EntryPointWordsFailure::SpirvVal {
+            entry: entry.to_owned(),
+            source,
+        })?;
+        let audit = inspect_relaxed_precision(compiled.words()).map_err(|source| {
+            EntryPointWordsFailure::RelaxedAudit {
+                entry: entry.to_owned(),
+                source,
+            }
+        })?;
+        assert_eq!(audit.violations, Vec::new(), "blur {entry}");
+        assert!(
+            audit.decorated_count > 1,
+            "blur {entry} decorated only {} ids",
+            audit.decorated_count
+        );
+        assert_eq!(audit.decorated_output_vars, 1, "blur {entry}");
+        assert_eq!(audit.decorated_input_loads, 0, "blur {entry}");
+        assert!(
+            audit.op_kinds.contains(&RelaxedOpKind::ImageSampleOrFetch),
+            "blur {entry}"
+        );
+        assert!(
+            audit.op_kinds.contains(&RelaxedOpKind::ColorArithmetic),
+            "blur {entry}"
+        );
+    }
+
+    let routes = [
+        BlendRoute::SingleSource(BlendMode::SrcOver),
+        BlendRoute::SingleSource(BlendMode::Screen),
+        BlendRoute::DualSource(BlendMode::Src),
+        BlendRoute::DestinationRead,
+    ];
+    for menu in [MenuGroup::Rects, MenuGroup::Full] {
+        let program = Program::parse_draw(menu.group(), ShaderTarget::VULKAN)?;
+        for route in routes {
+            for brushing in Brushing::ALL {
+                let entry = brushing.fragment_entry(route);
+                let compiled =
+                    fragment_words(&program, entry, ShaderPrecision::RelaxedFragmentColor)?;
+                validate_with_spirv_val(&compiled).map_err(|source| {
+                    EntryPointWordsFailure::SpirvVal {
+                        entry: entry.to_owned(),
+                        source,
+                    }
+                })?;
+                let audit = inspect_relaxed_precision(compiled.words()).map_err(|source| {
+                    EntryPointWordsFailure::RelaxedAudit {
+                        entry: entry.to_owned(),
+                        source,
+                    }
+                })?;
+                assert_eq!(
+                    audit.violations,
+                    Vec::new(),
+                    "draw {menu:?} {route:?} {entry}"
+                );
+                assert!(
+                    audit.decorated_count > 1,
+                    "draw {menu:?} {route:?} {entry} decorated only {} ids",
+                    audit.decorated_count
+                );
+                assert!(audit.decorated_output_vars >= 1, "draw {menu:?} {entry}");
+                if matches!(brushing, Brushing::Ramp | Brushing::GlyphRamp) {
+                    assert_eq!(
+                        audit.decorated_input_loads, 0,
+                        "ramp UV varying must stay full precision in {menu:?} {entry}"
+                    );
+                    assert!(
+                        audit.op_kinds.contains(&RelaxedOpKind::ImageSampleOrFetch),
+                        "{menu:?} {entry}"
+                    );
+                }
+                if menu == MenuGroup::Rects
+                    && brushing == Brushing::Shape
+                    && route != BlendRoute::DestinationRead
+                {
+                    assert_eq!(
+                        audit.decorated_input_loads, 1,
+                        "shape color input must relax while geometry varyings stay full in {entry}"
+                    );
+                }
+            }
+        }
     }
     Ok(())
 }

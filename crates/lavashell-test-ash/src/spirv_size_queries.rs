@@ -25,7 +25,7 @@ impl SizeQuery {
 
 #[derive(Debug, thiserror::Error)]
 #[error("the words do not parse as SPIR-V")]
-pub struct UnreadableSpirv(#[source] ParseState);
+pub struct UnreadableSpirv(#[source] pub(crate) ParseState);
 
 pub fn size_queries_in(words: &[u32]) -> Result<Vec<SizeQuery>, UnreadableSpirv> {
     let module = load_words(words).map_err(UnreadableSpirv)?;

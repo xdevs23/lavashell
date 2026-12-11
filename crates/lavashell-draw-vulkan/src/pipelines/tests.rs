@@ -14,7 +14,7 @@ use lavashell_draw_shaders::{
     BlendRoute, BlurStep, Brushing, Coverage, DualSource, MenuGroup, ShaderGroup, ShaderProgram,
 };
 use lavashell_enum_values::FlagSet;
-use lavashell_vulkan::{DeviceFeature, Features, PipelineCache};
+use lavashell_vulkan::{DeviceFeature, Features, PipelineCache, ShaderPrecision};
 use std::collections::HashSet;
 
 fn new_pipelines(features: Features) -> Result<Pipelines, DeviceTestFailure> {
@@ -226,6 +226,55 @@ fn a_draw_group_built_before_the_full_group_parses_only_its_own_program()
     let parsed: HashSet<_> = pipelines.modules.keys().copied().collect();
     assert_eq!(parsed, HashSet::from([ShaderProgram::Draw(rects)]));
     Ok(())
+}
+
+#[test]
+fn relaxed_fragment_precision_applies_only_to_eight_bit_draw_and_blur_pipelines() {
+    let route = BlendRoute::SingleSource(BlendMode::SrcOver);
+    let rects = MenuGroup::Rects.group();
+    assert_eq!(
+        PipelineKey::Draw(Brushing::Shape, route, rects, TargetFormat::Rgba8Srgb)
+            .fragment_precision(),
+        ShaderPrecision::RelaxedFragmentColor
+    );
+    assert_eq!(
+        PipelineKey::Draw(Brushing::Shape, route, rects, TargetFormat::Bgra8Srgb)
+            .fragment_precision(),
+        ShaderPrecision::RelaxedFragmentColor
+    );
+    assert_eq!(
+        PipelineKey::Draw(Brushing::Shape, route, rects, TargetFormat::Rgba16F)
+            .fragment_precision(),
+        ShaderPrecision::Full
+    );
+    assert_eq!(
+        PipelineKey::Blur(BlurStep::Convolve2d, TargetFormat::Rgba8Srgb).fragment_precision(),
+        ShaderPrecision::RelaxedFragmentColor
+    );
+    assert_eq!(
+        PipelineKey::Blur(BlurStep::Convolve2d, TargetFormat::Rgba16F).fragment_precision(),
+        ShaderPrecision::Full
+    );
+    assert_eq!(
+        PipelineKey::Copy(TargetFormat::Rgba8Srgb).fragment_precision(),
+        ShaderPrecision::Full
+    );
+    assert_eq!(
+        PipelineKey::Encode(OutputTexels::Rgba8Srgb).fragment_precision(),
+        ShaderPrecision::Full
+    );
+    assert_eq!(
+        PipelineKey::Decode.fragment_precision(),
+        ShaderPrecision::Full
+    );
+    assert_eq!(
+        PipelineKey::HalveLevel.fragment_precision(),
+        ShaderPrecision::Full
+    );
+    assert_eq!(
+        PipelineKey::PlaceLevel.fragment_precision(),
+        ShaderPrecision::Full
+    );
 }
 
 mod convolve_2d;

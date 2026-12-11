@@ -19,10 +19,18 @@ use std::ffi::{CString, NulError};
 use std::sync::Arc;
 
 mod combined_sampler;
+mod relaxed_precision;
 
 pub use combined_sampler::{CombineSamplerError, ImageSamplerPair, PairRole, ResourceSlot};
+pub use relaxed_precision::RelaxPrecisionError;
 
 flag_set!(pub enum ShaderStage in ShaderStages { Vertex, Fragment } pub const ALL;);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ShaderPrecision {
+    Full,
+    RelaxedFragmentColor,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ShaderError {
@@ -44,6 +52,8 @@ pub enum ShaderError {
     WriteSpirv(#[source] spv::Error),
     #[error("cannot combine the image and the sampler of the pair")]
     CombineSampler(#[source] CombineSamplerError),
+    #[error("cannot relax the fragment color precision of the shader")]
+    RelaxPrecision(#[source] RelaxPrecisionError),
     #[error("cannot create a shader module")]
     CreateModule(#[source] vk::Result),
 }
@@ -69,6 +79,7 @@ pub(crate) struct StageInterface<'shader> {
     pub(crate) interface: &'shader ShaderInterface,
 }
 
+#[derive(Clone)]
 pub struct ValidatedShaderWords {
     words: Vec<u32>,
     stage: ShaderStage,
@@ -166,6 +177,22 @@ impl ValidatedShaderWords {
         self.words = combined_sampler::combine_words(&self.words, pair).map_err(combine)?;
         Ok(self)
     }
+
+    pub fn with_precision(mut self, precision: ShaderPrecision) -> Result<Self, ShaderError> {
+        match precision {
+            ShaderPrecision::Full => Ok(self),
+            ShaderPrecision::RelaxedFragmentColor => {
+                if self.stage != ShaderStage::Fragment {
+                    return Err(ShaderError::RelaxPrecision(
+                        RelaxPrecisionError::NotFragmentShader,
+                    ));
+                }
+                self.words = relaxed_precision::relax_fragment_color_words(&self.words)
+                    .map_err(ShaderError::RelaxPrecision)?;
+                Ok(self)
+            }
+        }
+    }
 }
 
 impl ShaderModule {
@@ -186,10 +213,12 @@ impl ShaderModule {
         // `Arc` and offers Vulkan 1.1, which accepts SPIR-V 1.3. naga wrote the words as SPIR-V 1.3 from a module that
         // passed every validation of naga. `combine_image_sampler` changes them only where the one image of its pair
         // is sampled with the one sampler of its pair, which it replaces by a load of the image as a combined image
-        // sampler, and refuses words that use either otherwise. The device enabled each feature that the module needs,
-        // which includes robust buffer access for every module that reads a storage buffer, so the storage buffer reads
-        // that naga wrote without bounds checks cannot reach memory outside the bound range. Robust buffer access does
-        // not cover images, so naga clamps every image load into the image it reads.
+        // sampler, and refuses words that use either otherwise. `with_precision` adds only core SPIR-V 1.0
+        // `RelaxedPrecision` decorations on numeric fragment color values and fragment output or local variables. The
+        // device enabled each feature that the module needs, which includes robust buffer access for every module that
+        // reads a storage buffer, so the storage buffer reads that naga wrote without bounds checks cannot reach memory
+        // outside the bound range. Robust buffer access does not cover images, so naga clamps every image load into the
+        // image it reads.
         let handle = unsafe { device.ash().create_shader_module(&info, None) }
             .map_err(ShaderError::CreateModule)?;
         Ok(Self {
@@ -244,7 +273,8 @@ impl NamesNextStep for ShaderError {
             | Self::Resource { .. }
             | Self::UnsignedImageLoadCoordinates { .. }
             | Self::WriteSpirv(_)
-            | Self::CombineSampler(_) => NextStep::ReportTheFailure,
+            | Self::CombineSampler(_)
+            | Self::RelaxPrecision(_) => NextStep::ReportTheFailure,
         }
     }
 }

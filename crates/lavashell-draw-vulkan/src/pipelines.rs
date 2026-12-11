@@ -17,7 +17,7 @@ use lavashell_draw_shaders::{
 };
 use lavashell_vulkan::{
     AttachmentLoad, Blend, Device, GraphicsPipeline, PipelineCache, PipelineLayout, RenderPass,
-    ShaderStage,
+    ShaderPrecision, ShaderStage,
 };
 use shapes::DrawLayouts;
 pub(crate) use shapes::{
@@ -96,6 +96,19 @@ impl PipelineKey {
             Self::Copy(_) => COPY_ENTRY,
             Self::HalveLevel => HALVE_LEVEL_ENTRY,
             Self::PlaceLevel => PLACE_LEVEL_ENTRY,
+        }
+    }
+
+    const fn fragment_precision(self) -> ShaderPrecision {
+        match self {
+            Self::Draw(_, _, _, format) | Self::Blur(_, format) => format.fragment_precision(),
+            Self::Program(..)
+            | Self::External(_)
+            | Self::Encode(_)
+            | Self::Decode
+            | Self::Copy(_)
+            | Self::HalveLevel
+            | Self::PlaceLevel => ShaderPrecision::Full,
         }
     }
 }
@@ -277,6 +290,7 @@ impl Pipelines {
             layout,
             vertex: key.vertex_entry(),
             entry: key.fragment_entry(self.shapes.dual_source),
+            precision: key.fragment_precision(),
             blend,
         };
         let cache = Arc::clone(&self.cache);

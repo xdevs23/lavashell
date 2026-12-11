@@ -17,7 +17,10 @@ pub use dma_buf::{DmaBufGpuWriter, DmaBufWriteError, write_linear_dma_buf};
 pub use external_encoding::ExternalEncoding;
 pub use foreign_producer::{ForeignProducer, ForeignProducerError, ProducerStep};
 pub use headless_window::HeadlessWindow;
-pub use lavashell_test_ash::{SizeQuery, SpirvValError, UnreadableSpirv, size_queries_in};
+pub use lavashell_test_ash::{
+    RelaxedOpKind, RelaxedPrecisionAudit, RelaxedPrecisionViolation, SizeQuery, SpirvValError,
+    UnreadableSpirv, inspect_relaxed_precision, size_queries_in,
+};
 pub use memory_type::host_readable_memory_type;
 pub use produced_memory::ProducedForeignMemory;
 pub use render_area_tiles::open_test_device_reporting_render_area_tiles;

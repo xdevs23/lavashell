@@ -16,7 +16,7 @@ use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{
     AttachmentLayout, AttachmentLoad, ColorAttachment, ColorFormat, DescriptorBinding,
     DescriptorKind, DescriptorSetLayout, Device, ImageFormat, PipelineLayout, PushConstantRange,
-    RenderPass, Sampler, ShaderStage, ShaderStages,
+    RenderPass, Sampler, ShaderPrecision, ShaderStage, ShaderStages,
 };
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -55,6 +55,13 @@ impl TargetFormat {
         match self.blur_format() {
             Self::Rgba16F => BlurOutput::Float16,
             Self::Rgba8Srgb | Self::Bgra8Srgb => BlurOutput::Unorm8,
+        }
+    }
+
+    pub(crate) const fn fragment_precision(self) -> ShaderPrecision {
+        match self {
+            Self::Rgba16F => ShaderPrecision::Full,
+            Self::Rgba8Srgb | Self::Bgra8Srgb => ShaderPrecision::RelaxedFragmentColor,
         }
     }
 
