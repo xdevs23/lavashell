@@ -256,3 +256,62 @@ fn promoted_clipped_sharp_rects_bands_and_split_folded_blurs_match_reference()
     parity_with_reference(blur_scene)?.assert_within_bounds("split and folded dual backdrop blurs");
     Ok(())
 }
+
+#[test]
+fn classified_clipped_rrects_bands_and_interpolated_masks_match_reference()
+-> Result<(), VulkanTestFailure> {
+    let outer_clip = rounded([10.0, 10.0, 186.0, 150.0], 22.0)?;
+    let inner_clip = rounded([18.5, 16.25, 178.5, 144.75], 16.0)?;
+    let shifted_card = rounded([26.0, 24.0, 200.0, 164.0], 14.0)?;
+    let tighter_card = rounded([10.0, 10.0, 96.0, 80.0], 8.0)?;
+    let header = RoundedRect::sharp(rect(10.0, 10.0, 186.0, 44.0)?);
+    let band_outer = rounded([10.0, 74.0, 140.0, 150.0], 16.0)?;
+    let band_inner = rounded([16.0, 80.0, 134.0, 144.0], 10.0)?;
+    let grad = gradient(196.0)?;
+    let shadow = RoundedShadow {
+        caster: rounded([40.0, 48.0, 148.0, 114.0], 14.0)?,
+        sigma: PositiveScalar::new(24.0)?,
+        color: WorkingColor::from_srgb_u8(15, 20, 35, 190),
+        interior: ShadowInterior::Cut,
+    };
+    let drawn_shadow = RoundedShadow {
+        caster: rounded([64.0, 20.0, 168.0, 86.0], 12.0)?,
+        sigma: PositiveScalar::new(18.0)?,
+        color: WorkingColor::from_srgb_u8(20, 45, 80, 175),
+        interior: ShadowInterior::Drawn,
+    };
+
+    let mut rrect_session = FrameSession::default();
+    let rrect_scene = record(&mut rrect_session, PixelExtent::new(196, 160)?, |draft| {
+        draft.draw(|leaf| {
+            leaf.clipped(outer_clip, |inside| {
+                inside.fill_rounded_rect(shifted_card, grad.clone());
+                inside.fill_rounded_rect(header, solid(235, 160, 70, 210));
+                inside.clipped(inner_clip, |nested| {
+                    nested.fill_rounded_rect(tighter_card, solid(80, 175, 240, 220));
+                });
+            });
+        });
+    });
+    parity_with_reference(rrect_scene)?.assert_within_bounds("classified clipped rrects");
+
+    let mut band_session = FrameSession::default();
+    let band_scene = record(&mut band_session, PixelExtent::new(196, 160)?, |draft| {
+        draft.draw(|leaf| {
+            leaf.clipped(outer_clip, |inside| {
+                inside.fill_band(band_outer, band_inner, solid(240, 235, 140, 230));
+            });
+        });
+    });
+    parity_with_reference(band_scene)?.assert_within_bounds("classified clipped band");
+
+    let mut mask_session = FrameSession::default();
+    let mask_scene = record(&mut mask_session, PixelExtent::new(196, 160)?, |draft| {
+        draft.draw(|leaf| {
+            leaf.rounded_shadow(drawn_shadow);
+            leaf.rounded_shadow(shadow);
+        });
+    });
+    parity_with_reference(mask_scene)?.assert_within_bounds("interpolated bilinear masks");
+    Ok(())
+}

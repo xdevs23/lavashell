@@ -18,7 +18,7 @@ fn sheen(
     Ok(RunPiece {
         coverage: Coverage::Shared,
         source: PieceSource::Program(ProgramId::of::<Sheen>()),
-        drawn: Some(PixelRect::from_edges(left, top, right, bottom)?),
+        drawn: DrawnQuads::One(PixelRect::from_edges(left, top, right, bottom)?),
         range: RangeId::Frame,
         instances: id..id + 1,
         needs: ShaderFeatures::default(),

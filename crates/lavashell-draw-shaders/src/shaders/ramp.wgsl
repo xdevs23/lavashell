@@ -15,33 +15,56 @@ fn ramp_extend(extend: u32, raw_t: f32) -> f32 {
     }
 }
 
-fn ramp_source(fragment: RampFragment) -> vec4<f32> {
+fn ramp_source(
+    color: vec4<f32>,
+    ramp_mode: vec2<u32>,
+    paint_at: vec2<f32>,
+    opacity: f32,
+) -> vec4<f32> {
     let raw_t = select(
-        length(fragment.paint_at),
-        fragment.paint_at.x,
-        fragment.ramp_mode.x == GRADIENT_LINEAR,
+        length(paint_at),
+        paint_at.x,
+        ramp_mode.x == GRADIENT_LINEAR,
     );
-    let extend = fragment.ramp_mode.y;
+    let extend = ramp_mode.y;
     if (extend == EXTEND_DECAL && (raw_t < 0.0 || raw_t > 1.0)) {
         return vec4<f32>(0.0);
     }
     let t = select(raw_t, ramp_extend(extend, raw_t), extend != EXTEND_DECAL);
-    let uv = vec2<f32>(fragment.color.x + t * fragment.color.y, fragment.color.z);
-    return textureSampleLevel(brush_image, linear_sampler, uv, 0.0) * fragment.offset_opacity_clip.z;
+    let uv = vec2<f32>(color.x + t * color.y, color.z);
+    return textureSampleLevel(brush_image, linear_sampler, uv, 0.0) * opacity;
 }
 
 fn shade_ramp(fragment: RampFragment) -> Shaded {
     let coverage = covered_or_discarded(vec4<f32>(ramp_coverage(fragment)));
-    return Shaded(coverage, ramp_source(fragment));
+    return Shaded(
+        coverage,
+        ramp_source(
+            fragment.color,
+            fragment.ramp_mode,
+            fragment.paint_at,
+            fragment.offset_opacity_clip.z,
+        ),
+    );
 }
 
-fn shade_glyph_ramp(fragment: RampFragment) -> Shaded {
-    let coverage = masked_coverage(
-        ramp_coverage(fragment),
+fn shade_glyph_ramp(fragment: GlyphRampFragment) -> Shaded {
+    let coverage = masked_coverage_interpolated(
+        glyph_ramp_coverage(fragment),
         fragment.shape,
         local_position(fragment.position, fragment.offset_opacity_clip.xy),
+        fragment.mask_uv,
+        fragment.mask_bounds,
     );
-    return Shaded(coverage, ramp_source(fragment));
+    return Shaded(
+        coverage,
+        ramp_source(
+            fragment.color,
+            fragment.ramp_mode,
+            fragment.paint_at,
+            fragment.offset_opacity_clip.z,
+        ),
+    );
 }
 
 @fragment
@@ -50,7 +73,12 @@ fn fs_ramp_over(fragment: RampFragment) -> @location(0) vec4<f32> {
     if (coverage <= 0.0) {
         return vec4<f32>(0.0);
     }
-    return ramp_source(fragment) * coverage;
+    return ramp_source(
+        fragment.color,
+        fragment.ramp_mode,
+        fragment.paint_at,
+        fragment.offset_opacity_clip.z,
+    ) * coverage;
 }
 
 @fragment
@@ -72,32 +100,39 @@ fn fs_ramp_read(fragment: RampFragment) -> @location(0) vec4<f32> {
 }
 
 @fragment
-fn fs_glyph_ramp_over(fragment: RampFragment) -> @location(0) vec4<f32> {
-    let coverage = masked_coverage_over(
-        ramp_coverage(fragment),
+fn fs_glyph_ramp_over(fragment: GlyphRampFragment) -> @location(0) vec4<f32> {
+    let coverage = masked_coverage_over_interpolated(
+        glyph_ramp_coverage(fragment),
         fragment.shape,
         local_position(fragment.position, fragment.offset_opacity_clip.xy),
+        fragment.mask_uv,
+        fragment.mask_bounds,
     );
     if (all(coverage <= vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
-    return ramp_source(fragment) * coverage;
+    return ramp_source(
+        fragment.color,
+        fragment.ramp_mode,
+        fragment.paint_at,
+        fragment.offset_opacity_clip.z,
+    ) * coverage;
 }
 
 @fragment
-fn fs_glyph_ramp_single(fragment: RampFragment) -> @location(0) vec4<f32> {
+fn fs_glyph_ramp_single(fragment: GlyphRampFragment) -> @location(0) vec4<f32> {
     let shaded = shade_glyph_ramp(fragment);
     return shaded.source * shaded.coverage;
 }
 
 @fragment
-fn fs_glyph_ramp_dual(fragment: RampFragment) -> DualOutput {
+fn fs_glyph_ramp_dual(fragment: GlyphRampFragment) -> DualOutput {
     let shaded = shade_glyph_ramp(fragment);
     return dual_output(shaded);
 }
 
 @fragment
-fn fs_glyph_ramp_read(fragment: RampFragment) -> @location(0) vec4<f32> {
+fn fs_glyph_ramp_read(fragment: GlyphRampFragment) -> @location(0) vec4<f32> {
     let shaded = shade_glyph_ramp(fragment);
     return read_output(shaded, pixel_of(fragment.position));
 }

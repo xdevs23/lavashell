@@ -5,8 +5,10 @@ use super::*;
 fn analytical_gradient_under_curved_clip_routes_to_rect_gradients_and_clipped_gradients()
 -> Result<(), GpuDrawError> {
     let card_rect = PixelRect::from_edges(20.0, 20.0, 220.0, 140.0)?;
-    let card = RoundedRect::new(card_rect, CornerRadii::uniform(16.0)?);
-    let outer_clip = RoundedRect::new(card_rect, CornerRadii::uniform(4.0)?);
+    let larger_card = RoundedRect::new(card_rect, CornerRadii::uniform(16.0)?);
+    let smaller_clip = RoundedRect::new(card_rect, CornerRadii::uniform(4.0)?);
+    let card = RoundedRect::new(card_rect, CornerRadii::uniform(12.0)?);
+    let outer_clip = RoundedRect::new(card_rect, CornerRadii::uniform(20.0)?);
     let mid = UnitInterval::new(0.5)?;
     let red = WorkingColor::from_srgb_u8(250, 90, 40, 255);
     let blue = WorkingColor::from_srgb_u8(40, 120, 240, 255);
@@ -27,6 +29,19 @@ fn analytical_gradient_under_curved_clip_routes_to_rect_gradients_and_clipped_gr
         GradientExtend::Clamp,
         InterpolationSpace::Oklab,
     )?));
+    let promoted = pack_specialized(512, |leaf| {
+        leaf.clipped(smaller_clip, |inside| {
+            inside.fill_rounded_rect(larger_card, paint.clone());
+        });
+        Ok(())
+    })?;
+    assert_eq!(
+        promoted.groups(),
+        [
+            MenuGroup::RectGradients.group(),
+            MenuGroup::Gradients.group(),
+        ]
+    );
     let clipped = pack_specialized(512, |leaf| {
         leaf.clipped(outer_clip, |inside| {
             inside.fill_rounded_rect(card, paint);
@@ -37,6 +52,7 @@ fn analytical_gradient_under_curved_clip_routes_to_rect_gradients_and_clipped_gr
         clipped.groups(),
         [
             MenuGroup::RectGradients.group(),
+            MenuGroup::Gradients.group(),
             MenuGroup::ClippedGradients.group(),
         ]
     );

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::programs::{VS_INDEXED_ENTRY, VS_LAYER_ENTRY, VS_RAMP_ENTRY, VS_SHAPE_ENTRY};
+use crate::programs::{
+    VS_GLYPH_ENTRY, VS_GLYPH_RAMP_ENTRY, VS_INDEXED_ENTRY, VS_LAYER_ENTRY, VS_RAMP_ENTRY,
+    VS_SHAPE_ENTRY,
+};
 use crate::shader_groups::{ShaderFeature, ShaderFeatures};
 use lavashell_enum_values::FlagSet;
 use std::fmt;
@@ -85,6 +88,19 @@ const INDEXED_FIELDS: &[VaryingField] = &[VaryingField {
     wgsl_type: "vec2<u32>",
 }];
 
+const MASK_FIELDS: &[VaryingField] = &[
+    VaryingField {
+        flat: false,
+        name: "mask_uv",
+        wgsl_type: "vec2<f32>",
+    },
+    VaryingField {
+        flat: true,
+        name: "mask_bounds",
+        wgsl_type: "vec4<f32>",
+    },
+];
+
 const CLIP_FIELDS: &[VaryingField] = &[
     VaryingField {
         flat: true,
@@ -102,12 +118,20 @@ fn write_fragment_struct(
     out: &mut fmt::Formatter<'_>,
     struct_name: &str,
     extra: &[VaryingField],
+    has_mask: bool,
     has_clips: bool,
 ) -> fmt::Result {
     writeln!(out, "struct {struct_name} {{")?;
     writeln!(out, "    @builtin(position) position: vec4<f32>,")?;
+    let mask = if has_mask { MASK_FIELDS } else { &[] };
     let clips = if has_clips { CLIP_FIELDS } else { &[] };
-    for (location, field) in BASE_FIELDS.iter().chain(extra).chain(clips).enumerate() {
+    for (location, field) in BASE_FIELDS
+        .iter()
+        .chain(extra)
+        .chain(mask)
+        .chain(clips)
+        .enumerate()
+    {
         let interp = if field.flat {
             " @interpolate(flat)"
         } else {
@@ -120,6 +144,12 @@ fn write_fragment_struct(
         )?;
     }
     writeln!(out, "}};\n")
+}
+
+fn write_mask_assigns(out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    writeln!(out, "    let mask = mask_vertex(v.shape, v.local_at);")?;
+    writeln!(out, "    out.mask_uv = mask.uv;")?;
+    writeln!(out, "    out.mask_bounds = mask.bounds;")
 }
 
 fn write_clip_assigns(out: &mut fmt::Formatter<'_>, has_clips: bool) -> fmt::Result {
@@ -210,14 +240,21 @@ impl FragmentInterface {
         } else {
             SOLID_SHAPE_FIELDS
         };
-        write_fragment_struct(out, "ShapeFragment", shape_fields, self.has_clips)?;
-        write_fragment_struct(out, "LayerFragment", LAYER_FIELDS, self.has_clips)?;
-        write_fragment_struct(out, "RampFragment", RAMP_FIELDS, self.has_clips)?;
-        write_fragment_struct(out, "IndexedFragment", INDEXED_FIELDS, self.has_clips)
+        write_fragment_struct(out, "ShapeFragment", shape_fields, false, self.has_clips)?;
+        write_fragment_struct(out, "GlyphFragment", shape_fields, true, self.has_clips)?;
+        write_fragment_struct(out, "LayerFragment", LAYER_FIELDS, false, self.has_clips)?;
+        write_fragment_struct(out, "RampFragment", RAMP_FIELDS, false, self.has_clips)?;
+        write_fragment_struct(out, "GlyphRampFragment", RAMP_FIELDS, true, self.has_clips)?;
+        write_fragment_struct(
+            out,
+            "IndexedFragment",
+            INDEXED_FIELDS,
+            false,
+            self.has_clips,
+        )
     }
 
-    fn write_vertex_entries(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_vertex_header(out, VS_SHAPE_ENTRY, "ShapeFragment")?;
+    fn write_shape_paint_assigns(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(out, "    out.color = instance_color(v.index);")?;
         if self.has_gradient {
             writeln!(out, "    out.paint = instance_paint(v.index).xy;")?;
@@ -227,6 +264,28 @@ impl FragmentInterface {
                 "    out.paint_at = vec2<f32>(dot(v.paint_x.xyz, v.local_at), dot(paint_y.xyz, v.local_at));"
             )?;
         }
+        Ok(())
+    }
+
+    fn write_ramp_paint_assigns(out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(out, "    out.color = instance_color(v.index);")?;
+        writeln!(out, "    out.ramp_mode = instance_paint(v.index).yz;")?;
+        writeln!(out, "    let paint_y = instance_paint_y(v.index);")?;
+        writeln!(
+            out,
+            "    out.paint_at = vec2<f32>(dot(v.paint_x.xyz, v.local_at), dot(paint_y.xyz, v.local_at));"
+        )
+    }
+
+    fn write_vertex_entries(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_vertex_header(out, VS_SHAPE_ENTRY, "ShapeFragment")?;
+        self.write_shape_paint_assigns(out)?;
+        write_clip_assigns(out, self.has_clips)?;
+        writeln!(out, "    return out;\n}}\n")?;
+
+        write_vertex_header(out, VS_GLYPH_ENTRY, "GlyphFragment")?;
+        self.write_shape_paint_assigns(out)?;
+        write_mask_assigns(out)?;
         write_clip_assigns(out, self.has_clips)?;
         writeln!(out, "    return out;\n}}\n")?;
 
@@ -237,13 +296,13 @@ impl FragmentInterface {
         writeln!(out, "    return out;\n}}\n")?;
 
         write_vertex_header(out, VS_RAMP_ENTRY, "RampFragment")?;
-        writeln!(out, "    out.color = instance_color(v.index);")?;
-        writeln!(out, "    out.ramp_mode = instance_paint(v.index).yz;")?;
-        writeln!(out, "    let paint_y = instance_paint_y(v.index);")?;
-        writeln!(
-            out,
-            "    out.paint_at = vec2<f32>(dot(v.paint_x.xyz, v.local_at), dot(paint_y.xyz, v.local_at));"
-        )?;
+        Self::write_ramp_paint_assigns(out)?;
+        write_clip_assigns(out, self.has_clips)?;
+        writeln!(out, "    return out;\n}}\n")?;
+
+        write_vertex_header(out, VS_GLYPH_RAMP_ENTRY, "GlyphRampFragment")?;
+        Self::write_ramp_paint_assigns(out)?;
+        write_mask_assigns(out)?;
         write_clip_assigns(out, self.has_clips)?;
         writeln!(out, "    return out;\n}}\n")?;
 
@@ -263,8 +322,15 @@ impl fmt::Display for FragmentInterface {
         self.write_fragment_structs(out)?;
         self.write_vertex_entries(out)?;
         write_coverage_fn(out, "shape_coverage", "ShapeFragment", self.has_clips)?;
+        write_coverage_fn(out, "glyph_coverage", "GlyphFragment", self.has_clips)?;
         write_coverage_fn(out, "layer_coverage", "LayerFragment", self.has_clips)?;
         write_coverage_fn(out, "ramp_coverage", "RampFragment", self.has_clips)?;
+        write_coverage_fn(
+            out,
+            "glyph_ramp_coverage",
+            "GlyphRampFragment",
+            self.has_clips,
+        )?;
         write_coverage_fn(out, "indexed_coverage", "IndexedFragment", self.has_clips)
     }
 }

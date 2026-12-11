@@ -47,7 +47,7 @@ fn glyph(
             }),
             image: None,
         },
-        drawn: Some(PixelRect::from_edges(left, top, right, bottom)?),
+        drawn: DrawnQuads::One(PixelRect::from_edges(left, top, right, bottom)?),
         range: RangeId::Frame,
         instances: id..id + 1,
         needs: ShaderFeatures::default(),
@@ -64,7 +64,7 @@ fn glyph_drawing_no_pixel(id: u32, page: usize) -> RunPiece<StandInSampling> {
             }),
             image: None,
         },
-        drawn: None,
+        drawn: DrawnQuads::Empty,
         range: RangeId::Frame,
         instances: id..id + 1,
         needs: ShaderFeatures::default(),
@@ -83,7 +83,7 @@ fn shape(
             mask: None,
             image: None,
         },
-        drawn: Some(PixelRect::from_edges(left, top, right, bottom)?),
+        drawn: DrawnQuads::One(PixelRect::from_edges(left, top, right, bottom)?),
         range: RangeId::Frame,
         instances: id..id + 1,
         needs,
@@ -259,7 +259,7 @@ fn a_glyph_joins_the_run_of_its_page_only_when_no_later_run_draws_over_its_pixel
     pass.add(batch, glyph(2, 0, [14, 0, 24, 10])?);
     pass.add(batch, glyph(3, 1, [30, 0, 40, 10])?);
     pass.add(batch, glyph(4, 0, [40, 0, 50, 10])?);
-    assert_eq!(drawn(&mut pass)?, pieces(&[&[0], &[1, 3], &[2, 4]]));
+    assert_eq!(drawn(&mut pass)?, pieces(&[&[0, 4], &[1, 3], &[2]]));
     Ok(())
 }
 
@@ -286,13 +286,13 @@ impl Shuffled {
 }
 
 fn share_a_pixel(one: &RunPiece<StandInSampling>, other: &RunPiece<StandInSampling>) -> bool {
-    let (Some(one), Some(other)) = (one.drawn, other.drawn) else {
+    let (Some(a_bounds), Some(b_bounds)) = (one.drawn.bounds(), other.drawn.bounds()) else {
         return false;
     };
-    one.min_x() < other.max_x()
-        && other.min_x() < one.max_x()
-        && one.min_y() < other.max_y()
-        && other.min_y() < one.max_y()
+    if !a_bounds.overlaps(b_bounds) {
+        return false;
+    }
+    (one.drawn.as_slice().iter()).any(|a| other.drawn.as_slice().iter().any(|b| a.overlaps(*b)))
 }
 
 fn within(inner: &PixelRange, outer: &PixelRange) -> bool {
@@ -321,7 +321,8 @@ fn assert_every_reading_run_copies_the_pixels_its_pieces_draw_within_its_batch_a
             continue;
         }
         let drawn: Vec<PixelRange> = (pass.pieces_of(run)?.iter())
-            .filter_map(|id| added[id].drawn?.pixel_range(extent))
+            .flat_map(|id| added[id].drawn.as_slice().iter())
+            .filter_map(|rect| rect.pixel_range(extent))
             .collect();
         for piece in &drawn {
             let read = batch_reads.and_then(|batch| common_pixels(piece, batch));
@@ -627,4 +628,5 @@ fn no_piece_joins_a_run_across_a_closed_run() -> Result<(), RunTestFailure> {
 }
 
 mod coverage_program_pieces;
+mod earliest_joining;
 mod tight_scissors;

@@ -7,6 +7,7 @@ pub(crate) use geometry::AxisRrectGeometry;
 pub(in crate::packing) use geometry::Containment;
 
 use super::Packing;
+use super::drawn_quads::DrawnQuads;
 use super::geometry::{OpPiece, covered_hole, instance_quads};
 use super::needs::PieceNeeds;
 use super::outlines::{ClipRegion, PackedClip, PlacementClipShape, rect_shape_words_for};
@@ -134,6 +135,14 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         Ok(AxisPackOutcome::Packed(pieces))
     }
 
+    pub(super) fn must_keep_op_together(&self, op: &PrimitiveOp) -> bool {
+        matches!(op.paint(), PrimitivePaint::Program(_))
+            || self
+                .dual_source
+                .route(op.blend(), Coverage::Shared)
+                .reads_destination()
+    }
+
     fn pack_split_axis_pieces(
         &mut self,
         op: &PrimitiveOp,
@@ -143,12 +152,10 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         clip: PackedClip,
         dependence: AxisPlacementDependence,
     ) -> Result<Vec<OpPiece<Sampling>>, GpuDrawError> {
-        let Some(all_bounds) = (split.interior.iter().chain(&split.rim))
-            .copied()
-            .reduce(PixelRect::union)
-        else {
+        let all_quads: DrawnQuads = (split.interior.iter().chain(&split.rim).copied()).collect();
+        if all_quads.bounds().is_none() {
             return Ok(Vec::new());
-        };
+        }
         let template = self.instance_template(op, clip)?;
         let rect_shape = (!split.interior.is_empty())
             .then(|| rect_shape_words_for(packed.at, record.bounds, &split.interior))
@@ -157,12 +164,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let rim_needs = template
             .needs
             .and(PieceNeeds::feature(ShaderFeature::AxisRounded));
-        let keep_together = matches!(op.paint(), PrimitivePaint::Program(_))
-            || self
-                .dual_source
-                .route(op.blend(), Coverage::Shared)
-                .reads_destination();
-        if keep_together {
+        if self.must_keep_op_together(op) {
             let mut records = Vec::with_capacity(split.interior.len() + split.rim.len());
             if let Some(rect_shape) = rect_shape {
                 for &quad in &split.interior {
@@ -183,7 +185,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             let instances = self.pack_instances(records)?;
             return Ok(vec![OpPiece {
                 range: self.target,
-                bounds: all_bounds,
+                drawn: all_quads,
                 coverage: Coverage::Shared,
                 mask: None,
                 image: template.image,
@@ -196,7 +198,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 axis_placement: dependence,
             }]);
         }
-        let mut pieces = Vec::with_capacity(usize::from(rect_shape.is_some()) + split.rim.len());
+        let mut pieces = Vec::with_capacity(2);
         if let Some(rect_shape) = rect_shape
             && let Some(piece) = self.shape_piece(
                 rect_shape,
@@ -209,17 +211,15 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         {
             pieces.push(piece.with_axis_placement(dependence));
         }
-        for &quad in &split.rim {
-            if let Some(piece) = self.shape_piece(
-                rim_shape,
-                template.record,
-                None,
-                template.image.clone(),
-                &[quad],
-                rim_needs,
-            )? {
-                pieces.push(piece.with_axis_placement(dependence));
-            }
+        if let Some(piece) = self.shape_piece(
+            rim_shape,
+            template.record,
+            None,
+            template.image,
+            &split.rim,
+            rim_needs,
+        )? {
+            pieces.push(piece.with_axis_placement(dependence));
         }
         Ok(pieces)
     }

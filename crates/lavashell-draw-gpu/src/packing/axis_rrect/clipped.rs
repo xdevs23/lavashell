@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod classify;
+
 use super::{AxisPackOutcome, AxisPieceDomain, AxisRrectGeometry, Containment};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
@@ -21,10 +23,20 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         }
         match op.shape() {
             PrimitiveShape::RoundedRect(shape_id) => {
-                self.try_promoted_sharp_rect(op, *shape_id, clip_stack, domain)
+                match self.try_promoted_sharp_rect(op, *shape_id, clip_stack, domain)? {
+                    AxisPackOutcome::Ineligible => {
+                        self.try_classified_clipped_rrect(op, *shape_id, clip_stack, domain)
+                    }
+                    outcome => Ok(outcome),
+                }
             }
             PrimitiveShape::Band { outer, inner } => {
-                self.try_promoted_band(op, *outer, *inner, clip_stack, domain)
+                match self.try_promoted_band(op, *outer, *inner, clip_stack, domain)? {
+                    AxisPackOutcome::Ineligible => {
+                        self.try_classified_clipped_band(op, *outer, *inner, clip_stack, domain)
+                    }
+                    outcome => Ok(outcome),
+                }
             }
             _ => Ok(AxisPackOutcome::Ineligible),
         }

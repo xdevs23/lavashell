@@ -42,7 +42,7 @@ fn fractional_bounds_expand_to_covered_pixels_and_disjoint_or_undrawn_runs_are_s
                 mask: None,
                 image: None,
             },
-            drawn: Some(PixelRect::from_edges(10.25, 20.5, 45.75, 60.125)?),
+            drawn: DrawnQuads::One(PixelRect::from_edges(10.25, 20.5, 45.75, 60.125)?),
             range: RangeId::Frame,
             instances: 0..1,
             needs: ShaderFeatures::default(),

@@ -5,6 +5,7 @@ mod quads;
 use super::axis_rrect::{
     AxisPackOutcome, AxisPieceDomain, AxisPlacementDependence, AxisRrectGeometry,
 };
+use super::drawn_quads::DrawnQuads;
 use super::layers::BackdropFold;
 use super::needs::PieceNeeds;
 use super::outlines::{ClipRegion, PackedClip};
@@ -31,7 +32,7 @@ use std::ops::Range;
 #[derive(Clone, Debug)]
 pub(super) struct OpPiece<Sampling> {
     pub(super) range: RangeId,
-    pub(super) bounds: PixelRect,
+    pub(super) drawn: DrawnQuads,
     pub(super) coverage: Coverage,
     pub(super) mask: Option<AtlasPage>,
     pub(super) image: Option<ImageTexture<Sampling>>,
@@ -108,14 +109,17 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 }
                 let local_shape = self.op_axis_shape(op);
                 for piece in op_pieces {
-                    let placed = ClipRegion::with_axis_shape(
-                        piece.bounds,
-                        piece.axis_shape().or(local_shape),
-                    )
-                    .placed_by(op.placement());
-                    let drawn = placed.map(|region| region.quad);
-                    let placement_needs = match placed {
-                        Some(region) => self.clip_needs_within(op.placement().clip(), region)?,
+                    let drawn = piece.drawn.placed_by(op.placement());
+                    let placement_needs = match drawn.bounds() {
+                        Some(quad) => {
+                            let axis_shape = piece.axis_shape().or(local_shape).and_then(|shape| {
+                                shape.translated(op.placement().offset().map(f64::from))
+                            });
+                            self.clip_needs_within(
+                                op.placement().clip(),
+                                ClipRegion::with_axis_shape(quad, axis_shape),
+                            )?
+                        }
                         None => PieceNeeds::default(),
                     };
                     pieces.add(
@@ -364,13 +368,14 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         quads: &[PixelRect],
         needs: PieceNeeds,
     ) -> Result<Option<OpPiece<Sampling>>, GpuDrawError> {
-        let Some(bounds) = quads.iter().copied().reduce(PixelRect::union) else {
+        let drawn = DrawnQuads::from_slice(quads);
+        if drawn.bounds().is_none() {
             return Ok(None);
-        };
+        }
         let instances = self.shape_instances(shape, record, quads)?;
         Ok(Some(OpPiece {
             range: self.target,
-            bounds,
+            drawn,
             coverage: Coverage::Shared,
             mask,
             image,

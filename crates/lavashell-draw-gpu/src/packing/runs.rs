@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::RangeId;
+use super::drawn_quads::DrawnQuads;
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::glyph_pages::AtlasPage;
@@ -21,7 +22,7 @@ mod drawn_pixels;
 pub(super) struct RunPiece<Sampling> {
     pub(super) coverage: Coverage,
     pub(super) source: PieceSource<Sampling>,
-    pub(super) drawn: Option<PixelRect>,
+    pub(super) drawn: DrawnQuads,
     pub(super) range: RangeId,
     pub(super) instances: Range<u32>,
     pub(super) needs: ShaderFeatures,
@@ -61,7 +62,7 @@ pub(super) struct PassPieces<Sampling> {
     drawn_rects: Vec<PixelRect>,
     drawn_pixels: DrawnPixels,
     planned: Vec<PlannedRun<Sampling>>,
-    latest: HashMap<RunKey<Sampling>, usize>,
+    runs_by_key: HashMap<RunKey<Sampling>, Vec<usize>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -99,7 +100,7 @@ struct RunPlanner<'pass, Sampling> {
     finest_cell_side: Option<NonZeroU32>,
     dual_source: DualSource,
     runs: &'pass mut Vec<PlannedRun<Sampling>>,
-    latest: &'pass mut HashMap<RunKey<Sampling>, usize>,
+    runs_by_key: &'pass mut HashMap<RunKey<Sampling>, Vec<usize>>,
     drawn: &'pass mut DrawnPixels,
 }
 
@@ -111,7 +112,7 @@ impl<Sampling> Default for PassPieces<Sampling> {
             drawn_rects: Vec::new(),
             drawn_pixels: DrawnPixels::default(),
             planned: Vec::new(),
-            latest: HashMap::new(),
+            runs_by_key: HashMap::new(),
         }
     }
 }
@@ -192,13 +193,14 @@ impl<Sampling: ExternalSamplingKey> PassPieces<Sampling> {
             drawn_rects,
             drawn_pixels,
             planned,
-            latest,
+            runs_by_key,
         } = self;
         drawn_rects.clear();
-        drawn_rects.extend(items.iter().filter_map(|item| match item {
-            PassItem::Piece { piece, .. } => piece.drawn,
-            PassItem::Closed(_) => None,
-        }));
+        for item in items.iter() {
+            if let PassItem::Piece { piece, .. } = item {
+                drawn_rects.extend_from_slice(piece.drawn.as_slice());
+            }
+        }
         let mut planner = RunPlanner {
             extent,
             partition: routing.partition,
@@ -208,7 +210,7 @@ impl<Sampling: ExternalSamplingKey> PassPieces<Sampling> {
             finest_cell_side: None,
             dual_source,
             runs: planned,
-            latest,
+            runs_by_key,
             drawn: drawn_pixels,
         };
         planner.close_runs()?;
@@ -266,9 +268,9 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
         };
         let reads_destination = key.route.reads_destination();
         let joined = if reads_destination {
-            self.reading_run_to_join(&key, batch, piece.drawn)?
+            self.reading_run_to_join(&key, batch, &piece.drawn)?
         } else {
-            self.joinable_run(&key, piece.drawn)?
+            self.joinable_run(&key, &piece.drawn)?
         };
         let at = match joined {
             Some(at) => at,
@@ -280,10 +282,11 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
         };
         if let Some(PlannedRun::Open(run)) = self.runs.get_mut(at) {
             run.pieces.push((piece.range, piece.instances));
-            run.drawn = (run.drawn.into_iter().chain(piece.drawn)).reduce(PixelRect::union);
+            run.drawn =
+                (run.drawn.into_iter().chain(piece.drawn.bounds())).reduce(PixelRect::union);
         }
-        if let Some(drawn) = piece.drawn {
-            self.drawn.add(drawn, at);
+        for &rect in piece.drawn.as_slice() {
+            self.drawn.add(rect, at);
         }
         Ok(())
     }
@@ -301,16 +304,21 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
             self.earlier = None;
             return;
         };
-        let pixels = (piece.drawn).and_then(|drawn| drawn.pixel_range(self.extent));
         let needs = piece.needs;
-        workload.count_drawn(
-            DrawnShading {
-                brushing,
-                route,
-                needs,
-            },
-            pixels.as_ref(),
-        );
+        let drawn_shading = DrawnShading {
+            brushing,
+            route,
+            needs,
+        };
+        let rects = piece.drawn.as_slice();
+        if rects.is_empty() {
+            workload.count_drawn(drawn_shading, None);
+        } else {
+            for &rect in rects {
+                let pixels = rect.pixel_range(self.extent);
+                workload.count_drawn(drawn_shading, pixels.as_ref());
+            }
+        }
         if let Some((earlier_route, earlier_source, earlier_needs)) = &self.earlier
             && *earlier_route == route
             && *earlier_source == piece.source
@@ -338,7 +346,7 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
         &mut self,
         key: &RunKey<Sampling>,
         batch: BatchId,
-        drawn: Option<PixelRect>,
+        drawn: &DrawnQuads,
     ) -> Result<Option<usize>, GpuDrawError> {
         let Some(last) = (self.last_open_run_of(key))
             .filter(|(_, run)| run.batch == batch)
@@ -346,43 +354,52 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
         else {
             return Ok(None);
         };
-        let drawn_over = match drawn {
-            Some(drawn) => self.last_run_over(drawn)? == Some(last),
-            None => false,
-        };
+        let drawn_over = self.last_run_over(drawn)? == Some(last);
         Ok((!drawn_over).then_some(last))
     }
 
     fn joinable_run(
         &mut self,
         key: &RunKey<Sampling>,
-        drawn: Option<PixelRect>,
+        drawn: &DrawnQuads,
     ) -> Result<Option<usize>, GpuDrawError> {
-        if let Some((last, _)) = self.last_open_run_of(key) {
-            return Ok(Some(last));
-        }
-        let Some(&latest) = self.latest.get(key) else {
+        let Some(candidates) = self.runs_by_key.get(key) else {
             return Ok(None);
         };
-        let drawn_over_later = match drawn {
-            Some(drawn) => self.last_run_over(drawn)? > Some(latest),
-            None => false,
-        };
-        Ok((!drawn_over_later).then_some(latest))
+        if let &[only] = candidates.as_slice()
+            && only + 1 == self.runs.len()
+        {
+            return Ok(Some(only));
+        }
+        let min_index = self.last_run_over(drawn)?.unwrap_or(0);
+        Ok(self.runs_by_key.get(key).and_then(|candidates| {
+            let at = candidates.partition_point(|&idx| idx < min_index);
+            candidates.get(at).copied()
+        }))
     }
 
-    fn last_run_over(&mut self, drawn: PixelRect) -> Result<Option<usize>, GpuDrawError> {
+    fn last_run_over(&mut self, drawn: &DrawnQuads) -> Result<Option<usize>, GpuDrawError> {
+        let rects = drawn.as_slice();
+        if rects.is_empty() {
+            return Ok(None);
+        }
         let finest_cell_side = match self.finest_cell_side {
             Some(side) => side,
             None => *(self.finest_cell_side)
                 .insert(finest_cell_side(self.drawn_in_the_pass, self.extent)?),
         };
-        (self.drawn).last_run_over(drawn, self.extent, finest_cell_side)
+        let mut last = None;
+        for &rect in rects {
+            if let Some(run) = (self.drawn).last_run_over(rect, self.extent, finest_cell_side)? {
+                last = last.max(Some(run));
+            }
+        }
+        Ok(last)
     }
 
     fn open(&mut self, key: RunKey<Sampling>, batch: BatchId) -> usize {
         let at = self.runs.len();
-        self.latest.extend([(key.clone(), at)]);
+        self.runs_by_key.entry(key.clone()).or_default().push(at);
         self.runs.push(PlannedRun::Open(Box::new(OpenRun {
             key,
             batch,
@@ -393,7 +410,7 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
     }
 
     fn close_runs(&mut self) -> Result<(), GpuDrawError> {
-        self.latest.clear();
+        self.runs_by_key.clear();
         self.drawn.clear()
     }
 }

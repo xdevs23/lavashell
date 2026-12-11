@@ -3,6 +3,7 @@ use super::{LeafHeader, PackedLeaf};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::packing::Packing;
+use crate::packing::drawn_quads::DrawnQuads;
 use crate::packing::path_mask::{PathMaskClipSupport, affine_mask_record};
 use crate::packing::range::HEADER_RECORDS;
 use crate::word_space::{RecordWrite, narrow_to_f32, rect_edges, word_index};
@@ -79,7 +80,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 return Ok(None);
             }
             range.instances[update.instance_index].quad = update.quad_f32;
-            pieces[update.op_index][0].bounds = update.quad;
+            pieces[update.op_index][0].drawn = DrawnQuads::One(update.quad);
         }
         Ok(Some((
             PackedLeaf {

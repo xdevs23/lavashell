@@ -146,9 +146,27 @@ fn primitives_strictly_inside_a_rounded_clips_inscribed_band_drop_the_clip()
 #[test]
 fn primitives_touching_a_rounded_clips_corner_keep_the_clip() -> Result<(), GpuDrawError> {
     let card = rounded_rect([10.0, 10.0, 210.0, 150.0], 16.0)?;
-    let corner_shape = rounded_rect([10.0, 10.0, 80.0, 60.0], 4.0)?;
-    let corner_gradient = rounded_rect([120.0, 10.0, 210.0, 60.0], 4.0)?;
+    let culled_corner_shape = rounded_rect([10.0, 10.0, 80.0, 60.0], 4.0)?;
+    let culled_corner_gradient = rounded_rect([120.0, 10.0, 210.0, 60.0], 4.0)?;
     let shaded = gradient()?;
+    let promoted = pack_scene(|leaf| {
+        leaf.clipped(card, |inside| {
+            inside.fill_rounded_rect(culled_corner_shape, solid());
+            inside.fill_rounded_rect(culled_corner_gradient, shaded.clone());
+        });
+        Ok(())
+    })?;
+    let expected = [
+        MenuGroup::Rects,
+        MenuGroup::AxisRounded,
+        MenuGroup::Rects,
+        MenuGroup::AxisRounded,
+    ]
+    .map(MenuGroup::group);
+    assert_eq!(promoted.groups(), expected);
+
+    let corner_shape = rounded_rect([10.0, 10.0, 80.0, 60.0], 10.0)?;
+    let corner_gradient = rounded_rect([120.0, 10.0, 210.0, 60.0], 10.0)?;
     let packed = pack_scene(|leaf| {
         leaf.clipped(card, |inside| {
             inside.fill_rounded_rect(corner_shape, solid());
@@ -156,17 +174,20 @@ fn primitives_touching_a_rounded_clips_corner_keep_the_clip() -> Result<(), GpuD
         });
         Ok(())
     })?;
-    assert_eq!(
-        packed.groups(),
-        [MenuGroup::Clipped.group(), MenuGroup::Clipped.group()]
-    );
-    assert_eq!(packed.clips.len(), 2);
-    assert!(
-        packed
-            .clips
-            .iter()
-            .all(|words| words[1] == 1 && words[2] == 1)
-    );
+    let clipped_runs: Vec<_> = packed
+        .runs
+        .iter()
+        .filter(|(group, _)| *group == MenuGroup::Clipped.group())
+        .collect();
+    assert_eq!(clipped_runs.len(), 2);
+    for (_, instances) in &clipped_runs {
+        assert_ne!(instances.as_slice(), []);
+        assert!(
+            instances
+                .iter()
+                .all(|instance| instance.clips[1] == 1 && instance.clips[2] == 1)
+        );
+    }
     Ok(())
 }
 
@@ -186,12 +207,19 @@ fn nested_rounded_clips_strip_only_enclosing_clips_and_reuse_the_filtered_list()
         });
         Ok(())
     })?;
-    assert_eq!(packed.groups(), [MenuGroup::Clipped.group()]);
-    assert_eq!(packed.clips.len(), 2);
-    assert_eq!(packed.clips[0][1], 1);
-    assert_eq!(packed.clips[1][1], 1);
-    assert_eq!(packed.clips[0][0], packed.clips[1][0]);
-    let kept_outline_at = packed.word_at(packed.clips[0][0]).map(|word| word[0]);
+    let clipped_instances: Vec<_> = packed
+        .runs
+        .iter()
+        .filter(|(group, _)| *group == MenuGroup::Clipped.group())
+        .flat_map(|(_, instances)| instances.iter())
+        .collect();
+    assert_eq!(clipped_instances.len(), 2);
+    assert_eq!(clipped_instances[0].clips[1], 1);
+    assert_eq!(clipped_instances[1].clips[1], 1);
+    assert_eq!(clipped_instances[0].clips[0], clipped_instances[1].clips[0]);
+    let kept_outline_at = packed
+        .word_at(clipped_instances[0].clips[0])
+        .map(|word| word[0]);
     let kept_bounds = kept_outline_at
         .and_then(|at| packed.word_at(at))
         .map(bytemuck::cast::<Words, [f32; 4]>);

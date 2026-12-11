@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Packing;
 use super::axis_rrect::AxisPlacementDependence;
+use super::drawn_quads::DrawnQuads;
 use super::geometry::{InstanceTemplate, OpPiece};
 use super::needs::PieceNeeds;
 use crate::error::{CountedValue, GpuDrawError};
@@ -179,7 +180,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             .map_err(GpuDrawError::range(CountedValue::InstanceCount))?;
         draw.pieces.push(OpPiece {
             range: self.target,
-            bounds: pending.bounds,
+            drawn: DrawnQuads::One(pending.bounds),
             coverage: coverage_of(pending.page.format),
             mask: Some(pending.page),
             image: draw.image.clone(),
@@ -222,7 +223,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let instances = self.pack_instances([record])?;
         draw.pieces.push(OpPiece {
             range: self.target,
-            bounds: quad,
+            drawn: DrawnQuads::One(quad),
             coverage: Coverage::Shared,
             mask: None,
             image: draw.image.clone(),

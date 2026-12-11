@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::packing::drawn_quads::DrawnQuads;
 use lavashell_draw::DrawError;
 use std::num::TryFromIntError;
 
@@ -145,5 +146,28 @@ fn a_cleared_grid_finds_no_run_over_pixels_drawn_before_it_was_cleared()
         drawn.last_run_over(across_the_row, extent, cell_side(2)?)?,
         None
     );
+    Ok(())
+}
+
+#[test]
+fn drawn_quads_rejects_hollow_middle_overlap_and_detects_strip_overlap()
+-> Result<(), GridTestFailure> {
+    let extent = PixelExtent::new(256, 256)?;
+    let ring = DrawnQuads::from_slice(&[
+        PixelRect::from_edges(10.0, 10.0, 110.0, 20.0)?,
+        PixelRect::from_edges(10.0, 100.0, 110.0, 110.0)?,
+        PixelRect::from_edges(10.0, 20.0, 20.0, 100.0)?,
+        PixelRect::from_edges(100.0, 20.0, 110.0, 100.0)?,
+    ]);
+    let mut drawn = DrawnPixels::default();
+    for &strip in ring.as_slice() {
+        drawn.add(strip, 0);
+    }
+    let middle = PixelRect::from_edges(30.0, 30.0, 90.0, 90.0)?;
+    let edge = PixelRect::from_edges(15.0, 30.0, 50.0, 90.0)?;
+    let outside = PixelRect::from_edges(120.0, 10.0, 140.0, 40.0)?;
+    assert_eq!(drawn.last_run_over(middle, extent, cell_side(16)?)?, None);
+    assert_eq!(drawn.last_run_over(edge, extent, cell_side(16)?)?, Some(0));
+    assert_eq!(drawn.last_run_over(outside, extent, cell_side(16)?)?, None);
     Ok(())
 }

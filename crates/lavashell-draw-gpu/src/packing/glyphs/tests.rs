@@ -165,8 +165,8 @@ fn consecutive_non_overlapping_glyphs_on_one_page_batch_into_one_piece()
     assert_eq!(pieces[0].instances.len(), 4);
     assert!(pieces[0].mask.is_some());
     assert_eq!(
-        pieces[0].bounds,
-        PixelRect::from_edges(4.0, 8.0, 62.0, 18.0)?
+        pieces[0].drawn.bounds(),
+        Some(PixelRect::from_edges(4.0, 8.0, 62.0, 18.0)?)
     );
     Ok(())
 }

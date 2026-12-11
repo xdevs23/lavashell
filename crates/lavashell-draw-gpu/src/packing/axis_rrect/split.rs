@@ -118,6 +118,14 @@ pub(super) fn is_strictly_outside(narrowed: &AxisRrectGeometry, rect: PixelRect)
     })
 }
 
+pub(super) fn is_outside_both(
+    geometry: &AxisRrectGeometry,
+    narrowed: &AxisRrectGeometry,
+    rect: PixelRect,
+) -> bool {
+    is_strictly_outside(geometry, rect) && is_strictly_outside(narrowed, rect)
+}
+
 impl Splitter<'_> {
     fn classify(&self, rect: PixelRect) -> Result<QuadClass, DrawError> {
         if is_strictly_outside(self.narrowed, rect) {

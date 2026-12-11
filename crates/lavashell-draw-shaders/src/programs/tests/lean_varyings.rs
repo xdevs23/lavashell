@@ -79,10 +79,10 @@ fn every_draw_brushing_matches_its_vertex_and_fragment_varying_interface_and_sta
     let rects = Program::parse_draw(MenuGroup::Rects.group(), ShaderTarget::VULKAN)?;
     let expected_rects = [
         (Brushing::Shape, 4usize, 16u32),
-        (Brushing::Glyph, 4, 16),
+        (Brushing::Glyph, 6, 22),
         (Brushing::Layer, 5, 18),
         (Brushing::Ramp, 6, 20),
-        (Brushing::GlyphRamp, 6, 20),
+        (Brushing::GlyphRamp, 8, 26),
         (Brushing::Image, 4, 14),
         (Brushing::GlyphImage, 4, 14),
     ];
@@ -203,5 +203,29 @@ fn non_axis_rounded_groups_omit_axis_rrect_wgsl_and_axis_rounded_keeps_lean_vary
     let locs = fragment_input_locations(&axis_program, Brushing::Shape.fragment_entry(route))?;
     assert_eq!(locs.len(), 4);
     assert_eq!(locs.iter().map(|&(_, count)| count).sum::<u32>(), 16);
+
+    for brushing in [Brushing::Glyph, Brushing::GlyphRamp] {
+        let fs = axis_program.entry_point(brushing.fragment_entry(route))?;
+        let fs_names: Vec<_> = fs
+            .module()
+            .functions
+            .iter()
+            .filter_map(|(_handle, function)| function.name.as_deref())
+            .collect();
+        assert!(!fs_names.contains(&"mask_bilinear"), "{brushing:?}");
+        assert!(!fs_names.contains(&"mask_affine_bilinear"), "{brushing:?}");
+        assert!(
+            fs_names.contains(&"mask_coverage_interpolated"),
+            "{brushing:?}"
+        );
+        let vs = axis_program.entry_point(brushing.vertex_entry())?;
+        let vs_names: Vec<_> = vs
+            .module()
+            .functions
+            .iter()
+            .filter_map(|(_handle, function)| function.name.as_deref())
+            .collect();
+        assert!(vs_names.contains(&"mask_vertex"), "{brushing:?}");
+    }
     Ok(())
 }

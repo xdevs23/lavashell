@@ -11,8 +11,8 @@ use crate::pipelines::{PipelineKey, Pipelines, TargetFormat};
 use crate::test_device::{DeviceTestFailure, open_test_device};
 use ash::vk;
 use lavashell_draw::{
-    BlendMode, ExecutionPlan, FramePlanner, FrameSession, PixelExtent, PixelRect, ProgramLayer,
-    RoundedRect, WorkingColor,
+    BlendMode, Clip, ClipShape, ClipSide, ExecutionPlan, FramePlanner, FrameSession, PixelExtent,
+    PixelRect, ProgramLayer, RoundedRect, WorkingColor,
 };
 use lavashell_draw_shaders::{BlendRoute, Brushing, MenuGroup, ShaderGroup};
 use lavashell_vulkan::{
@@ -35,10 +35,13 @@ fn clipped_scene() -> Result<ExecutionPlan, DeviceTestFailure> {
     let mut session = FrameSession::default();
     let mut draft = session.begin(PixelExtent::new(SIDE, SIDE)?);
     draft.clear(WorkingColor::from_srgb_u8(20, 24, 32, 255));
-    let card = rounded([10.5, 12.25, 70.75, 58.5], 9.0)?;
-    let clip = rounded([30.0, 20.0, 92.0, 80.0], 14.0)?;
+    let card = RoundedRect::sharp(PixelRect::from_edges(10.5, 12.25, 70.75, 58.5)?);
+    let cutout = Clip {
+        shape: ClipShape::RoundedRect(rounded([30.0, 20.0, 60.0, 48.0], 8.0)?),
+        side: ClipSide::Outside,
+    };
     draft.draw(|leaf| {
-        leaf.clipped(clip, |inside| {
+        leaf.clipped(cutout, |inside| {
             inside.fill_rounded_rect(card, solid(60, 160, 220, 180));
         });
     });

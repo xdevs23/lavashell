@@ -152,8 +152,8 @@ fn identical_and_concentric_rounded_rects_and_bands_strip_local_and_placement_cl
 }
 
 #[test]
-fn protruding_corner_box_icon_and_smaller_radius_rrect_keep_curved_clip() -> Result<(), GpuDrawError>
-{
+fn protruding_corner_box_promotes_clip_corner_while_icon_and_smaller_radius_rrect_keep_curved_clip()
+-> Result<(), GpuDrawError> {
     let tile = rounded_rect([10.0, 10.0, 66.0, 66.0], 16.0)?;
     let protruding_icon = diamond_in([13.0, 13.0, 63.0, 63.0])?;
     let icon_packed = pack_scene(|leaf| {
@@ -173,7 +173,17 @@ fn protruding_corner_box_icon_and_smaller_radius_rrect_keep_curved_clip() -> Res
         });
         Ok(())
     })?;
-    assert_eq!(box_packed.groups(), [MenuGroup::Clipped.group()]);
+    assert_eq!(
+        box_packed.groups(),
+        [MenuGroup::Rects.group(), MenuGroup::AxisRounded.group()]
+    );
+    let promoted_clip_bounds = box_packed.runs[1].1[0].shape[1];
+    assert_eq!(
+        box_packed
+            .word_at(promoted_clip_bounds)
+            .map(bytemuck::cast::<lavashell_draw_shaders::records::Words, [f32; 4]>),
+        Some([10.0, 10.0, 70.0, 30.0])
+    );
 
     let tighter_corners = rounded_rect([10.0, 10.0, 66.0, 66.0], 8.0)?;
     let rrect_packed = pack_scene(|leaf| {
@@ -187,8 +197,9 @@ fn protruding_corner_box_icon_and_smaller_radius_rrect_keep_curved_clip() -> Res
         rrect_packed
             .runs
             .iter()
-            .flat_map(|run| run.1.iter())
-            .all(|instance| instance.shape[0] != ShapeKind::AxisRoundedRect.code())
+            .filter(|(group, _)| *group == MenuGroup::Clipped.group())
+            .flat_map(|(_, instances)| instances.iter())
+            .all(|instance| instance.shape[0] == ShapeKind::RoundedRect.code())
     );
     Ok(())
 }

@@ -28,8 +28,10 @@ pub enum ShaderProgram {
 
 pub const COVER_VERTEX_ENTRY: &str = "vs_cover";
 pub(crate) const VS_SHAPE_ENTRY: &str = "vs_shape";
+pub(crate) const VS_GLYPH_ENTRY: &str = "vs_glyph";
 pub(crate) const VS_LAYER_ENTRY: &str = "vs_layer";
 pub(crate) const VS_RAMP_ENTRY: &str = "vs_ramp";
+pub(crate) const VS_GLYPH_RAMP_ENTRY: &str = "vs_glyph_ramp";
 pub const VS_INDEXED_ENTRY: &str = "vs_indexed";
 pub const ENCODE_ENTRY: &str = "fs_encode";
 pub const DECODE_ENTRY: &str = "fs_decode";
@@ -111,9 +113,11 @@ impl Brushing {
     #[must_use]
     pub const fn vertex_entry(self) -> &'static str {
         match self {
-            Self::Shape | Self::Glyph => VS_SHAPE_ENTRY,
+            Self::Shape => VS_SHAPE_ENTRY,
+            Self::Glyph => VS_GLYPH_ENTRY,
             Self::Layer => VS_LAYER_ENTRY,
-            Self::Ramp | Self::GlyphRamp => VS_RAMP_ENTRY,
+            Self::Ramp => VS_RAMP_ENTRY,
+            Self::GlyphRamp => VS_GLYPH_RAMP_ENTRY,
             Self::Image | Self::GlyphImage => VS_INDEXED_ENTRY,
         }
     }

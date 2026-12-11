@@ -131,6 +131,17 @@ const DISPATCHES: &[Dispatch] = &[
     },
     Dispatch {
         included: always,
+        signature: "fn glyph_source(fragment: GlyphFragment) -> vec4<f32>",
+        prologue: &[],
+        arms: &[Arm {
+            needs: &[Gradient],
+            guard: "fragment.paint.x == BRUSH_GRADIENT",
+            body: "return gradient_source(fragment.paint.y, fragment.paint_at, fragment.offset_opacity_clip.z);",
+        }],
+        fallback: "return fragment.color * fragment.offset_opacity_clip.z;",
+    },
+    Dispatch {
+        included: always,
         signature: "fn shaded_area(shape: vec4<u32>, origin: vec2<f32>, area: f32) -> f32",
         prologue: &[],
         arms: &[Arm {
