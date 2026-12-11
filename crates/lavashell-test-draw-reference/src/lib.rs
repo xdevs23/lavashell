@@ -341,7 +341,12 @@ impl DirectWalk<'_> {
                             group: enclosing,
                         }])
                         .collect();
-                    self.draw(commands, scope.unclipped(), &mut layer, &deeper)?;
+                    self.draw(
+                        commands,
+                        scope.entering_group(group.blend),
+                        &mut layer,
+                        &deeper,
+                    )?;
                     self.counts.draw_calls += 1;
                     let blur = (group.blur)
                         .map(|sigma| BlurPyramidPlan::plan(sigma, BlurEdgeMode::Decal, self.extent))

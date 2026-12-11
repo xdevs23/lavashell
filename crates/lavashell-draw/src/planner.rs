@@ -783,7 +783,7 @@ impl Planning<'_> {
         if form == GroupChildren::LoweredPrimitives {
             self.push_lowered_children(&offscreen, |op| op);
         } else {
-            self.emit(children, scope.unclipped(), &mut offscreen)?;
+            self.emit(children, scope.entering_group(group.blend), &mut offscreen)?;
         }
         self.close(&mut offscreen)?;
         pass.first_batch = offscreen.first_batch;

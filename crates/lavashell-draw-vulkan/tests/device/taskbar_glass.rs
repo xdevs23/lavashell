@@ -3,15 +3,15 @@ use super::device_target::PairedTarget;
 use super::partial_damage_over_backdrops::{Drawn, assert_repainted_like_fresh};
 use super::render_target::{draw_into_held_target, reference_of};
 use super::{
-    TestDevice, VulkanTestFailure, draw_planned, parity_of_drawn, rect, rounded, with_test_device,
-    working_excess,
+    TestDevice, VulkanTestFailure, draw_planned, on_target, parity_of_drawn, parity_on_target,
+    rect, rounded, with_test_device, working_excess,
 };
 use lavashell_draw::{
-    BlurEdgeMode, CanvasBackend, DestinationBlur, DrawError, ExecutionPlan, FramePlanner,
-    FrameSceneRef, FrameSession, GradientExtend, GradientKind, GradientSpec, GradientStop,
-    GradientStops, InterpolationSpace, NonNegativeScalar, OutputColorSpace, Paint, PixelExtent,
-    PixelRect, PositiveScalar, ProgramCall, RoundedBox, RoundedRect, UnitInterval, VectorPoint,
-    WorkingColor,
+    BackdropBlur, BlurEdgeMode, CanvasBackend, DestinationBlur, DrawError, ExecutionPlan,
+    FramePlanner, FrameSceneRef, FrameSession, GradientExtend, GradientKind, GradientSpec,
+    GradientStop, GradientStops, InterpolationSpace, NonNegativeScalar, OutputColorSpace, Paint,
+    PassKind, PixelExtent, PixelRect, PositiveScalar, ProgramCall, RetainedLeaf, RoundedBox,
+    RoundedRect, RoundedShadow, ShadowInterior, UnitInterval, VectorPoint, WorkingColor,
 };
 use lavashell_draw_glass::{Optics, RoundedLens};
 use lavashell_test_draw_reference::WriteCounts;
@@ -203,5 +203,110 @@ fn a_glass_taskbar_over_a_gradient_matches_the_reference_on_a_render_target_dama
             );
         }
         Ok(())
+    })
+}
+
+#[test]
+fn straddling_material_leaves_across_disjoint_blurs_match_the_reference_on_gpu()
+-> Result<(), VulkanTestFailure> {
+    let extent = PixelExtent::new(360, 720)?;
+    let whole = rounded([0.0, 0.0, 360.0, 720.0], 0.0)?;
+    let background = sky()?;
+    let top_header = rounded([16.0, 16.0, 344.0, 112.0], 20.0)?;
+    let bottom_dock = rounded([16.0, 584.0, 344.0, 696.0], 24.0)?;
+    let dock_icon = rounded([40.0, 608.0, 104.0, 672.0], 14.0)?;
+    let sigma = PositiveScalar::new(8.0)?;
+    let header_shadow_sigma = PositiveScalar::new(10.0)?;
+    let dock_shadow_sigma = PositiveScalar::new(12.0)?;
+    let header_leaf = RetainedLeaf::record(|leaf| {
+        leaf.rounded_shadow(RoundedShadow {
+            caster: top_header,
+            sigma: header_shadow_sigma,
+            color: WorkingColor::from_srgb_u8(0, 0, 0, 110),
+            interior: ShadowInterior::Cut,
+        });
+        leaf.backdrop_blur(BackdropBlur {
+            region: top_header,
+            sigma,
+            edge_mode: BlurEdgeMode::Clamp,
+            tint: Some(WorkingColor::from_srgb_u8(255, 255, 255, 36)),
+        });
+        leaf.fill_rounded_rect(
+            top_header,
+            Paint::solid(WorkingColor::from_srgb_u8(255, 255, 255, 28)),
+        );
+    })?;
+    let dock_leaf = RetainedLeaf::record(|leaf| {
+        leaf.rounded_shadow(RoundedShadow {
+            caster: bottom_dock,
+            sigma: dock_shadow_sigma,
+            color: WorkingColor::from_srgb_u8(0, 0, 0, 150),
+            interior: ShadowInterior::Cut,
+        });
+        leaf.backdrop_blur(BackdropBlur {
+            region: bottom_dock,
+            sigma,
+            edge_mode: BlurEdgeMode::Clamp,
+            tint: Some(WorkingColor::from_srgb_u8(255, 255, 255, 40)),
+        });
+        leaf.fill_rounded_rect(
+            bottom_dock,
+            Paint::solid(WorkingColor::from_srgb_u8(255, 255, 255, 32)),
+        );
+        leaf.fill_rounded_rect(
+            dock_icon,
+            Paint::solid(WorkingColor::from_srgb_u8(240, 200, 90, 255)),
+        );
+    })?;
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(extent);
+    draft.clear(WorkingColor::from_srgb_u8(8, 12, 24, 255));
+    draft.draw(|leaf| {
+        leaf.fill_rounded_rect(whole, background.clone());
+        leaf.place_retained(&header_leaf);
+        leaf.place_retained(&dock_leaf);
+    });
+    let trimmed_scene = draft.finish_borrowed();
+    let trimmed_plan = FramePlanner::default().plan(trimmed_scene)?;
+    let trimmed_geometry_passes = (trimmed_plan.passes().iter())
+        .filter(|pass| matches!(pass, PassKind::Geometry(_)))
+        .count();
+    assert_eq!(trimmed_geometry_passes, 2);
+    assert_eq!(trimmed_plan.leaves().len(), 2);
+    assert_eq!(trimmed_plan.leaves()[1].ops().len(), 2);
+
+    let mut intact_session = FrameSession::default();
+    let mut intact_draft = intact_session.begin(extent);
+    intact_draft.clear(WorkingColor::from_srgb_u8(8, 12, 24, 255));
+    intact_draft.draw(|leaf| {
+        leaf.fill_rounded_rect(whole, background);
+        leaf.backdrop_blur(BackdropBlur {
+            region: top_header,
+            sigma,
+            edge_mode: BlurEdgeMode::Clamp,
+            tint: Some(WorkingColor::from_srgb_u8(255, 255, 255, 36)),
+        });
+        leaf.place_retained(&dock_leaf);
+    });
+    let intact_scene = intact_draft.finish_borrowed();
+    let intact_plan = FramePlanner::default().plan(intact_scene)?;
+    let intact_geometry_passes = (intact_plan.passes().iter())
+        .filter(|pass| matches!(pass, PassKind::Geometry(_)))
+        .count();
+    assert_eq!(intact_geometry_passes, 2);
+    assert_eq!(intact_plan.leaves().len(), 1);
+    assert_eq!(intact_plan.leaves()[0].ops().len(), 3);
+
+    with_test_device(|test_device| {
+        on_target(test_device, extent, |test_device, target| {
+            for frame_index in 0..2_u32 {
+                parity_on_target(test_device, target, trimmed_scene)?.assert_within_bounds(
+                    &format!("straddling material leaves trimmed frame {frame_index}"),
+                );
+            }
+            parity_on_target(test_device, target, intact_scene)?
+                .assert_within_bounds("straddling material leaves repacked intact frame");
+            Ok(())
+        })
     })
 }

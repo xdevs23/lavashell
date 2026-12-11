@@ -155,17 +155,21 @@ fn select_early_ops(
     if !is_early.iter().any(|&early| early) {
         return Ok(None);
     }
-    let mut leaves_in_range = Vec::new();
-    for (leaf_index, leaf) in plan.leaves.iter().enumerate() {
-        let overlaps = leaf.ops.start < end_op && first_op < leaf.ops.end;
-        if overlaps {
-            if leaf.ops.start < first_op || leaf.ops.end > end_op {
-                return Ok(None);
-            }
-            leaves_in_range.push(leaf_index);
-        }
-    }
-    close_early_dependencies(plan, first_op, &footprints, &leaves_in_range, &mut is_early);
+    let leaves_in_range: Vec<usize> = plan
+        .leaves
+        .iter()
+        .enumerate()
+        .filter_map(|(leaf_index, leaf)| {
+            (leaf.ops.start < end_op && first_op < leaf.ops.end).then_some(leaf_index)
+        })
+        .collect();
+    close_early_dependencies(
+        plan,
+        first_op..end_op,
+        &footprints,
+        &leaves_in_range,
+        &mut is_early,
+    );
     for (op_offset, &early) in is_early.iter().enumerate() {
         if !early {
             continue;
@@ -190,17 +194,55 @@ fn select_early_ops(
     }))
 }
 
+fn leaf_slice_in_pass(leaf_ops: &Range<usize>, pass_ops: &Range<usize>) -> Range<usize> {
+    leaf_ops.start.max(pass_ops.start)..leaf_ops.end.min(pass_ops.end)
+}
+
+fn updated_leaf_ops(
+    leaf_ops: &Range<usize>,
+    pass_ops: &Range<usize>,
+    old_to_new: &[usize],
+) -> Range<usize> {
+    let slice = leaf_slice_in_pass(leaf_ops, pass_ops);
+    let new_start = old_to_new[slice.start - pass_ops.start];
+    let middle = new_start..new_start + slice.len();
+    let before = leaf_ops.start..slice.start;
+    let after = slice.end..leaf_ops.end;
+    let joins_before = before.is_empty() || before.end == middle.start;
+    let joins_after = after.is_empty() || middle.end == after.start;
+    if joins_before && joins_after {
+        let start = if before.is_empty() {
+            middle.start
+        } else {
+            before.start
+        };
+        let end = if after.is_empty() {
+            middle.end
+        } else {
+            after.end
+        };
+        start..end
+    } else if !before.is_empty() && before.len() >= middle.len() {
+        before
+    } else if !after.is_empty() && after.len() >= middle.len() {
+        after
+    } else {
+        middle
+    }
+}
+
 fn close_early_dependencies(
     plan: &ExecutionPlan,
-    first_op: usize,
+    pass_ops: Range<usize>,
     footprints: &[OpFootprint],
     leaves_in_range: &[usize],
     is_early: &mut [bool],
 ) {
+    let first_op = pass_ops.start;
     let mut leaf_of_op = vec![None; footprints.len()];
     for &leaf_index in leaves_in_range {
-        let leaf_ops = plan.leaves[leaf_index].ops.clone();
-        let leaf_offsets = (leaf_ops.start - first_op)..(leaf_ops.end - first_op);
+        let slice = leaf_slice_in_pass(&plan.leaves[leaf_index].ops, &pass_ops);
+        let leaf_offsets = (slice.start - first_op)..(slice.end - first_op);
         leaf_of_op[leaf_offsets].fill(Some(leaf_index));
     }
     let mut pending: Vec<usize> = (0..footprints.len())
@@ -214,8 +256,8 @@ fn close_early_dependencies(
     };
     while let Some(later) = pending.pop() {
         if let Some(leaf_index) = leaf_of_op[later] {
-            let leaf_ops = plan.leaves[leaf_index].ops.clone();
-            for sibling in (leaf_ops.start - first_op)..(leaf_ops.end - first_op) {
+            let slice = leaf_slice_in_pass(&plan.leaves[leaf_index].ops, &pass_ops);
+            for sibling in (slice.start - first_op)..(slice.end - first_op) {
                 mark(sibling, is_early, &mut pending);
             }
         }
@@ -264,12 +306,11 @@ fn apply_geometry_split(
     }
     for &leaf_index in &selection.leaves_in_range {
         let leaf = &mut plan.leaves[leaf_index];
-        let leaf_len = leaf.ops.len();
-        let new_start = old_to_new[leaf.ops.start - first_op];
-        leaf.ops = new_start..new_start + leaf_len;
+        leaf.ops = updated_leaf_ops(&leaf.ops, &selection.ops, &old_to_new);
     }
     if !selection.leaves_in_range.is_empty() {
-        plan.leaves.sort_by_key(|leaf| leaf.ops.start);
+        plan.leaves
+            .sort_by_key(|leaf| (leaf.ops.start, leaf.ops.end));
     }
     let old_batch_count = end_batch - first_batch;
     let new_batch_count = early_batch_count + late_batch_count;

@@ -9,11 +9,11 @@ use super::{
     with_test_device,
 };
 use lavashell_draw::{
-    AffineTransform, CornerRadii, CornerRadius, DrawError, FrameSession, GradientExtend,
+    AffineTransform, BlendMode, CornerRadii, CornerRadius, DrawError, FrameSession, GradientExtend,
     GradientKind, GradientSpec, GradientStop, GradientStops, HuePath, ImageSampling,
     InterpolationSpace, NonNegativeScalar, Paint, PixelExtent, PixelRect, PositiveScalar,
-    RetainedLeaf, RoundedRect, RoundedRectShape, RoundedShadow, SHADOW_REACH_SIGMAS,
-    ShadowInterior, UnitInterval, VectorPoint, WorkingColor,
+    RetainedLeaf, RoundedRect, RoundedRectShape, RoundedShadow, ShadowInterior, UnitInterval,
+    VectorPoint, WorkingColor,
 };
 use std::sync::Arc;
 
@@ -218,7 +218,7 @@ fn vulkan_retained_leaf_matches_reference_when_placement_outline_clip_toggles()
     };
     let shadow_bounds = card
         .rect
-        .grown(NonNegativeScalar::new(24.0 * SHADOW_REACH_SIGMAS)?)?
+        .grown(NonNegativeScalar::new(shadow.reach(BlendMode::SrcOver))?)?
         .covered_pixels();
     assert!(!enclosed_in_clip(shift_rect(
         card.rect.covered_pixels(),

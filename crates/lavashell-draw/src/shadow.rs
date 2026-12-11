@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
-use crate::color::WorkingColor;
+use crate::blend::BlendMode;
+use crate::color::{SRGB_LINEAR_SLOPE, WorkingColor};
 use crate::geometry::{
     AffineTransform, EllipseRadii, NormalizedCornerRadii, PixelRect, RoundedRect,
 };
@@ -41,6 +42,18 @@ pub struct RoundedShadow {
     pub interior: ShadowInterior,
 }
 
+impl RoundedShadow {
+    #[must_use]
+    pub fn reach(&self, blend: BlendMode) -> f64 {
+        let sigmas = if blend == BlendMode::SrcOver {
+            shadow_reach_sigmas(self.color)
+        } else {
+            SHADOW_REACH_SIGMAS
+        };
+        self.sigma.get() * sigmas
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShadowParameters {
     rect: PixelRect,
@@ -56,9 +69,10 @@ impl ShadowParameters {
     pub(crate) fn lowered(
         shadow: &RoundedShadow,
         transform: AffineTransform,
+        blend: BlendMode,
     ) -> Result<(Self, RoundedRectShape), DrawError> {
         let caster = RoundedRectShape::new(shadow.caster, transform)?;
-        let reach = shadow.sigma.get() * SHADOW_REACH_SIGMAS;
+        let reach = shadow.reach(blend);
         let parameters = Self {
             rect: caster.rect(),
             radii: caster.radii(),
@@ -80,6 +94,11 @@ impl ShadowParameters {
     #[must_use]
     pub const fn reach(&self) -> f64 {
         self.reach
+    }
+
+    #[must_use]
+    pub const fn integration_reach(&self) -> f64 {
+        self.sigma.get() * SHADOW_REACH_SIGMAS
     }
 
     #[must_use]
@@ -143,9 +162,10 @@ impl ShadowParameters {
         }
         let rect = self.rect;
         let radii = self.radii;
+        let integration_reach = self.integration_reach();
         let (low, high) = (
-            (rect.min_y() - y).max(-self.reach),
-            (rect.max_y() - y).min(self.reach),
+            (rect.min_y() - y).max(-integration_reach),
+            (rect.max_y() - y).min(integration_reach),
         );
         if high <= low {
             return None;
@@ -324,6 +344,39 @@ impl ShadowRow<'_> {
                 }
             })
             .sum()
+    }
+}
+
+fn shadow_reach_sigmas(color: WorkingColor) -> f64 {
+    let Some([red, green, blue, alpha]) = color.to_srgb_premultiplied() else {
+        return SHADOW_REACH_SIGMAS;
+    };
+    if alpha == 0.0 {
+        return 0.0;
+    }
+    let max_channel = red.max(green).max(blue);
+    let max_slope = (SRGB_LINEAR_SLOPE * max_channel).max(alpha);
+    let quarter_lsb = 0.25 / f64::from(u8::MAX);
+    let density_threshold = quarter_lsb / max_slope;
+    if density_threshold >= 0.5 {
+        return 0.0;
+    }
+    let tail_at_max = 0.5 * libm::erfc(SHADOW_REACH_SIGMAS / SQRT_2);
+    if density_threshold <= tail_at_max {
+        return SHADOW_REACH_SIGMAS;
+    }
+    let mut low = 0.0;
+    let mut high = SHADOW_REACH_SIGMAS;
+    loop {
+        let mid = f64::midpoint(low, high);
+        if !(low < mid && mid < high) {
+            return high;
+        }
+        if 0.5 * libm::erfc(mid / SQRT_2) > density_threshold {
+            low = mid;
+        } else {
+            high = mid;
+        }
     }
 }
 

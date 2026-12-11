@@ -3,20 +3,18 @@ use crate::error::GpuDrawError;
 use crate::packing::geometry::{covered_hole, rect_area};
 use crate::packing::test_support::{assert_pairwise_disjoint, pack_specialized, quad_rect};
 use lavashell_draw::{
-    AffineTransform, AtlasFormat, Clip, ClipShape, ClipSide, CornerRadii, NonNegativeScalar,
-    PixelRect, PositiveScalar, RoundedRect, RoundedRectShape, RoundedShadow, SHADOW_REACH_SIGMAS,
+    AffineTransform, AtlasFormat, BlendMode, Clip, ClipShape, ClipSide, CornerRadii,
+    NonNegativeScalar, PixelRect, PositiveScalar, RoundedRect, RoundedRectShape, RoundedShadow,
     ShadowInterior, WorkingColor,
 };
 use lavashell_draw_shaders::MenuGroup;
 use lavashell_draw_shaders::shader_codes::{MaskSampling, ShaderCode, ShapeKind};
 
-fn shadow_quad(
-    caster_rect: PixelRect,
-    sigma: f64,
-    bounds: PixelRect,
-) -> Result<PixelRect, GpuDrawError> {
-    let grown = caster_rect
-        .grown(NonNegativeScalar::new(sigma * SHADOW_REACH_SIGMAS)?)?
+fn shadow_quad(shadow: RoundedShadow, bounds: PixelRect) -> Result<PixelRect, GpuDrawError> {
+    let grown = shadow
+        .caster
+        .rect
+        .grown(NonNegativeScalar::new(shadow.reach(BlendMode::SrcOver))?)?
         .covered_pixels();
     Ok(grown.intersect(bounds).unwrap_or(grown))
 }
@@ -59,11 +57,7 @@ fn sharp_cut_shadow_routes_outer_strips_to_pure_shadows_and_rim_strips_to_shadow
         all_rects.push(rect);
     }
     assert_pairwise_disjoint(&all_rects);
-    let full_quad = shadow_quad(
-        caster_rect,
-        2.0,
-        PixelRect::from_edges(0.0, 0.0, 512.0, 512.0)?,
-    )?;
+    let full_quad = shadow_quad(shadow, PixelRect::from_edges(0.0, 0.0, 512.0, 512.0)?)?;
     let total_area: f64 = all_rects.iter().copied().map(rect_area).sum();
     let expected_area = rect_area(full_quad) - hole.map_or(0.0, rect_area);
     assert_eq!(total_area, expected_area);
@@ -98,7 +92,7 @@ fn clipped_sharp_cut_shadow_strips_enclosing_clips_on_inner_outer_strips_without
         }
     }
     assert_pairwise_disjoint(&all_rects);
-    let visible_quad = shadow_quad(caster_rect, 2.0, clip_rect)?;
+    let visible_quad = shadow_quad(shadow, clip_rect)?;
     let total_area: f64 = all_rects.iter().copied().map(rect_area).sum();
     let expected_area = rect_area(visible_quad) - hole.map_or(0.0, rect_area);
     assert_eq!(total_area, expected_area);
@@ -110,7 +104,7 @@ fn sharp_cut_shadow_whose_caster_lies_outside_the_clip_emits_only_pure_shadows()
 -> Result<(), GpuDrawError> {
     let caster_rect = PixelRect::from_edges(100.0, 100.0, 200.0, 200.0)?;
     let caster = RoundedRect::new(caster_rect, CornerRadii::uniform(16.0)?);
-    let clip_rect = PixelRect::from_edges(201.0, 100.0, 208.0, 200.0)?;
+    let clip_rect = PixelRect::from_edges(201.0, 100.0, 205.0, 200.0)?;
     let clip = RoundedRect::sharp(clip_rect);
     let shadow = RoundedShadow {
         caster,
@@ -170,11 +164,7 @@ fn cached_cut_shadow_routes_outer_and_rim_strips_to_rects_with_axis_cutout()
     assert!(outer_count > 0);
     assert!(rim_count > 0);
     assert_pairwise_disjoint(&all_rects);
-    let full_quad = shadow_quad(
-        caster_rect,
-        24.0,
-        PixelRect::from_edges(0.0, 0.0, 512.0, 512.0)?,
-    )?;
+    let full_quad = shadow_quad(shadow, PixelRect::from_edges(0.0, 0.0, 512.0, 512.0)?)?;
     let total_area: f64 = all_rects.iter().copied().map(rect_area).sum();
     let expected_area = rect_area(full_quad) - hole.map_or(0.0, rect_area);
     assert_eq!(total_area, expected_area);
@@ -210,7 +200,7 @@ fn clipped_cached_cut_shadow_strips_enclosing_clips_without_losing_coverage()
         }
     }
     assert_pairwise_disjoint(&all_rects);
-    let visible_quad = shadow_quad(caster_rect, 24.0, clip_rect)?;
+    let visible_quad = shadow_quad(shadow, clip_rect)?;
     let total_area: f64 = all_rects.iter().copied().map(rect_area).sum();
     let expected_area = rect_area(visible_quad) - hole.map_or(0.0, rect_area);
     assert_eq!(total_area, expected_area);
@@ -320,11 +310,7 @@ fn outside_clipped_cached_drop_shadow_routes_outer_and_rim_to_rects_with_axis_cu
     assert!(outer_count > 0);
     assert!(rim_count > 0);
     assert_pairwise_disjoint(&all_rects);
-    let full_quad = shadow_quad(
-        caster_rect,
-        24.0,
-        PixelRect::from_edges(0.0, 0.0, 512.0, 512.0)?,
-    )?;
+    let full_quad = shadow_quad(shadow, PixelRect::from_edges(0.0, 0.0, 512.0, 512.0)?)?;
     let total_area: f64 = all_rects.iter().copied().map(rect_area).sum();
     let expected_area = rect_area(full_quad) - hole.map_or(0.0, rect_area);
     assert_eq!(total_area, expected_area);

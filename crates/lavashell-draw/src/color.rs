@@ -350,10 +350,12 @@ fn clamp_srgb_unit(channel: f64) -> Option<f64> {
     clamp_srgb_bounded(channel, 1.0)
 }
 
+pub(crate) const SRGB_LINEAR_SLOPE: f64 = 12.92;
+
 // https://www.w3.org/TR/css-color-4/#color-conversion-code
 pub(crate) fn srgb_to_linear(encoded: f64) -> f64 {
     if encoded <= 0.04045 {
-        encoded / 12.92
+        encoded / SRGB_LINEAR_SLOPE
     } else {
         libm::pow((encoded + 0.055) / 1.055, 2.4)
     }
@@ -362,7 +364,7 @@ pub(crate) fn srgb_to_linear(encoded: f64) -> f64 {
 // https://www.w3.org/TR/css-color-4/#color-conversion-code
 pub(crate) fn linear_to_srgb(linear: f64) -> f64 {
     if linear <= 0.003_130_8 {
-        linear * 12.92
+        linear * SRGB_LINEAR_SLOPE
     } else {
         1.055 * libm::pow(linear, 1.0 / 2.4) - 0.055
     }

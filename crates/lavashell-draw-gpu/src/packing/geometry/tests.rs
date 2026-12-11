@@ -188,7 +188,7 @@ fn cut_shadow_emits_edge_quads_excluding_its_caster_interior() -> Result<(), Gpu
     };
     let expected_quad = caster_rect
         .grown(lavashell_draw::NonNegativeScalar::new(
-            8.0 * lavashell_draw::SHADOW_REACH_SIGMAS,
+            shadow.reach(lavashell_draw::BlendMode::SrcOver),
         )?)?
         .covered_pixels();
     let expected_hole = covered_hole(&RoundedRectShape::new(caster, AffineTransform::IDENTITY)?)

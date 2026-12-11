@@ -61,6 +61,7 @@ pub struct LoweringScope {
     pub transform: AffineTransform,
     pub clip: Option<ClipStack>,
     pub leaf: Option<Placement>,
+    pub blend: BlendMode,
 }
 
 impl LoweringScope {
@@ -68,6 +69,7 @@ impl LoweringScope {
         transform: AffineTransform::IDENTITY,
         clip: None,
         leaf: None,
+        blend: BlendMode::SrcOver,
     };
 
     pub fn entering_leaf(self) -> Result<Self, DrawError> {
@@ -79,6 +81,7 @@ impl LoweringScope {
             transform,
             clip: None,
             leaf: Some(placement),
+            ..self
         })
     }
 
@@ -88,6 +91,19 @@ impl LoweringScope {
             clip: None,
             leaf: self.leaf.map(Placement::without_clip),
             ..self
+        }
+    }
+
+    #[must_use]
+    pub fn entering_group(self, blend: BlendMode) -> Self {
+        let blend = if self.blend == BlendMode::SrcOver {
+            blend
+        } else {
+            self.blend
+        };
+        Self {
+            blend,
+            ..self.unclipped()
         }
     }
 
@@ -599,7 +615,7 @@ impl PrimitiveOp {
                 paint,
             )?,
             PrimitiveCommand::RoundedShadow(shadow) => {
-                let (params, caster) = ShadowParameters::lowered(shadow, transform)?;
+                let (params, caster) = ShadowParameters::lowered(shadow, transform, scope.blend)?;
                 Some(LoweredShape {
                     shape: PrimitiveShape::Shadow {
                         caster: shapes.push(caster),

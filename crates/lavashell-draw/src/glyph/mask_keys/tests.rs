@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{PathMaskMode, PathMaskSpec, ShadowMaskPlan};
+use crate::blend::BlendMode;
 use crate::color::WorkingColor;
 use crate::geometry::{AffineTransform, CornerRadii, CornerRadius, PixelRect, RoundedRect};
 use crate::path::{FillRule, FlatSegment};
@@ -110,7 +111,8 @@ fn out_of_range_path_and_shadow_bounds_return_none_without_error() -> Result<(),
         color: WorkingColor::from_srgb_u8(0, 0, 0, 128),
         interior: ShadowInterior::Drawn,
     };
-    let (params, _caster) = ShadowParameters::lowered(&far_shadow, AffineTransform::IDENTITY)?;
+    let (params, _caster) =
+        ShadowParameters::lowered(&far_shadow, AffineTransform::IDENTITY, BlendMode::SrcOver)?;
     assert!(ShadowMaskPlan::of(&params, 512).is_none());
     Ok(())
 }
@@ -146,7 +148,8 @@ fn shadow_mask_rasterization_matches_direct_evaluation_for_symmetric_and_asymmet
             color: WorkingColor::from_srgb_u8(0, 0, 0, 200),
             interior: ShadowInterior::Drawn,
         };
-        let (params, _caster) = ShadowParameters::lowered(&shadow, AffineTransform::IDENTITY)?;
+        let (params, _caster) =
+            ShadowParameters::lowered(&shadow, AffineTransform::IDENTITY, BlendMode::SrcOver)?;
         let plan = ShadowMaskPlan::of(&params, 512).ok_or(DrawError::GeometryOverflow)?;
         let mask = plan.rasterize(&params)?;
         let GlyphMaskPixels::R16F(texels) = mask.pixels() else {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{ExecutionPlan, OpenPass};
 use crate::DrawError;
+use crate::blend::BlendMode;
 use crate::geometry::AffineTransform;
 use crate::placement::Placement;
 use crate::primitive::{LoweringScope, PathCache, PrimitiveOp, normalized_matrix_bits};
@@ -13,6 +14,7 @@ use std::collections::hash_map::Entry;
 struct LoweredLeafKey {
     id: LeafId,
     transform: [u64; 6],
+    blend: BlendMode,
 }
 
 #[derive(Debug)]
@@ -37,7 +39,7 @@ impl LeafLoweringCache {
         plan: &mut ExecutionPlan,
         pass: &OpenPass,
     ) -> Result<(), DrawError> {
-        let cached = self.get_or_lower(leaf, inside.transform, paths)?;
+        let cached = self.get_or_lower(leaf, inside.transform, inside.blend, paths)?;
         let placement = inside.placement();
         let (shape_base, outline_base) = plan.shapes.append(&cached.shapes);
         plan.culled_count += cached.culled_count;
@@ -51,11 +53,13 @@ impl LeafLoweringCache {
         &mut self,
         leaf: &RetainedLeaf,
         transform: AffineTransform,
+        blend: BlendMode,
         paths: &mut PathCache,
     ) -> Result<&CachedLoweredLeaf, DrawError> {
         let key = LoweredLeafKey {
             id: leaf.id().clone(),
             transform: normalized_matrix_bits(transform),
+            blend,
         };
         match self.entries.entry(key) {
             Entry::Occupied(occupied) => {
@@ -68,6 +72,7 @@ impl LeafLoweringCache {
                     transform,
                     clip: None,
                     leaf: Some(Placement::ROOT),
+                    blend,
                 };
                 let (shapes, (ops, culled_count)) = LocalShapeArena::build(|shapes| {
                     let mut ops = Vec::new();

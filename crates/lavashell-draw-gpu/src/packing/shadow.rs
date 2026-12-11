@@ -422,7 +422,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let pair = |[a, b]: [f64; 2], [c, d]: [f64; 2]| narrow_to_f32([a, b, c, d]);
         let record = ShadowRecord {
             x_row: narrow_to_f32([m0, m2, m4, params.sigma().get()])?,
-            y_row: narrow_to_f32([m1, m3, m5, params.reach()])?,
+            y_row: narrow_to_f32([m1, m3, m5, params.integration_reach()])?,
             caster: narrow_to_f32(rect_edges(caster.rect()))?,
             upper_corners: pair(top_left, top_right)?,
             lower_corners: pair(bottom_right, bottom_left)?,

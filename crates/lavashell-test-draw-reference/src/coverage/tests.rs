@@ -71,6 +71,7 @@ fn coverage_of_command(
         transform,
         clip: clipped_by(&mut shapes, clips),
         leaf: None,
+        ..LoweringScope::ROOT
     };
     let op = PrimitiveOp::lower(command, scope, &mut shapes, &mut PathCache::default())?;
     let op = op.ok_or(CoverageTestFailure::NothingLowered)?;
@@ -581,6 +582,7 @@ fn a_shape_placed_in_a_leaf_under_a_clip_covers_what_it_covers_drawn_in_place()
         transform: placed_at,
         clip: clipped_by(&mut shapes, &[clip]),
         leaf: None,
+        ..LoweringScope::ROOT
     };
     let command = PrimitiveCommand::FillRoundedRect {
         shape: rounded(edges, radii)?,
@@ -628,6 +630,7 @@ fn a_shadow_placed_in_a_leaf_covers_what_it_covers_drawn_in_place()
         transform: placed_at,
         clip: None,
         leaf: None,
+        ..LoweringScope::ROOT
     };
     let op = PrimitiveOp::lower(
         &command,
