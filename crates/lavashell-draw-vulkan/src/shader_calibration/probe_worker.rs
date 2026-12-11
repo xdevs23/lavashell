@@ -23,7 +23,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub(crate) enum ProbeRequest {
-    Tick,
+    Tick {
+        app_frame_gpu: Option<Duration>,
+    },
     Prebuild {
         partition: Arc<Partition>,
         keys: Vec<PipelineKey>,
@@ -93,7 +95,7 @@ impl Merge for ProbeRequest {
 
     fn effect(&self) -> MergeEffect<Self::Key> {
         MergeEffect::Overwrites(match self {
-            Self::Tick => ProbeRequestKind::Tick,
+            Self::Tick { .. } => ProbeRequestKind::Tick,
             Self::Prebuild { .. } => ProbeRequestKind::Prebuild,
         })
     }
@@ -229,7 +231,7 @@ impl ProbeWorker {
         Ok(())
     }
 
-    fn probe_once(&mut self) -> Result<Flow, ProbeFailure> {
+    fn probe_once(&mut self, app_frame_gpu: Option<Duration>) -> Result<Flow, ProbeFailure> {
         if self.is_cancelled() {
             return Ok(Flow::Stop);
         }
@@ -237,6 +239,7 @@ impl ProbeWorker {
         let ProbeSessionState::Active(session) = &mut self.session else {
             return Ok(Flow::Continue);
         };
+        session.probing.observe_app_frame_gpu(app_frame_gpu);
         let Some(frame) = session.probing.next_frame() else {
             return Ok(Flow::Continue);
         };
@@ -279,7 +282,7 @@ impl Actor for ProbeWorker {
 
     fn handle(&mut self, input: ProbeRequest) -> Result<Flow, ProbeFailure> {
         match input {
-            ProbeRequest::Tick => self.probe_once(),
+            ProbeRequest::Tick { app_frame_gpu } => self.probe_once(app_frame_gpu),
             ProbeRequest::Prebuild { partition, keys } => self.prebuild(partition, keys),
         }
     }

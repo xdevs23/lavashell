@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod convergence;
+mod measuring;
+mod sizing;
 mod table;
 
 use super::ProbeFailure;
 use crate::shader_calibration::probe_scenes::{ProbeScene, ProbeSize};
-use convergence::{ClearStats, QuadStats};
+use convergence::ClearStats;
 use lavashell_draw_gpu::CostTable;
 use lavashell_draw_shaders::{MenuGroup, MenuGroups, Partition};
 use lavashell_enum_values::FlagSet;
 use lavashell_enum_values::enum_with_values;
-use std::collections::{HashMap, VecDeque};
+use measuring::MeasuringState;
+use sizing::{
+    SizingKey, SizingWorkload, effective_target, pop_next_sizing, scaled_duration,
+    shrunk_to_budget, step_sizing, within_budget,
+};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::iter;
 use std::mem;
 use std::num::TryFromIntError;
 use std::time::Duration;
-use table::build_cost_table;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct FrameTiming {
@@ -56,35 +62,9 @@ pub(super) struct ProbeFrame {
     size: ProbeSize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MeasureStep {
-    Clear,
-    Pair(PairFrame),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ClearingState {
     Warming,
-    FirstSample,
-    SecondSample(Duration),
-}
-
-struct SizingWorkload {
-    scene: ProbeScene,
-    representative: PairFrame,
-    current_size: ProbeSize,
-    peak_size: ProbeSize,
-    peak_time: Duration,
-    rechecking: bool,
-}
-
-struct MeasuringState {
-    target_time: Duration,
-    sizes: HashMap<ProbeScene, ProbeSize>,
-    schedule: Vec<MeasureStep>,
-    next: usize,
-    clear_stats: ClearStats,
-    stats: HashMap<ProbePair, QuadStats>,
+    Sampling(ClearStats),
 }
 
 enum Phase {
@@ -93,11 +73,11 @@ enum Phase {
         clear_time: Duration,
         schedule: Vec<PairFrame>,
         next: usize,
-        fastest: HashMap<ProbeScene, (PairFrame, Duration)>,
+        warmed: Vec<(PairFrame, Duration)>,
     },
     Sizing {
-        target_time: Duration,
-        sizes: HashMap<ProbeScene, ProbeSize>,
+        raw_target: Duration,
+        sizes: HashMap<SizingKey, (ProbeSize, Duration)>,
         queue: VecDeque<SizingWorkload>,
         active: SizingWorkload,
     },
@@ -107,6 +87,7 @@ enum Phase {
 
 pub(super) struct Probing {
     clock_floor: Duration,
+    app_frame_gpu: Option<Duration>,
     phase: Phase,
 }
 
@@ -180,130 +161,20 @@ impl ProbeFrame {
     }
 }
 
-pub(super) fn all_probe_scenes() -> impl Iterator<Item = ProbeScene> {
-    let classes = MenuGroup::ALL.into_iter().map(ProbeScene::Class);
-    let staircases = (MenuGroup::ALL.into_iter())
-        .filter(|&group| group != MenuGroup::Full)
-        .map(ProbeScene::Staircase);
-    classes.chain(staircases)
-}
-
 fn warm_up() -> Vec<PairFrame> {
+    let mut seen = HashSet::new();
     (ProbePair::every())
-        .flat_map(|pair| Side::ALL.map(|side| PairFrame { pair, side }))
+        .flat_map(|pair| Side::ALL.map(move |side| PairFrame { pair, side }))
+        .filter(|frame| seen.insert(SizingKey::of(*frame)))
+        .flat_map(|frame| [frame, frame])
         .collect()
 }
 
-fn round_schedule(
-    include_clear: bool,
-    pairs: impl IntoIterator<Item = ProbePair>,
-) -> Vec<MeasureStep> {
-    let clear = include_clear.then_some(MeasureStep::Clear).into_iter();
-    let quads = (pairs.into_iter()).flat_map(|pair| {
-        [Side::Split, Side::Full, Side::Full, Side::Split]
-            .map(|side| MeasureStep::Pair(PairFrame { pair, side }))
-    });
-    clear.chain(quads).collect()
-}
-
-fn work_of(scene: ProbeScene, size: ProbeSize) -> u64 {
-    match scene {
-        ProbeScene::Class(_) => size.class_pixels(),
-        ProbeScene::Clear | ProbeScene::Staircase(_) => u64::from(size.layers),
-    }
-}
-
-fn hit_plateau(workload: &SizingWorkload) -> bool {
-    let ratio = 100 / CostTable::COST_SAVINGS_PERCENT;
-    u128::from(work_of(workload.scene, workload.current_size))
-        >= u128::from(work_of(workload.scene, workload.peak_size)) * ratio
-}
-
-fn start_measuring(target_time: Duration, sizes: HashMap<ProbeScene, ProbeSize>) -> Phase {
-    Phase::Measuring(MeasuringState {
-        target_time,
-        sizes,
-        schedule: round_schedule(true, ProbePair::every()),
-        next: 0,
-        clear_stats: ClearStats::default(),
-        stats: HashMap::new(),
-    })
-}
-
-fn step_sizing(
-    active: &mut SizingWorkload,
-    timing: FrameTiming,
+fn start_measuring(
     target_time: Duration,
-) -> Result<Option<ProbeSize>, ProbeFailure> {
-    let work_ratio = u128::from(work_of(active.scene, active.current_size))
-        / u128::from(work_of(active.scene, active.peak_size)).max(1);
-    let spike_limit = active
-        .peak_time
-        .as_nanos()
-        .saturating_mul(work_ratio.saturating_mul(2));
-    if !active.rechecking && !active.peak_time.is_zero() && timing.gpu.as_nanos() > spike_limit {
-        active.rechecking = true;
-        return Ok(None);
-    }
-    active.rechecking = false;
-    if timing.gpu >= target_time {
-        return Ok(Some(active.current_size));
-    }
-    if timing.gpu > active.peak_time {
-        active.peak_time = timing.gpu;
-        active.peak_size = active.current_size;
-    }
-    if active.peak_time.is_zero() && timing.wall.is_some_and(|wall| wall >= target_time) {
-        return Err(ProbeFailure::ZeroFrameTime);
-    }
-    if hit_plateau(active) {
-        return if active.peak_time.is_zero() {
-            Err(ProbeFailure::ZeroFrameTime)
-        } else {
-            Ok(Some(active.peak_size))
-        };
-    }
-    if let Some(next_size) = active.current_size.grown() {
-        active.current_size = next_size;
-        return Ok(None);
-    }
-    if active.peak_time.is_zero() {
-        return Err(ProbeFailure::ZeroFrameTime);
-    }
-    Ok(Some(active.peak_size))
-}
-
-impl MeasuringState {
-    fn record(&mut self, timing: FrameTiming) -> Result<Option<CostTable>, ProbeFailure> {
-        let Some(&step) = self.schedule.get(self.next) else {
-            return Ok(None);
-        };
-        self.next += 1;
-        match step {
-            MeasureStep::Clear => self.clear_stats.record(timing.gpu),
-            MeasureStep::Pair(frame) => {
-                if timing.gpu.is_zero() {
-                    return Err(ProbeFailure::ZeroFrameTime);
-                }
-                self.stats
-                    .entry(frame.pair)
-                    .or_default()
-                    .record(frame.side, timing.gpu)?;
-            }
-        }
-        if self.next == self.schedule.len() {
-            let needs_clear = !self.clear_stats.is_converged(self.target_time);
-            let unconverged: Vec<_> = ProbePair::every()
-                .filter(|pair| !self.stats.get(pair).is_some_and(QuadStats::is_converged))
-                .collect();
-            if !needs_clear && unconverged.is_empty() {
-                return build_cost_table(&self.sizes, &self.clear_stats, &self.stats).map(Some);
-            }
-            self.schedule = round_schedule(needs_clear, unconverged);
-            self.next = 0;
-        }
-        Ok(None)
-    }
+    sized: HashMap<SizingKey, (ProbeSize, Duration)>,
+) -> Phase {
+    Phase::Measuring(MeasuringState::new(target_time, sized))
 }
 
 impl Probing {
@@ -314,7 +185,72 @@ impl Probing {
     pub(super) fn new(clock_floor: Duration) -> Self {
         Self {
             clock_floor: clock_floor.max(Duration::from_nanos(1)),
+            app_frame_gpu: None,
             phase: Phase::Clearing(ClearingState::Warming),
+        }
+    }
+
+    pub(super) fn observe_app_frame_gpu(&mut self, app_frame_gpu: Option<Duration>) {
+        let Some(gpu) = app_frame_gpu.filter(|duration| !duration.is_zero()) else {
+            return;
+        };
+        self.app_frame_gpu = Some(gpu);
+        self.enforce_budget();
+    }
+
+    fn submission_budget(&self) -> Option<Duration> {
+        self.app_frame_gpu.map(|gpu| gpu.max(self.clock_floor))
+    }
+
+    fn enforce_budget(&mut self) {
+        let Some(limit) = self.submission_budget() else {
+            return;
+        };
+        match &mut self.phase {
+            Phase::Sizing {
+                raw_target,
+                sizes,
+                queue,
+                active,
+            } => {
+                for (&key, (size, gpu)) in sizes.iter_mut() {
+                    if *gpu > limit {
+                        let scene = key.scene();
+                        let shrunk = shrunk_to_budget(scene, *size, *gpu, limit);
+                        *gpu = scaled_duration(scene, *size, shrunk, *gpu);
+                        *size = shrunk;
+                    }
+                }
+                let budget = Some(limit);
+                let target = effective_target(*raw_target, budget);
+                let active_fits = active.peak_time <= limit
+                    && active.peak_time < target
+                    && within_budget(
+                        active.scene,
+                        active.peak_size,
+                        active.current_size,
+                        active.peak_time,
+                        budget,
+                    );
+                if active_fits {
+                    return;
+                }
+                if !active.peak_time.is_zero() {
+                    let safe =
+                        shrunk_to_budget(active.scene, active.peak_size, active.peak_time, limit);
+                    let safe_gpu =
+                        scaled_duration(active.scene, active.peak_size, safe, active.peak_time);
+                    sizes.extend([(active.key, (safe, safe_gpu))]);
+                }
+                if let Some(next_workload) = pop_next_sizing(queue, *raw_target, budget) {
+                    *active = next_workload;
+                } else {
+                    let sizes = mem::take(sizes);
+                    self.phase = start_measuring(target, sizes);
+                }
+            }
+            Phase::Measuring(measuring) => measuring.enforce_budget(limit),
+            Phase::Clearing(_) | Phase::Warming { .. } | Phase::Done => {}
         }
     }
 
@@ -328,13 +264,7 @@ impl Probing {
             Phase::Sizing { active, .. } => {
                 Some(ProbeFrame::pair(active.representative, active.current_size))
             }
-            Phase::Measuring(measuring) => match measuring.schedule.get(measuring.next).copied()? {
-                MeasureStep::Clear => Some(ProbeFrame::clear()),
-                MeasureStep::Pair(frame) => {
-                    let size = measuring.sizes.get(&frame.pair.scene()).copied()?;
-                    Some(ProbeFrame::pair(frame, size))
-                }
-            },
+            Phase::Measuring(measuring) => measuring.next_frame(),
             Phase::Done => None,
         }
     }
@@ -343,18 +273,26 @@ impl Probing {
         &mut self,
         timing: FrameTiming,
     ) -> Result<Option<CostTable>, ProbeFailure> {
+        let budget = self.submission_budget();
         match &mut self.phase {
-            Phase::Clearing(state) => {
-                match *state {
-                    ClearingState::Warming => *state = ClearingState::FirstSample,
-                    ClearingState::FirstSample => *state = ClearingState::SecondSample(timing.gpu),
-                    ClearingState::SecondSample(first) => {
-                        self.phase = Phase::Warming {
-                            clear_time: first.min(timing.gpu),
-                            schedule: warm_up(),
-                            next: 0,
-                            fastest: HashMap::new(),
-                        };
+            Phase::Clearing(clearing) => {
+                match clearing {
+                    ClearingState::Warming => {
+                        *clearing = ClearingState::Sampling(ClearStats::default());
+                    }
+                    ClearingState::Sampling(stats) => {
+                        stats.record(timing.gpu);
+                        if stats.is_converged(self.clock_floor) {
+                            let min_nanos =
+                                stats.min_nanos().ok_or(ProbeFailure::MissingSamples)?;
+                            let clear_time = Duration::from_nanos(u64::try_from(min_nanos)?);
+                            self.phase = Phase::Warming {
+                                clear_time,
+                                schedule: warm_up(),
+                                next: 0,
+                                warmed: Vec::new(),
+                            };
+                        }
                     }
                 }
                 Ok(None)
@@ -363,46 +301,45 @@ impl Probing {
                 clear_time,
                 schedule,
                 next,
-                fastest,
+                warmed,
             } => {
                 let Some(&frame) = schedule.get(*next) else {
                     return Ok(None);
                 };
                 *next += 1;
-                let scene = frame.pair.scene();
-                let should_replace = fastest
-                    .get(&scene)
-                    .is_none_or(|&(_, best)| timing.gpu < best);
-                if should_replace {
-                    fastest.extend([(scene, (frame, timing.gpu))]);
+                match warmed.last_mut() {
+                    Some((last, best)) if *last == frame => *best = (*best).min(timing.gpu),
+                    _ => warmed.push((frame, timing.gpu)),
                 }
                 if *next == schedule.len() {
                     let clear_time = *clear_time;
-                    let fastest = mem::take(fastest);
-                    self.finish_warming(clear_time, &fastest)?;
+                    let warmed = mem::take(warmed);
+                    self.finish_warming(clear_time, &warmed);
                 }
                 Ok(None)
             }
             Phase::Sizing {
-                target_time,
+                raw_target,
                 sizes,
                 queue,
                 active,
             } => {
-                if let Some(chosen) = step_sizing(active, timing, *target_time)? {
-                    sizes.extend([(active.scene, chosen)]);
-                    if let Some(next_workload) = queue.pop_front() {
+                if let Some((chosen, chosen_gpu)) =
+                    step_sizing(active, timing, *raw_target, budget)?
+                {
+                    sizes.extend([(active.key, (chosen, chosen_gpu))]);
+                    if let Some(next_workload) = pop_next_sizing(queue, *raw_target, budget) {
                         *active = next_workload;
                     } else {
-                        let target_time = *target_time;
+                        let target = effective_target(*raw_target, budget);
                         let sizes = mem::take(sizes);
-                        self.phase = start_measuring(target_time, sizes);
+                        self.phase = start_measuring(target, sizes);
                     }
                 }
                 Ok(None)
             }
             Phase::Measuring(measuring) => {
-                let table = measuring.record(timing)?;
+                let table = measuring.record(timing, budget)?;
                 if table.is_some() {
                     self.phase = Phase::Done;
                 }
@@ -412,23 +349,23 @@ impl Probing {
         }
     }
 
-    fn finish_warming(
-        &mut self,
-        clear_time: Duration,
-        fastest: &HashMap<ProbeScene, (PairFrame, Duration)>,
-    ) -> Result<(), ProbeFailure> {
-        let target_time = clear_time.saturating_mul(2).max(self.clock_floor);
+    fn finish_warming(&mut self, clear_time: Duration, warmed: &[(PairFrame, Duration)]) {
+        let raw_target = clear_time.saturating_mul(2).max(self.clock_floor);
+        let budget = self.submission_budget();
+        let target_time = effective_target(raw_target, budget);
         let mut sizes = HashMap::new();
         let mut queue = VecDeque::new();
-        for scene in all_probe_scenes() {
-            let &(representative, warm_time) =
-                fastest.get(&scene).ok_or(ProbeFailure::MissingSamples)?;
+        for &(representative, warm_time) in warmed {
+            let key = SizingKey::of(representative);
+            let scene = representative.pair.scene();
             let initial = ProbeSize::initial_for(scene);
-            sizes.extend([(scene, initial)]);
+            sizes.extend([(key, (initial, warm_time))]);
             if warm_time < target_time
                 && let Some(next_size) = initial.grown()
+                && within_budget(scene, initial, next_size, warm_time, budget)
             {
                 queue.push_back(SizingWorkload {
+                    key,
                     scene,
                     representative,
                     current_size: next_size,
@@ -440,14 +377,13 @@ impl Probing {
         }
         self.phase = match queue.pop_front() {
             Some(active) => Phase::Sizing {
-                target_time,
+                raw_target,
                 sizes,
                 queue,
                 active,
             },
             None => start_measuring(target_time, sizes),
         };
-        Ok(())
     }
 }
 

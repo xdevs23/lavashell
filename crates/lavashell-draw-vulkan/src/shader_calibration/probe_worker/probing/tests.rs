@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod pacing;
 mod robustness;
 
+use super::measuring::{MeasureStep, round_schedule};
 use super::*;
 use crate::shader_calibration::probe_scenes::PROBE_SIDE;
 use std::collections::HashSet;
@@ -221,11 +223,11 @@ fn per_class_sizing_subtracts_clear_overhead_for_unbiased_drawing_and_switching_
     let clear_time = Duration::from_micros(100);
     let switch_cost_ns = 500_u64;
     let mut probing = Probing::new(Duration::from_micros(2));
-    let mut measured_sizes: HashMap<ProbeScene, HashSet<ProbeSize>> = HashMap::new();
+    let mut measured_sizes: HashMap<(ProbeScene, Side), HashSet<ProbeSize>> = HashMap::new();
     let table = fed(&mut probing, |frame, measuring| {
-        if measuring {
+        if measuring && let FrameKind::Pair(PairFrame { side, .. }) = frame.kind {
             measured_sizes
-                .entry(frame.scene())
+                .entry((frame.scene(), side))
                 .or_default()
                 .extend([frame.size()]);
         }
@@ -264,20 +266,29 @@ fn per_class_sizing_subtracts_clear_overhead_for_unbiased_drawing_and_switching_
             }
         })
     })?;
-    let rects_size = measured_sizes
-        .get(&ProbeScene::Class(MenuGroup::Rects))
+    let rects_split = measured_sizes
+        .get(&(ProbeScene::Class(MenuGroup::Rects), Side::Split))
+        .and_then(|set| set.iter().copied().next())
+        .ok_or(ProbingTestFailure::MissingEntry(MenuGroup::Rects))?;
+    let rects_full = measured_sizes
+        .get(&(ProbeScene::Class(MenuGroup::Rects), Side::Full))
         .and_then(|set| set.iter().copied().next())
         .ok_or(ProbingTestFailure::MissingEntry(MenuGroup::Rects))?;
     let full_size = measured_sizes
-        .get(&ProbeScene::Class(MenuGroup::Full))
+        .get(&(ProbeScene::Class(MenuGroup::Full), Side::Full))
         .and_then(|set| set.iter().copied().next())
         .ok_or(ProbingTestFailure::MissingEntry(MenuGroup::Full))?;
     assert_eq!(
-        measured_sizes[&ProbeScene::Class(MenuGroup::Rects)].len(),
+        measured_sizes[&(ProbeScene::Class(MenuGroup::Rects), Side::Split)].len(),
+        1
+    );
+    assert_eq!(
+        measured_sizes[&(ProbeScene::Class(MenuGroup::Rects), Side::Full)].len(),
         1
     );
     assert_eq!(full_size, ProbeSize::INITIAL);
-    assert!(rects_size.class_pixels() > full_size.class_pixels());
+    assert!(rects_split.class_pixels() > rects_full.class_pixels());
+    assert!(rects_full.class_pixels() > full_size.class_pixels());
 
     let probe_pixels = u128::from(table.probe_pixels().get());
     assert_eq!(

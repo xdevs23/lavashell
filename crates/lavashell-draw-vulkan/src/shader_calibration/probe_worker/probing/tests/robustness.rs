@@ -15,7 +15,57 @@ fn constant_nonzero_timer_stops_growing_on_plateau_without_hanging()
         table.probe_pixels().get(),
         ProbeSize::INITIAL.class_pixels()
     );
-    assert!(total_frames < 650, "too many frames: {total_frames}");
+    assert!(total_frames < 750, "too many frames: {total_frames}");
+    Ok(())
+}
+
+#[test]
+fn cold_first_warm_up_spike_does_not_lock_workload_at_initial_size()
+-> Result<(), ProbingTestFailure> {
+    let clear_time = Duration::from_micros(100);
+    let mut probing = Probing::new(Duration::from_micros(2));
+    let rects_pair = ProbePair::Drawing {
+        group: MenuGroup::Rects,
+        class: MenuGroup::Rects,
+    };
+    let mut rects_warm_calls = 0_usize;
+    let mut rects_measured = HashSet::new();
+    let table = fed(&mut probing, |frame, measuring| {
+        let FrameKind::Pair(PairFrame { pair, side }) = frame.kind else {
+            return gpu_only(clear_time);
+        };
+        if !measuring && pair == rects_pair && side == Side::Split && frame.size().class_side == 64
+        {
+            rects_warm_calls += 1;
+            if rects_warm_calls == 1 {
+                return gpu_only(Duration::from_millis(50));
+            }
+        }
+        if measuring && pair == rects_pair && side == Side::Split {
+            rects_measured.extend([frame.size()]);
+        }
+        gpu_only(match pair {
+            ProbePair::Drawing { .. } => {
+                let per_pixel = match side {
+                    Side::Split => 1,
+                    Side::Full => 2,
+                };
+                clear_time + Duration::from_nanos(frame.size().class_pixels() * per_pixel)
+            }
+            ProbePair::Switching { .. } => {
+                clear_time + Duration::from_micros(100) * frame.size().layers
+            }
+        })
+    })?;
+    assert!(table.prices_every_served_class());
+    assert_eq!(rects_warm_calls, 2);
+    assert_eq!(
+        rects_measured,
+        HashSet::from([ProbeSize {
+            class_side: PROBE_SIDE,
+            layers: 2,
+        }])
+    );
     Ok(())
 }
 
@@ -26,6 +76,7 @@ fn preemption_spikes_in_clearing_sizing_and_measuring_are_rejected_cleanly()
     let spike = Duration::from_millis(50);
     let mut probing = Probing::new(Duration::from_micros(2));
     let mut clear_calls = 0_usize;
+    let mut measuring_clear_calls = 0_usize;
     let mut rects_sizing_calls = 0_usize;
     let mut rects_measured_calls = 0_usize;
     let mut rects_measured_size = ProbeSize::INITIAL;
@@ -36,7 +87,10 @@ fn preemption_spikes_in_clearing_sizing_and_measuring_are_rejected_cleanly()
     let table = fed(&mut probing, |frame, measuring| {
         if frame.scene() == ProbeScene::Clear {
             clear_calls += 1;
-            if clear_calls == 2 || (measuring && clear_calls == 4) {
+            if measuring {
+                measuring_clear_calls += 1;
+            }
+            if clear_calls == 2 || measuring_clear_calls == 1 {
                 return gpu_only(spike);
             }
             return gpu_only(clear_time);
@@ -45,7 +99,8 @@ fn preemption_spikes_in_clearing_sizing_and_measuring_are_rejected_cleanly()
             return gpu_only(clear_time);
         };
         if !measuring
-            && frame.scene() == ProbeScene::Class(MenuGroup::Rects)
+            && pair == target_pair
+            && side == Side::Split
             && frame.size().class_side == 128
         {
             rects_sizing_calls += 1;
@@ -54,7 +109,9 @@ fn preemption_spikes_in_clearing_sizing_and_measuring_are_rejected_cleanly()
             }
         }
         if measuring && pair == target_pair {
-            rects_measured_size = frame.size();
+            if side == Side::Split {
+                rects_measured_size = frame.size();
+            }
             rects_measured_calls += 1;
             if rects_measured_calls == 1 {
                 return gpu_only(spike);

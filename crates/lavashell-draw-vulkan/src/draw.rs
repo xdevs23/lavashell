@@ -7,7 +7,7 @@ use crate::frame_path::{
     record_root_start,
 };
 use crate::frame_root::FrameRoot;
-use crate::frame_slots::{FrameBindings, FrameCompletion, FrameSlot, FrameSlots};
+use crate::frame_slots::{FrameBindings, FrameCompletion, FrameSlot, FrameSlots, FrameTimer};
 use crate::generation_releases::GenerationReleases;
 use crate::glyph_pages::mask_staging;
 use crate::instance_buffer::{DeviceInstanceSpace, reserve_space};
@@ -66,7 +66,7 @@ struct RecordingInputs<'frame> {
     commands: Commands,
     bindings: FrameBindings,
     externals: &'frame FrameExternals,
-    timer: Option<Arc<GpuTimer>>,
+    timer: Option<FrameTimer>,
     staged: &'frame StagedUploads,
     images: &'frame FrameImages,
     path: FramePath,
@@ -201,8 +201,9 @@ impl DrawResources {
         let uploaded_bytes = self.frame.uploaded_bytes() + images.level_staged_bytes();
         let drawn =
             FrameId::numbered((self.frame_ids.next_id()).map_err(VulkanDrawError::NumberFrame)?);
+        let measure_whole_frame = self.routing.observes_app_frame_gpu();
         let timer = match &self.pass_clock {
-            Ok(clock) => slot.time(drawn, clock, &self.frame.timed_spans)?,
+            Ok(clock) => slot.time(drawn, clock, &self.frame.timed_spans, measure_whole_frame)?,
             Err(_untimed_frames_carry_the_reason) => None,
         };
         let prepared = ThreadCpuStamp::now();
@@ -228,7 +229,12 @@ impl DrawResources {
         (surface.slots).finish(submitted, slot, completion)?;
         let submitted_until_finished =
             (completion == FrameCompletion::Awaited).then(|| submitting.elapsed());
-        (self.routing).frame_submitted(&self.pipelines, surface.slots.finished_a_frame());
+        let finished_gpu = surface.slots.take_finished_app_frame_gpu();
+        (self.routing).frame_submitted(
+            &self.pipelines,
+            surface.slots.finished_a_frame(),
+            &finished_gpu,
+        );
         let generated_passes =
             (generated.as_ref()).map_or_else(RecordedPasses::default, GeneratedLevels::recorded);
         if let Some(generated) = generated {
@@ -339,8 +345,13 @@ impl DrawResources {
         let mut recording = commands.record().map_err(&record)?;
         self.track_resources(&mut recording, surface, root, externals, images)?;
         staged.record(&mut recording)?;
-        if let Some(timer) = &timer {
-            (recording.reset_timer(timer)).map_err(VulkanDrawError::at(BackendStep::TimePasses))?;
+        if let Some(frame_timer) = &timer {
+            (recording.reset_timer(&frame_timer.timer))
+                .map_err(VulkanDrawError::at(BackendStep::TimePasses))?;
+            if let Some(span) = frame_timer.whole_frame_span {
+                (recording.stamp_timer(&frame_timer.timer, span, SpanEdge::Start))
+                    .map_err(VulkanDrawError::at(BackendStep::TimePasses))?;
+            }
         }
         let extent = plan.extent();
         let (extra_passes, extra_draws) = record_root_start(
@@ -367,10 +378,11 @@ impl DrawResources {
         };
         let mut walker = StepWalker::new(recorder, working, extent);
         let spans = &self.frame.timed_spans;
+        let gpu_timer = timer.as_ref().map(|frame_timer| &frame_timer.timer);
         for (index, step) in self.frame.steps.iter().enumerate() {
             stamp_spans(
                 walker.recorder().recording,
-                timer.as_ref(),
+                gpu_timer,
                 spans,
                 index,
                 SpanEdge::Start,
@@ -378,7 +390,7 @@ impl DrawResources {
             walker.record(step)?;
             stamp_spans(
                 walker.recorder().recording,
-                timer.as_ref(),
+                gpu_timer,
                 spans,
                 index + 1,
                 SpanEdge::End,
@@ -388,6 +400,12 @@ impl DrawResources {
         let (step_passes, step_draws) = (recorder.passes, recorder.draws);
         let (end_passes, end_draws) =
             path.finish_output(&mut recording, &self.pipelines, root, surface, plan)?;
+        if let Some(frame_timer) = &timer
+            && let Some(span) = frame_timer.whole_frame_span
+        {
+            (recording.stamp_timer(&frame_timer.timer, span, SpanEdge::End))
+                .map_err(VulkanDrawError::at(BackendStep::TimePasses))?;
+        }
         Ok(RecordedFrame {
             recorded: recording
                 .finish()

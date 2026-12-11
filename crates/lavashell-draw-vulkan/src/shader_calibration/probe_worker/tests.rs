@@ -5,9 +5,8 @@ use crate::pipelines::TargetFormat;
 use crate::test_device::{DeviceTestFailure, open_test_device};
 use lavashell_actor::{Receiver, mailbox};
 use lavashell_draw::{BlendMode, ProgramLayer};
-use lavashell_draw_shaders::{BlendRoute, Brushing, ShaderGroup};
+use lavashell_draw_shaders::{BlendRoute, Brushing, MenuGroup, ShaderGroup};
 use lavashell_vulkan::PipelineCache;
-use probing::{ProbePair, all_probe_scenes};
 
 #[derive(Debug, thiserror::Error)]
 enum CalibrationTestFailure {
@@ -81,8 +80,10 @@ fn every_clear_and_warm_up_frame_draws_on_a_device_and_retains_one_plan_per_scen
     }
     assert_eq!(clear_frames, 3);
 
-    let warm_up_frames = ProbePair::every().count() * 2;
-    for _ in 0..warm_up_frames {
+    let mut warm_up_frames = 0_usize;
+    while session.probing.next_frame().is_some_and(|frame| {
+        frame.scene() != ProbeScene::Clear && frame.size() == ProbeSize::initial_for(frame.scene())
+    }) {
         let frame = (session.probing.next_frame()).ok_or(CalibrationTestFailure::WarmUpEnded)?;
         let timing = session.draw(backend, frame)?;
         assert!(timing.gpu > Duration::ZERO);
@@ -91,7 +92,19 @@ fn every_clear_and_warm_up_frame_draws_on_a_device_and_retains_one_plan_per_scen
             wall: timing.wall,
         })?;
         assert!(recorded.is_none());
+        warm_up_frames += 1;
     }
+    let unique_drawing: usize = MenuGroup::ALL
+        .into_iter()
+        .map(|group| {
+            MenuGroup::ALL
+                .into_iter()
+                .filter(|class| group.group().serves(class.group().features()))
+                .count()
+        })
+        .sum();
+    let unique_switching = (MenuGroup::ALL.len() - 1) * 2;
+    assert_eq!(warm_up_frames, (unique_drawing + unique_switching) * 2);
 
     let grown_frame = (session.probing.next_frame()).ok_or(CalibrationTestFailure::WarmUpEnded)?;
     assert_ne!(
@@ -99,7 +112,7 @@ fn every_clear_and_warm_up_frame_draws_on_a_device_and_retains_one_plan_per_scen
         ProbeSize::initial_for(grown_frame.scene())
     );
     assert!(session.draw(backend, grown_frame)?.gpu > Duration::ZERO);
-    let distinct_scenes = 1 + all_probe_scenes().count();
+    let distinct_scenes = 1 + MenuGroup::ALL.len() + (MenuGroup::ALL.len() - 1);
     assert_eq!(session.plans.len(), distinct_scenes);
     assert!(no_reply_arrived(&replies));
     Ok(())
@@ -110,7 +123,12 @@ fn real_device_calibration_completes_and_prices_every_served_class()
 -> Result<(), CalibrationTestFailure> {
     let (mut worker, replies) = started_worker(false)?;
     while !matches!(worker.session, ProbeSessionState::Finished) {
-        assert_eq!(worker.handle(ProbeRequest::Tick)?, Flow::Continue);
+        assert_eq!(
+            worker.handle(ProbeRequest::Tick {
+                app_frame_gpu: None
+            })?,
+            Flow::Continue
+        );
     }
     let Ok(arrived) = replies.take_arrived() else {
         return Err(CalibrationTestFailure::NoCalibrationReply);
@@ -125,7 +143,12 @@ fn real_device_calibration_completes_and_prices_every_served_class()
 #[test]
 fn a_cancelled_worker_stops_before_it_draws_a_probe_frame() -> Result<(), CalibrationTestFailure> {
     let (mut worker, replies) = started_worker(true)?;
-    assert_eq!(worker.handle(ProbeRequest::Tick)?, Flow::Stop);
+    assert_eq!(
+        worker.handle(ProbeRequest::Tick {
+            app_frame_gpu: None
+        })?,
+        Flow::Stop
+    );
     assert!(matches!(worker.session, ProbeSessionState::Unstarted));
     assert!(no_reply_arrived(&replies));
     Ok(())

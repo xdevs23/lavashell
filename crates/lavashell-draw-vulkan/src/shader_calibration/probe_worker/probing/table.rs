@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::convergence::{ClearStats, QuadStats, median_duration};
-use super::{ProbeFailure, ProbePair, Side};
-use crate::shader_calibration::probe_scenes::{ProbeScene, ProbeSize};
+use super::sizing::SizingKey;
+use super::{PairFrame, ProbeFailure, ProbePair, Side};
+use crate::shader_calibration::probe_scenes::ProbeSize;
 use lavashell_draw_gpu::CostTable;
 use lavashell_draw_shaders::MenuGroup;
 use std::collections::HashMap;
@@ -27,19 +28,41 @@ fn scale_pure_double_nanos(
     Ok(Duration::from_nanos(u64::try_from(scaled)?))
 }
 
+fn pair_sizes(
+    sizes: &HashMap<SizingKey, ProbeSize>,
+    pair: ProbePair,
+) -> Result<(ProbeSize, ProbeSize), ProbeFailure> {
+    let split_key = SizingKey::of(PairFrame {
+        pair,
+        side: Side::Split,
+    });
+    let full_key = SizingKey::of(PairFrame {
+        pair,
+        side: Side::Full,
+    });
+    let split = sizes
+        .get(&split_key)
+        .copied()
+        .ok_or(ProbeFailure::MissingSamples)?;
+    let full = sizes
+        .get(&full_key)
+        .copied()
+        .ok_or(ProbeFailure::MissingSamples)?;
+    Ok((split, full))
+}
+
 pub(super) fn build_cost_table(
-    sizes: &HashMap<ProbeScene, ProbeSize>,
+    sizes: &HashMap<SizingKey, ProbeSize>,
     clear_stats: &ClearStats,
     stats: &HashMap<ProbePair, QuadStats>,
 ) -> Result<CostTable, ProbeFailure> {
     let clear_nanos = clear_stats
         .median_nanos()
         .ok_or(ProbeFailure::MissingSamples)?;
-    let max_pixels = (MenuGroup::ALL.into_iter())
-        .filter_map(|class| {
-            sizes
-                .get(&ProbeScene::Class(class))
-                .map(|size| size.class_pixels())
+    let max_pixels = (sizes.iter())
+        .filter_map(|(key, size)| match key {
+            SizingKey::Drawing { .. } => Some(size.class_pixels()),
+            SizingKey::Switching { .. } => None,
         })
         .max()
         .ok_or(ProbeFailure::MissingSamples)?;
@@ -50,8 +73,7 @@ pub(super) fn build_cost_table(
         let ProbePair::Drawing { group, class } = pair else {
             continue;
         };
-        let class_size =
-            (sizes.get(&ProbeScene::Class(class)).copied()).ok_or(ProbeFailure::MissingSamples)?;
+        let (split_size, full_size) = pair_sizes(sizes, pair)?;
         let pair_stats = stats.get(&pair).ok_or(ProbeFailure::MissingSamples)?;
         let split_double = pair_stats
             .median_double_nanos(Side::Split)
@@ -63,13 +85,13 @@ pub(super) fn build_cost_table(
             split_double,
             clear_nanos,
             probe_pixels.get(),
-            class_size.class_pixels(),
+            split_size.class_pixels(),
         )?;
         let full = scale_pure_double_nanos(
             full_double,
             clear_nanos,
             probe_pixels.get(),
-            class_size.class_pixels(),
+            full_size.class_pixels(),
         )?;
         if group != MenuGroup::Full {
             table.set_drawing(group, class, split);
@@ -87,11 +109,14 @@ pub(super) fn build_cost_table(
         let ProbePair::Switching { group } = pair else {
             continue;
         };
-        let stair_size = (sizes.get(&ProbeScene::Staircase(group)).copied())
-            .ok_or(ProbeFailure::MissingSamples)?;
+        let (split_size, full_size) = pair_sizes(sizes, pair)?;
         let pair_stats = stats.get(&pair).ok_or(ProbeFailure::MissingSamples)?;
         let switch_total = pair_stats
-            .median_double_diff()
+            .median_normalized_double_diff(
+                u64::from(split_size.layers),
+                u64::from(full_size.layers),
+                clear_nanos,
+            )?
             .ok_or(ProbeFailure::MissingSamples)?
             / 2;
         let drawn = |by: MenuGroup| {
@@ -99,8 +124,8 @@ pub(super) fn build_cost_table(
                 .drawing_of(by, group)
                 .ok_or(ProbeFailure::MissingSamples)
         };
-        let class_pixels = i128::from(stair_size.staircase_class_pixels());
-        let switches = i128::from(stair_size.staircase_switches().max(1));
+        let class_pixels = i128::from(split_size.staircase_class_pixels());
+        let switches = i128::from(split_size.staircase_switches().max(1));
         let pixel_delta = class_pixels * (nanos(drawn(group)?)? - nanos(drawn(MenuGroup::Full)?)?)
             / i128::from(probe_pixels.get());
         let per_switch = ((switch_total - pixel_delta) / switches).max(0);

@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::VulkanDrawBackend;
+mod probe_link;
+
 use crate::pipeline_compiler::AsyncCompiler;
 use crate::pipelines::{PipelineKey, Pipelines, TargetFormat};
-use crate::shader_calibration::{
-    CalibrationKey, ProbeReply, ProbeRequest, ProbeWorker, StoredCalibration,
-};
-use lavashell_actor::{Handle, Receiver, Sender, mailbox, spawn};
-use lavashell_draw::DrawError;
+use crate::shader_calibration::{CalibrationKey, ProbeReply, ProbeRequest, StoredCalibration};
 use lavashell_draw_gpu::{CostTable, PieceRouting, WorkloadTracker};
 use lavashell_draw_shaders::Partition;
-use lavashell_error_chain::message_chain;
-use lavashell_vulkan::{CopiedPipelineCache, MeasuredShaderCalibration, ShaderProbes};
+use lavashell_vulkan::{MeasuredShaderCalibration, ShaderProbes};
+use probe_link::ProbeLink;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 const FRAMES_BETWEEN_EVALUATIONS: u32 = 120;
 
@@ -32,7 +29,14 @@ struct Calibration {
     store: CalibrationStore,
     state: CalibrationState,
     workloads: HashMap<TargetFormat, WorkloadTracker>,
+    app_frame_pace: AppFramePace,
     frames_since_evaluation: u32,
+}
+
+#[derive(Default)]
+struct AppFramePace {
+    since_last_tick: Option<Duration>,
+    last_sent: Option<Duration>,
 }
 
 enum CalibrationState {
@@ -51,12 +55,30 @@ struct FrameProgress {
     finished_a_frame: bool,
 }
 
-struct ProbeLink {
-    cancelled: Arc<AtomicBool>,
-    built_pipelines: CopiedPipelineCache,
-    requests: Option<Sender<ProbeRequest>>,
-    replies: Receiver<ProbeReply>,
-    handle: Option<Handle<ProbeWorker>>,
+impl AppFramePace {
+    fn record(&mut self, samples: &[Duration]) {
+        for &duration in samples {
+            if duration.is_zero() {
+                continue;
+            }
+            self.since_last_tick = Some(match self.since_last_tick {
+                Some(best) => best.min(duration),
+                None => duration,
+            });
+        }
+    }
+
+    const fn take_for_tick(&mut self) -> Option<Duration> {
+        if let Some(fresh) = self.since_last_tick.take() {
+            self.last_sent = Some(fresh);
+        }
+        self.last_sent
+    }
+
+    const fn clear(&mut self) {
+        self.since_last_tick = None;
+        self.last_sent = None;
+    }
 }
 
 impl CalibrationStore {
@@ -125,12 +147,14 @@ impl ShaderRouting {
                     pending_prebuild: None,
                 },
                 workloads: HashMap::new(),
+                app_frame_pace: AppFramePace::default(),
                 frames_since_evaluation: 0,
             }),
             (None, ShaderProbes::Allowed) => Some(Calibration {
                 store,
                 state: CalibrationState::BeforeAFinishedFrame,
                 workloads: HashMap::new(),
+                app_frame_pace: AppFramePace::default(),
                 frames_since_evaluation: 0,
             }),
         };
@@ -143,6 +167,16 @@ impl ShaderRouting {
 
     pub(crate) const fn compiles_asynchronously(&self) -> bool {
         self.compiler.is_some()
+    }
+
+    pub(crate) const fn observes_app_frame_gpu(&self) -> bool {
+        match &self.calibration {
+            Some(calibration) => matches!(
+                calibration.state,
+                CalibrationState::BeforeAFinishedFrame | CalibrationState::Probing(_)
+            ),
+            None => false,
+        }
     }
 
     pub(crate) fn route_by(&mut self, partition: Arc<Partition>) {
@@ -178,10 +212,21 @@ impl ShaderRouting {
             (self.compiler.take()).and_then(|compiler| compiler.request(pipelines, keys));
     }
 
-    pub(crate) fn frame_submitted(&mut self, pipelines: &Pipelines, finished_a_frame: bool) {
+    pub(crate) fn frame_submitted(
+        &mut self,
+        pipelines: &Pipelines,
+        finished_a_frame: bool,
+        app_frame_gpu: &[Duration],
+    ) {
         let compiler = self.compiler.as_ref();
         self.calibration = (self.calibration.take()).and_then(|calibration| {
-            calibration.request(pipelines, &self.partition, compiler, finished_a_frame)
+            calibration.request(
+                pipelines,
+                &self.partition,
+                compiler,
+                finished_a_frame,
+                app_frame_gpu,
+            )
         });
     }
 }
@@ -197,13 +242,16 @@ impl Calibration {
     }
 
     fn take_replies(
-        self,
+        mut self,
         pipelines: &mut Pipelines,
         partition: &mut Arc<Partition>,
     ) -> Option<Self> {
         let (state, changed) = self.state.take_replies(pipelines, partition)?;
-        if let (true, CalibrationState::Calibrated { costs, .. }) = (changed, &state) {
-            self.store.publish(costs, partition);
+        if let CalibrationState::Calibrated { costs, .. } = &state {
+            self.app_frame_pace.clear();
+            if changed {
+                self.store.publish(costs, partition);
+            }
         }
         Some(Self { state, ..self })
     }
@@ -214,15 +262,28 @@ impl Calibration {
         partition: &Partition,
         compiler: Option<&AsyncCompiler>,
         finished_a_frame: bool,
+        app_frame_gpu: &[Duration],
     ) -> Option<Self> {
+        if matches!(
+            self.state,
+            CalibrationState::BeforeAFinishedFrame | CalibrationState::Probing(_)
+        ) {
+            self.app_frame_pace.record(app_frame_gpu);
+        }
         self.frames_since_evaluation += 1;
         let evaluates = self.frames_since_evaluation >= FRAMES_BETWEEN_EVALUATIONS;
         let progress = FrameProgress {
             evaluates,
             finished_a_frame,
         };
-        let state =
-            (self.state).request(pipelines, partition, &self.workloads, compiler, progress)?;
+        let state = (self.state).request(
+            pipelines,
+            partition,
+            &self.workloads,
+            compiler,
+            progress,
+            &mut self.app_frame_pace,
+        )?;
         if evaluates {
             self.frames_since_evaluation = 0;
             for tracker in self.workloads.values_mut() {
@@ -290,6 +351,7 @@ impl CalibrationState {
         workloads: &HashMap<TargetFormat, WorkloadTracker>,
         compiler: Option<&AsyncCompiler>,
         progress: FrameProgress,
+        app_frame_pace: &mut AppFramePace,
     ) -> Option<Self> {
         let compiling = compiler.is_some_and(AsyncCompiler::has_in_flight);
         match self {
@@ -298,14 +360,24 @@ impl CalibrationState {
                 if compiling {
                     Some(Self::Probing(link))
                 } else {
-                    link.send(ProbeRequest::Tick, Self::Probing)
+                    link.send(
+                        ProbeRequest::Tick {
+                            app_frame_gpu: app_frame_pace.take_for_tick(),
+                        },
+                        Self::Probing,
+                    )
                 }
             }
             Self::Probing(link) => {
                 if compiling {
                     Some(Self::Probing(link))
                 } else {
-                    link.send(ProbeRequest::Tick, Self::Probing)
+                    link.send(
+                        ProbeRequest::Tick {
+                            app_frame_gpu: app_frame_pace.take_for_tick(),
+                        },
+                        Self::Probing,
+                    )
                 }
             }
             Self::Calibrated {
@@ -352,98 +424,6 @@ impl CalibrationState {
             }
             Self::BeforeAFinishedFrame | Self::Calibrated { .. } => Some(self),
         }
-    }
-}
-
-impl ProbeLink {
-    fn start(pipelines: &Pipelines) -> Option<Self> {
-        let (requests, inbox) = mailbox();
-        let (replies_to, replies) = mailbox();
-        let built_pipelines = match pipelines.cache().copied() {
-            Ok(copied) => copied,
-            Err(failure) => {
-                log::warn!(
-                    "the draw backend keeps its current shader groups, since the pipeline cache \
-                     for calibrating its shader groups cannot be created; the cause: {}",
-                    message_chain(&failure)
-                );
-                return None;
-            }
-        };
-        let shared = pipelines.sharing_shapes(built_pipelines.cache());
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let worker_cancelled = Arc::clone(&cancelled);
-        let started = spawn("lavashell-shader-probes", inbox, move || {
-            let backend = VulkanDrawBackend::probing(shared).map_err(DrawError::from)?;
-            Ok(ProbeWorker::start(backend, replies_to, worker_cancelled))
-        });
-        match started {
-            Ok(handle) => Some(Self {
-                cancelled,
-                built_pipelines,
-                requests: Some(requests),
-                replies,
-                handle: Some(handle),
-            }),
-            Err(failure) => {
-                log::warn!(
-                    "the draw backend keeps its current shader groups, since the thread that \
-                     calibrates its shader groups cannot start; the cause: {}",
-                    message_chain(&failure)
-                );
-                None
-            }
-        }
-    }
-
-    fn send(
-        self,
-        request: ProbeRequest,
-        sent: impl FnOnce(Self) -> CalibrationState,
-    ) -> Option<CalibrationState> {
-        let delivered =
-            (self.requests.as_ref()).is_some_and(|requests| requests.push(request).is_ok());
-        if delivered {
-            Some(sent(self))
-        } else {
-            self.stop();
-            None
-        }
-    }
-
-    fn keep_built_pipelines(&mut self) {
-        if let Err(failure) = self.built_pipelines.merge_into_original() {
-            log::warn!(
-                "the draw backend does not keep the pipelines built for its shader groups in its \
-                 pipeline cache; the cause: {}",
-                message_chain(&failure)
-            );
-        }
-    }
-
-    fn stop(mut self) {
-        self.join();
-    }
-
-    fn join(&mut self) {
-        drop(self.requests.take());
-        let Some(handle) = self.handle.take() else {
-            return;
-        };
-        if let Err(failure) = handle.join() {
-            log::warn!(
-                "the draw backend keeps its current shader groups, since calibrating them \
-                 failed; the cause: {}",
-                message_chain(&failure)
-            );
-        }
-    }
-}
-
-impl Drop for ProbeLink {
-    fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Release);
-        self.join();
     }
 }
 

@@ -120,6 +120,35 @@ impl ProbeSize {
         }
     }
 
+    pub(super) const fn shrunk(self, scene: ProbeScene) -> Option<Self> {
+        let initial = Self::initial_for(scene);
+        if self.layers > initial.layers {
+            let halved = self.layers / 2;
+            let layers = if halved > initial.layers {
+                halved
+            } else {
+                initial.layers
+            };
+            Some(Self {
+                class_side: self.class_side,
+                layers,
+            })
+        } else if self.class_side > initial.class_side {
+            let narrowed = self.class_side / 2;
+            let class_side = if narrowed > initial.class_side {
+                narrowed
+            } else {
+                initial.class_side
+            };
+            Some(Self {
+                class_side,
+                layers: self.layers,
+            })
+        } else {
+            None
+        }
+    }
+
     pub(super) fn class_pixels(self) -> u64 {
         u64::from(self.class_side) * u64::from(self.class_side) * u64::from(self.layers)
     }

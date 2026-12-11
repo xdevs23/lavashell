@@ -308,9 +308,16 @@ pub(crate) fn fall_back_unbuilt_specialized(
                 continue;
             }
             let key = run_pipeline_key(run, target_format);
-            if !pipelines.is_built(key) {
+            if pipelines.is_built(key) {
+                continue;
+            }
+            let full_shading = Shading::Built(brushing, ShaderGroup::full());
+            let full_key = PipelineKey::of_run(full_shading, run.route, target_format);
+            if pipelines.is_built(full_key) {
                 missing.push(key);
-                run.shading = Shading::Built(brushing, ShaderGroup::full());
+                run.shading = full_shading;
+            } else {
+                missing.push(full_key);
             }
         }
     }

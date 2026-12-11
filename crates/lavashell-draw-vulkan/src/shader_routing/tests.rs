@@ -5,6 +5,7 @@ mod calibrated_cache;
 mod format_workloads;
 
 use super::*;
+use crate::VulkanDrawBackend;
 use crate::frame_slots::FrameCompletion;
 use crate::pipelines::WORKING_FORMAT;
 use crate::test_device::{DeviceTestFailure, create_render_target, open_test_device};
