@@ -18,6 +18,8 @@ use lavashell_draw_shaders::records::{BLOCK_WORDS, PlacementRecord, Words, words
 use std::ops::Range;
 use std::sync::Arc;
 
+mod affine_update;
+
 #[derive(Clone, Copy)]
 struct LeafHeader {
     placements: [Placement; HEADER_RECORDS],
@@ -25,6 +27,10 @@ struct LeafHeader {
 }
 
 impl LeafHeader {
+    const fn from_parts(placements: [Placement; HEADER_RECORDS], len: usize) -> Self {
+        Self { placements, len }
+    }
+
     fn try_from_slice(slice: &[Placement]) -> Result<Self, GpuDrawError> {
         if slice.len() > HEADER_RECORDS {
             return Err(GpuDrawError::TooLarge {
@@ -96,26 +102,35 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         space.keep_planned_leaves(plan.leaves(), &mut keys);
         for (index, (leaf, key)) in plan.leaves().iter().zip(keys.drain(..)).enumerate() {
             let ops = &plan.ops()[leaf.ops()];
-            let held_blocks = space.leaf(&key).map(|held| held.blocks.clone());
-            let unchanged = match space.leaf(&key) {
-                Some(held) => {
-                    let packed = Arc::clone(&held.packed);
-                    self.match_reused_header(&packed, ops)?
-                        .map(|header| (packed, header))
+            let held_blocks = if let Some(resident) = space.leaf(&key) {
+                let blocks = resident.blocks.clone();
+                let packed = Arc::clone(&resident.packed);
+                if let Some(header) = self.match_reused_header(&packed, ops)? {
+                    self.use_inputs(&packed.inputs);
+                    self.data.leaves.push(PlacedLeaf {
+                        key,
+                        blocks,
+                        header,
+                        packed,
+                        reused_in_place: true,
+                    });
+                    continue;
                 }
-                None => None,
+                if let Some((updated, header)) = self.try_update_affine_path_leaf(&packed, ops)? {
+                    self.use_inputs(&updated.inputs);
+                    self.data.leaves.push(PlacedLeaf {
+                        key,
+                        blocks,
+                        header,
+                        packed: Arc::new(updated),
+                        reused_in_place: true,
+                    });
+                    continue;
+                }
+                Some(blocks)
+            } else {
+                None
             };
-            if let (Some(blocks), Some((packed, header))) = (&held_blocks, unchanged) {
-                self.use_inputs(&packed.inputs);
-                self.data.leaves.push(PlacedLeaf {
-                    key,
-                    blocks: blocks.clone(),
-                    header,
-                    packed,
-                    reused_in_place: true,
-                });
-                continue;
-            }
             let first = held_blocks
                 .as_ref()
                 .map_or(space.end(), |blocks| blocks.start);

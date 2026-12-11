@@ -6,7 +6,7 @@ use crate::geometry::{AffineTransform, CornerRadii, CornerRadius, PixelRect, Rou
 use crate::path::{FillRule, FlatSegment};
 use crate::scalar::PositiveScalar;
 use crate::shadow::{RoundedShadow, ShadowInterior, ShadowParameters};
-use crate::shape::{CanonicalPath, PathShape, validated_transformed_bounds};
+use crate::shape::{CanonicalGeometry, CanonicalPath, PathShape};
 use crate::{DrawError, GlyphMaskPixels};
 use half::f16;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -55,16 +55,18 @@ fn canonical_rotated_path_masks_share_one_padded_zero_bordered_key_across_angles
 -> Result<(), DrawError> {
     let base = triangle_at(2.0, 3.0)?;
     let segments = Arc::clone(base.shared_segments());
-    let bounds = base.bounds();
+    let geometry = CanonicalGeometry::from_segments(Arc::clone(&segments))?
+        .ok_or(DrawError::GeometryOverflow)?;
     let specs: Vec<_> = [0.37, 1.2, 2.5]
         .into_iter()
         .map(|angle| {
             let to_device = AffineTransform::translation(20.0 + angle, 15.0)?
                 .concat(AffineTransform::rotation(angle)?)?;
-            let transformed_bounds = validated_transformed_bounds(&segments, to_device)?
+            let transformed_bounds = geometry
+                .transformed_bounds(to_device)?
                 .ok_or(DrawError::GeometryOverflow)?;
             let shape = PathShape::from_validated_canonical(
-                CanonicalPath::new(Arc::clone(&segments), bounds, to_device),
+                CanonicalPath::new(Arc::clone(&geometry), to_device),
                 Arc::new(OnceLock::new()),
                 transformed_bounds,
                 FillRule::NonZero,

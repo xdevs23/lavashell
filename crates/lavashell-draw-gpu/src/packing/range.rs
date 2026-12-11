@@ -59,6 +59,29 @@ impl RangePack {
         Ok(Some(word_index(at)?))
     }
 
+    pub(super) fn clone_without_geometry_tables(&self) -> Option<Self> {
+        if !self.outline_at.is_empty()
+            || !self.axis_rrect_at.is_empty()
+            || !self.clips_at.is_empty()
+            || !self.filtered_clips_at.is_empty()
+            || self.empty_outlines_at.is_some()
+        {
+            return None;
+        }
+        Some(Self {
+            words: self.words.clone(),
+            instances: self.instances.clone(),
+            outline_at: HashMap::new(),
+            axis_rrect_at: HashMap::new(),
+            clips_at: HashMap::new(),
+            filtered_clips_at: HashMap::new(),
+            empty_outlines_at: None,
+            placement_at: self.placement_at.clone(),
+            header: self.header.clone(),
+            header_records: self.header_records,
+        })
+    }
+
     pub(super) fn body(&self) -> impl Iterator<Item = Words> {
         self.image().skip(BLOCK_WORDS)
     }

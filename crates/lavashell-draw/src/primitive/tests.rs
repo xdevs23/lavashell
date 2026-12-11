@@ -5,7 +5,16 @@ use crate::geometry::VectorPoint;
 use crate::path::{FLATTENING_TOLERANCE_PX, PathCommand, PathContour};
 use crate::scalar::PositiveScalar;
 use crate::stroke::{StrokeCap, StrokeJoin};
+use std::collections::HashSet;
 use std::f64::consts::PI;
+
+fn transformed_segment_bounds(
+    segments: &[FlatSegment],
+    to_device: AffineTransform,
+) -> Result<Option<PixelRect>, DrawError> {
+    let transformed: Arc<[FlatSegment]> = transform_segments(segments, to_device)?.into();
+    Ok(PathShape::of_segments(transformed, FillRule::NonZero)?.map(|shape| shape.bounds()))
+}
 
 fn curved_icon() -> Result<Arc<PathData>, DrawError> {
     let p = |x: f64, y: f64| VectorPoint::new(x, y);
@@ -263,17 +272,72 @@ fn rebasing_a_field_op_shifts_exact_member_ring_shape_ids() -> Result<(), DrawEr
 }
 
 #[test]
-fn canonical_scale_preserves_on_grid_scales_and_rounds_off_grid_scales_upward()
+fn canonical_scale_preserves_on_grid_scales_absorbs_ulp_noise_and_rounds_off_grid_scales_upward()
 -> Result<(), DrawError> {
-    assert_eq!(canonical_scale(1.0).to_bits(), 1.0_f64.to_bits());
-    assert_eq!(canonical_scale(2.625).to_bits(), 2.625_f64.to_bits());
-    let off_grid = 1.0_f64.next_up();
-    let rounded = canonical_scale(off_grid);
-    assert!(rounded >= off_grid);
-    assert!(rounded > 1.0);
+    for scale in [0.625, 0.75, 1.0, 1.5, 2.0, 2.625, 3.5] {
+        assert_eq!(canonical_scale(scale).to_bits(), scale.to_bits());
+        assert_eq!(canonical_scale(scale.next_up()).to_bits(), scale.to_bits());
+        assert_eq!(
+            canonical_scale(scale.next_down()).to_bits(),
+            scale.to_bits()
+        );
+    }
+    for (base, off_grid) in [
+        (1.0, 4.0 / 3.0),
+        (1.0, 1.0 + 1.0e-9),
+        (0.625, 0.625 + 1.0e-9),
+    ] {
+        let rounded = canonical_scale(off_grid);
+        assert!(rounded >= off_grid);
+        assert!(rounded > base);
+    }
     let decomposed = decompose_path_transform(AffineTransform::IDENTITY)?;
     assert_eq!(decomposed.local_transform, AffineTransform::IDENTITY);
     assert_eq!(decomposed.to_device, AffineTransform::IDENTITY);
+    Ok(())
+}
+
+#[test]
+fn rotating_path_across_3600_angles_at_icon_scales_keeps_one_local_cache_entry()
+-> Result<(), DrawError> {
+    let icon = curved_icon()?;
+    let stroke = round_stroke(2.0)?;
+    for scale in [0.625, 0.75, 1.0, 1.5, 3.5] {
+        let mut cache = PathCache::default();
+        let mut keys = HashSet::new();
+        let mut first_segments = None;
+        let scale_transform = AffineTransform::scale(scale, scale)?;
+        for step in 0..3600 {
+            let angle = f64::from(step) * (2.0 * PI / 3600.0);
+            let transform = AffineTransform::translation(24.25, 36.75)?
+                .concat(AffineTransform::rotation(angle)?)?
+                .concat(scale_transform)?;
+            let decomposed = decompose_path_transform(transform)?;
+            keys.extend([decomposed.local_key]);
+            let lowered = cache
+                .lowered(&icon, Some(stroke), transform)?
+                .ok_or(DrawError::GeometryOverflow)?;
+            let LoweredPath::Canonical {
+                canonical, bounds, ..
+            } = lowered
+            else {
+                return Err(DrawError::GeometryOverflow);
+            };
+            if let Some(previous) = &first_segments {
+                assert!(Arc::ptr_eq(previous, canonical.shared_segments()));
+            } else {
+                first_segments = Some(Arc::clone(canonical.shared_segments()));
+            }
+            if step % 10 == 0 {
+                let exact =
+                    transformed_segment_bounds(canonical.shared_segments(), canonical.to_device())?;
+                assert_eq!(Some(bounds), exact);
+            }
+            assert_eq!(cache.local.len(), 1);
+            cache.forget_unused();
+        }
+        assert_eq!(keys.len(), 1);
+    }
     Ok(())
 }
 
@@ -290,7 +354,8 @@ fn a_static_frame_keeps_the_local_cache_entry_alive_for_subsequent_scrolling_or_
         .local
         .values()
         .next()
-        .map(|cached| Arc::clone(&cached.segments))
+        .and_then(|cached| cached.geometry.as_ref())
+        .map(|geometry| Arc::clone(geometry.shared_segments()))
         .ok_or(DrawError::GeometryOverflow)?;
     cache.forget_unused();
 
@@ -307,7 +372,8 @@ fn a_static_frame_keeps_the_local_cache_entry_alive_for_subsequent_scrolling_or_
         .local
         .values()
         .next()
-        .map(|cached| Arc::clone(&cached.segments))
+        .and_then(|cached| cached.geometry.as_ref())
+        .map(|geometry| Arc::clone(geometry.shared_segments()))
         .ok_or(DrawError::GeometryOverflow)?;
     assert!(Arc::ptr_eq(&initial_local, &reused_local));
     Ok(())
@@ -447,7 +513,7 @@ fn lowered_translated_path_reuses_local_segments_and_computes_exact_bounds() -> 
             first_segments = Some(Arc::clone(canonical.shared_segments()));
         }
         let expected_bounds =
-            validated_transformed_bounds(canonical.shared_segments(), canonical.to_device())?;
+            transformed_segment_bounds(canonical.shared_segments(), canonical.to_device())?;
         assert_eq!(Some(path.bounds()), expected_bounds);
         assert_eq!(cache.local.len(), 1);
     }

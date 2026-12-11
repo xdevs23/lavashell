@@ -8,7 +8,10 @@ use crate::geometry::{
     AffineTransform, PixelExtent, PixelRect, pixel_at_or_above, pixel_at_or_below,
 };
 use crate::path::{FillRule, FlatSegment};
-use crate::shape::{CanonicalPath, PathShape};
+pub(super) use crate::scalar::canonical_bits;
+use crate::shape::{
+    CanonicalGeometry, CanonicalPath, PathShape, hash_shifted_segments, shifted_coordinate_bits,
+};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
@@ -34,19 +37,17 @@ pub struct PathMaskKey {
 }
 
 impl PathMaskKey {
-    fn new(
+    fn from_segments_hash(
         rule: FillRule,
         segments: Arc<[FlatSegment]>,
         origin: [i32; 2],
         extent: [u32; 2],
+        segments_hash: u64,
     ) -> Self {
         let mut hasher = DefaultHasher::new();
         rule.hash(&mut hasher);
         extent.hash(&mut hasher);
-        hasher.write_usize(segments.len());
-        for bits in shifted_coordinate_bits(&segments, origin) {
-            hasher.write_u64(bits);
-        }
+        hasher.write_u64(segments_hash);
         Self {
             rule,
             segments,
@@ -109,6 +110,12 @@ fn integer_translation(transform: AffineTransform) -> Option<[i32; 2]> {
     Some([pixel_at_or_below(tx).ok()?, pixel_at_or_below(ty).ok()?])
 }
 
+fn canonical_affine_mapping(canonical: &CanonicalPath) -> Option<([i32; 2], AffineTransform)> {
+    let origin = canonical.geometry().padded_mask_origin()?;
+    let inverse_to_device = canonical.to_device().inverse().ok()?;
+    Some((origin, inverse_to_device))
+}
+
 impl PathMaskSpec {
     #[must_use]
     pub fn of(path: &PathShape, max_side: u32) -> Option<Self> {
@@ -118,6 +125,7 @@ impl PathMaskSpec {
                     path.rule(),
                     Arc::clone(canonical.shared_segments()),
                     canonical.bounds(),
+                    Some(canonical.geometry()),
                     offset,
                     max_side,
                 );
@@ -128,15 +136,26 @@ impl PathMaskSpec {
             path.rule(),
             Arc::clone(path.shared_segments()),
             path.bounds(),
+            path.cached_exact_geometry(),
             [0, 0],
             max_side,
         )
+    }
+
+    #[must_use]
+    pub fn affine_mapping(path: &PathShape) -> Option<([i32; 2], AffineTransform)> {
+        let canonical = path.canonical_path()?;
+        if integer_translation(canonical.to_device()).is_some() {
+            return None;
+        }
+        canonical_affine_mapping(canonical)
     }
 
     fn of_direct(
         rule: FillRule,
         segments: Arc<[FlatSegment]>,
         bounds: PixelRect,
+        cached: Option<&CanonicalGeometry>,
         [dx, dy]: [i32; 2],
         max_side: u32,
     ) -> Option<Self> {
@@ -151,7 +170,17 @@ impl PathMaskSpec {
         }
         let origin = [left.checked_add(dx)?, top.checked_add(dy)?];
         let extent = PixelExtent::new(width, height).ok()?;
-        let key = PathMaskKey::new(rule, segments, [left, top], [width, height]);
+        let segments_hash = match cached {
+            Some(geometry) => geometry.direct_mask_hash()?,
+            None => hash_shifted_segments(&segments, [left, top]),
+        };
+        let key = PathMaskKey::from_segments_hash(
+            rule,
+            segments,
+            [left, top],
+            [width, height],
+            segments_hash,
+        );
         Some(Self {
             key,
             origin,
@@ -176,16 +205,15 @@ impl PathMaskSpec {
         if width > max_side || height > max_side {
             return None;
         }
-        let padded_left = left.checked_sub(1)?;
-        let padded_top = top.checked_sub(1)?;
         let extent = PixelExtent::new(width, height).ok()?;
-        let inverse_to_device = canonical.to_device().inverse().ok()?;
-        let origin = [padded_left, padded_top];
-        let key = PathMaskKey::new(
+        let (origin, inverse_to_device) = canonical_affine_mapping(canonical)?;
+        let segments_hash = canonical.geometry().padded_mask_hash()?;
+        let key = PathMaskKey::from_segments_hash(
             rule,
             Arc::clone(canonical.shared_segments()),
             origin,
             [width, height],
+            segments_hash,
         );
         Some(Self {
             key,
@@ -232,28 +260,6 @@ impl PathMaskSpec {
         }
         GlyphMask::new(0, 0, self.extent, GlyphMaskPixels::R16F(texels)).map(Some)
     }
-}
-
-pub(super) const fn canonical_bits(value: f64) -> u64 {
-    (value + 0.0).to_bits()
-}
-
-fn shifted_coordinate_bits(
-    segments: &[FlatSegment],
-    origin: [i32; 2],
-) -> impl Iterator<Item = u64> + '_ {
-    let [origin_x, origin_y] = origin.map(f64::from);
-    (segments.iter()).flat_map(move |segment| {
-        let [start_x, start_y] = segment.start();
-        let [end_x, end_y] = segment.end();
-        [
-            start_x - origin_x,
-            start_y - origin_y,
-            end_x - origin_x,
-            end_y - origin_y,
-        ]
-        .map(canonical_bits)
-    })
 }
 
 #[cfg(test)]

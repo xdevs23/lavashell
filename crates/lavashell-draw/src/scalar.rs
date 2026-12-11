@@ -182,5 +182,9 @@ fn round_half_to_even(significand: u64, shift: u32) -> u64 {
     }
 }
 
+pub(crate) const fn canonical_bits(value: f64) -> u64 {
+    (value + 0.0).to_bits()
+}
+
 #[cfg(test)]
 mod tests;

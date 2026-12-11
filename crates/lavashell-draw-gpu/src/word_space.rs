@@ -8,7 +8,13 @@ pub(crate) fn word_index(length: usize) -> Result<u32, GpuDrawError> {
     u32::try_from(length).map_err(GpuDrawError::range(CountedValue::FrameDataWords))
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RecordWrite {
+    Written,
+    OutOfBounds,
+}
+
+#[derive(Clone, Debug, Default)]
 pub(crate) struct WordSpace {
     at: usize,
     words: Vec<Words>,
@@ -69,6 +75,29 @@ impl WordSpace {
 
     pub(crate) fn push_record_body<Record: Pod>(&mut self, record: &Record) {
         self.extend_record_body(words_of_record(record));
+    }
+
+    pub(crate) fn read_word_at(&self, at: u32) -> Option<Words> {
+        let index = usize::try_from(at).ok()?.checked_sub(self.at)?;
+        self.words.get(index).copied()
+    }
+
+    pub(crate) fn write_record_at<Record: Pod>(&mut self, at: u32, record: &Record) -> RecordWrite {
+        let Some(start) = usize::try_from(at)
+            .ok()
+            .and_then(|absolute| absolute.checked_sub(self.at))
+        else {
+            return RecordWrite::OutOfBounds;
+        };
+        let encoded: &[Words] = bytemuck::cast_slice(std::slice::from_ref(record));
+        let Some(end) = start.checked_add(encoded.len()) else {
+            return RecordWrite::OutOfBounds;
+        };
+        let Some(target) = self.words.get_mut(start..end) else {
+            return RecordWrite::OutOfBounds;
+        };
+        target.copy_from_slice(encoded);
+        RecordWrite::Written
     }
 
     pub(crate) fn push_bytes(&mut self, bytes: &[u8]) -> Result<u32, GpuDrawError> {

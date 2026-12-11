@@ -7,11 +7,14 @@ use crate::geometry::{
 mod arena;
 mod canonical;
 mod field;
+mod hull;
 
 pub(crate) use arena::LocalShapeArena;
 pub use arena::{ClipOutline, ClipStack, OutlineClip, ShapeArena, ShapeId};
-pub use canonical::PathShape;
-pub(crate) use canonical::{CanonicalPath, validated_transformed_bounds};
+pub(crate) use canonical::{
+    CanonicalGeometry, CanonicalPath, hash_shifted_segments, shifted_coordinate_bits,
+};
+pub use canonical::{PathShape, hash_raw_segments};
 pub(crate) use field::FieldResolution;
 pub use field::{ExactMemberArea, FieldShape, LoweredMember, ReachBox};
 

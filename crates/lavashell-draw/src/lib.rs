@@ -120,7 +120,7 @@ pub use scene::{
 pub use shadow::{RoundedShadow, SHADOW_REACH_SIGMAS, ShadowInterior, ShadowParameters};
 pub use shape::{
     ClipOutline, ClipStack, DeviceCorner, ExactMemberArea, FieldShape, LoweredMember, OutlineClip,
-    PathShape, ReachBox, RoundedRectShape, ShapeArena, ShapeId,
+    PathShape, ReachBox, RoundedRectShape, ShapeArena, ShapeId, hash_raw_segments,
 };
 pub use stroke::{Stroke, StrokeCap, StrokeJoin};
 pub use timing::{FrameId, FrameTimings, PassTiming, PassTimings, TimingLabel, UntimedPasses};

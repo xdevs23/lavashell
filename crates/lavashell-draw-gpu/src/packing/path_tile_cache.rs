@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::path_tiles::{PathTiles, bin_segments_into_tiles};
 use crate::error::GpuDrawError;
-use lavashell_draw::{FlatSegment, PathShape};
+use lavashell_draw::{FlatSegment, PathShape, hash_raw_segments};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -27,11 +27,10 @@ impl PathTileCache {
     pub(super) fn tiles_of(&mut self, path: &PathShape) -> Result<Arc<PathTiles>, GpuDrawError> {
         let shared = path.shared_segments();
         let ptr = Arc::as_ptr(shared).addr();
-        let content_hash = self
-            .by_ptr
-            .get(&ptr)
-            .copied()
-            .unwrap_or_else(|| hash_segments(shared));
+        let content_hash = path
+            .precomputed_segments_hash()
+            .or_else(|| self.by_ptr.get(&ptr).copied())
+            .unwrap_or_else(|| hash_raw_segments(shared));
         let key = ExactSegments {
             segments: Arc::clone(shared),
             content_hash,
@@ -98,15 +97,6 @@ fn coordinate_bits(segments: &[FlatSegment]) -> impl Iterator<Item = u64> + '_ {
         .flat_map(|segment| [segment.start(), segment.end()])
         .flatten()
         .map(f64::to_bits)
-}
-
-fn hash_segments(segments: &[FlatSegment]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    hasher.write_usize(segments.len());
-    for bits in coordinate_bits(segments) {
-        hasher.write_u64(bits);
-    }
-    hasher.finish()
 }
 
 impl PartialEq for ExactSegments {

@@ -9,7 +9,8 @@ use crate::frame_inputs::ExternalSamplingKey;
 use crate::glyph_pages::AtlasPage;
 use crate::word_space::narrow_to_f32;
 use lavashell_draw::{
-    PathMaskMode, PathMaskSpec, PathShape, PixelRect, Placement, PrimitiveOp, PrimitivePaint,
+    AffineTransform, PathMaskMode, PathMaskSpec, PathShape, PixelRect, Placement, PrimitiveOp,
+    PrimitivePaint,
 };
 use lavashell_draw_shaders::records::AffineMaskRecord;
 use lavashell_draw_shaders::shader_codes::{MaskSampling, ShaderCode, ShapeKind};
@@ -26,6 +27,19 @@ fn is_integer_pixel_rect(rect: PixelRect) -> bool {
 fn local_clip_allows_path_mask(clip: PackedClip) -> bool {
     clip.needs == PieceNeeds::default()
         && (clip.words[2] == 0 || clip.bounds.iter().all(|edge| edge.fract() == 0.0))
+}
+
+pub(super) fn affine_mask_record(
+    tile: [u32; 4],
+    [origin_x, origin_y]: [i32; 2],
+    inverse_to_device: AffineTransform,
+) -> Result<AffineMaskRecord, GpuDrawError> {
+    let [m0, m1, m2, m3, m4, m5] = inverse_to_device.matrix();
+    Ok(AffineMaskRecord {
+        tile,
+        map_x: narrow_to_f32([m0, m2, m4 - f64::from(origin_x) - 0.5, 0.0])?,
+        map_y: narrow_to_f32([m1, m3, m5 - f64::from(origin_y) - 0.5, 0.0])?,
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,13 +111,11 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 ]
             }
             PathMaskMode::Affine { inverse_to_device } => {
-                let [origin_x, origin_y] = spec.origin();
-                let [m0, m1, m2, m3, m4, m5] = inverse_to_device.matrix();
-                let record = AffineMaskRecord {
-                    tile: [slot.left, slot.top, slot.width, slot.height],
-                    map_x: narrow_to_f32([m0, m2, m4 - f64::from(origin_x) - 0.5, 0.0])?,
-                    map_y: narrow_to_f32([m1, m3, m5 - f64::from(origin_y) - 0.5, 0.0])?,
-                };
+                let record = affine_mask_record(
+                    [slot.left, slot.top, slot.width, slot.height],
+                    spec.origin(),
+                    inverse_to_device,
+                )?;
                 let at = self.range().words.push(&record)?;
                 [
                     ShapeKind::Glyph.code(),
