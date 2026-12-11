@@ -31,7 +31,7 @@ fn smooth_stops() -> Result<GradientStops, DrawError> {
 }
 
 #[test]
-fn smooth_linear_and_radial_gradients_share_one_ramp_tile_and_route_to_rects()
+fn smooth_linear_and_radial_gradients_share_one_ramp_tile_and_route_to_rects_and_axis_rounded()
 -> Result<(), GpuDrawError> {
     let stops = smooth_stops()?;
     let linear = Paint::gradient(Arc::new(GradientSpec::new(
@@ -65,10 +65,14 @@ fn smooth_linear_and_radial_gradients_share_one_ramp_tile_and_route_to_rects()
         leaf.fill_rounded_rect(second, radial);
         Ok(())
     })?;
-    assert_eq!(packed.groups(), [MenuGroup::Rects.group()]);
+    assert_eq!(
+        packed.groups(),
+        [MenuGroup::Rects.group(), MenuGroup::AxisRounded.group()]
+    );
     assert_eq!(packed.mask_upload_formats, [AtlasFormat::Rgba16F]);
-    let instances = &packed.runs[0].1;
-    assert_ne!(instances.len(), 0);
+    let instances: Vec<_> = packed.runs.iter().flat_map(|run| &run.1).copied().collect();
+    assert_ne!(packed.runs[0].1.len(), 0);
+    assert_ne!(packed.runs[1].1.len(), 0);
     let shared_color = instances[0].color.map(f32::to_bits);
     assert!(instances.iter().all(|instance| {
         instance.paint[0] == BrushKind::Ramp.code()

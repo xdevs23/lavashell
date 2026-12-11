@@ -32,41 +32,44 @@ fn sharp_rect_matching_or_enclosing_rounded_clip_promotes_to_split_axis_rounded_
     })?;
     assert_eq!(
         packed.groups(),
-        [MenuGroup::Rects.group(), MenuGroup::Rects.group()]
+        [
+            MenuGroup::Rects.group(),
+            MenuGroup::AxisRounded.group(),
+            MenuGroup::Rects.group(),
+            MenuGroup::AxisRounded.group(),
+        ]
     );
     assert!(packed.clips.iter().all(|words| *words == [0; 4]));
-    for (index, (_group, instances)) in packed.runs.iter().enumerate() {
-        let interior = instances
+    assert!(packed.runs[0].1.len() >= 6);
+    assert!(
+        packed.runs[0]
+            .1
             .iter()
-            .filter(|instance| {
-                instance.shape[0] == ShapeKind::Rect.code() && instance.shape[2] == 1
-            })
-            .count();
-        let rim = instances
+            .all(|instance| instance.shape[0] == ShapeKind::Rect.code() && instance.shape[2] == 1)
+    );
+    assert!(packed.runs[1].1.len() >= 8);
+    assert!(
+        packed.runs[1]
+            .1
             .iter()
-            .filter(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
-            .count();
-        let min_interior = if index == 0 { 6 } else { 3 };
-        let min_rim = if index == 0 { 8 } else { 4 };
-        assert!(
-            interior >= min_interior,
-            "run {index} expected interior rect split"
-        );
-        assert!(rim >= min_rim, "run {index} expected axis rounded rect rim");
-        assert_eq!(interior + rim, instances.len());
-        if index == 1 {
-            assert!(
-                instances
-                    .iter()
-                    .all(|instance| instance.paint[0] == BrushKind::Ramp.code())
-            );
-        }
-    }
+            .all(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
+    );
+    assert!(packed.runs[2].1.len() >= 3);
+    assert!(packed.runs[2].1.iter().all(|instance| {
+        instance.shape[0] == ShapeKind::Rect.code()
+            && instance.shape[2] == 1
+            && instance.paint[0] == BrushKind::Ramp.code()
+    }));
+    assert!(packed.runs[3].1.len() >= 4);
+    assert!(packed.runs[3].1.iter().all(|instance| {
+        instance.shape[0] == ShapeKind::AxisRoundedRect.code()
+            && instance.paint[0] == BrushKind::Ramp.code()
+    }));
     Ok(())
 }
 
 #[test]
-fn sharp_rect_under_nested_enclosing_clips_and_retained_placement_clip_routes_to_rects()
+fn sharp_rect_under_nested_enclosing_clips_and_retained_placement_clip_routes_to_rects_and_axis_rounded()
 -> Result<(), GpuDrawError> {
     let outer = RoundedRect::new(
         PixelRect::from_edges(10.0, 10.0, 240.0, 180.0)?,
@@ -88,19 +91,28 @@ fn sharp_rect_under_nested_enclosing_clips_and_retained_placement_clip_routes_to
         });
         Ok(())
     })?;
-    assert_eq!(packed.groups(), [MenuGroup::Rects.group()]);
+    assert_eq!(
+        packed.groups(),
+        [MenuGroup::Rects.group(), MenuGroup::AxisRounded.group()]
+    );
     assert!(packed.clips.iter().all(|words| *words == [0; 4]));
     assert!(
         packed.runs[0]
             .1
             .iter()
-            .any(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
+            .all(|instance| instance.shape[0] == ShapeKind::Rect.code() && instance.shape[2] == 1)
+    );
+    assert!(
+        packed.runs[1]
+            .1
+            .iter()
+            .all(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
     );
     Ok(())
 }
 
 #[test]
-fn centered_band_under_concentric_rounded_clip_promotes_to_axis_band_in_rects()
+fn centered_band_under_concentric_rounded_clip_promotes_to_axis_band_in_axis_rounded()
 -> Result<(), GpuDrawError> {
     let clip = RoundedRect::new(
         PixelRect::from_edges(40.0, 40.0, 240.0, 180.0)?,
@@ -120,7 +132,7 @@ fn centered_band_under_concentric_rounded_clip_promotes_to_axis_band_in_rects()
         });
         Ok(())
     })?;
-    assert_eq!(packed.groups(), [MenuGroup::Rects.group()]);
+    assert_eq!(packed.groups(), [MenuGroup::AxisRounded.group()]);
     assert!(packed.clips.iter().all(|words| *words == [0; 4]));
     assert!(
         packed.runs[0]

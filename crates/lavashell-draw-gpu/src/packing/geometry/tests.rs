@@ -416,7 +416,7 @@ fn assert_orb_pixels_exact(orb_rects: &[PixelRect], orb_rect: PixelRect) -> Resu
 }
 
 #[test]
-fn smooth_gradient_rounded_rect_and_circle_route_to_rects_and_clipped_splits_interior()
+fn smooth_gradient_rounded_rect_and_circle_route_to_rects_and_axis_rounded_and_clipped_splits_interior()
 -> Result<(), GpuDrawError> {
     let card_rect = PixelRect::from_edges(20.0, 20.0, 220.0, 140.0)?;
     let card = RoundedRect::new(card_rect, CornerRadii::uniform(16.0)?);
@@ -446,33 +446,37 @@ fn smooth_gradient_rounded_rect_and_circle_route_to_rects_and_clipped_splits_int
         leaf.fill_rounded_rect(orb, paint.clone());
         Ok(())
     })?;
-    assert_eq!(packed.groups(), [MenuGroup::Rects.group()]);
+    assert_eq!(
+        packed.groups(),
+        [MenuGroup::Rects.group(), MenuGroup::AxisRounded.group()]
+    );
     let card_bounds = [20.0_f32, 20.0, 220.0, 140.0].map(f32::to_bits);
     let orb_bounds = [260.0_f32, 20.0, 420.0, 180.0].map(f32::to_bits);
     let mut card_rects = Vec::new();
     let mut orb_rects = Vec::new();
-    let mut has_rect_interior = false;
-    let mut has_axis_rim = false;
-    for instance in &packed.runs[0].1 {
-        assert!(
-            instance.shape[0] == ShapeKind::Rect.code()
-                || instance.shape[0] == ShapeKind::AxisRoundedRect.code()
-        );
-        has_rect_interior |= instance.shape[0] == ShapeKind::Rect.code() && instance.shape[2] == 1;
-        has_axis_rim |= instance.shape[0] == ShapeKind::AxisRoundedRect.code();
-        assert_eq!(instance.paint[0], BrushKind::Ramp.code());
-        let bounds = packed
-            .word_at(instance.shape[1])
-            .map(|word| bytemuck::cast::<Words, [f32; 4]>(word).map(f32::to_bits));
-        let rect = quad_rect(instance.quad)?;
-        if bounds == Some(card_bounds) {
-            card_rects.push(rect);
-        } else {
-            assert_eq!(bounds, Some(orb_bounds));
-            orb_rects.push(rect);
+    assert_ne!(packed.runs[0].1.len(), 0);
+    assert_ne!(packed.runs[1].1.len(), 0);
+    for (run_index, (_group, instances)) in packed.runs.iter().enumerate() {
+        for instance in instances {
+            if run_index == 0 {
+                assert_eq!(instance.shape[0], ShapeKind::Rect.code());
+                assert_eq!(instance.shape[2], 1);
+            } else {
+                assert_eq!(instance.shape[0], ShapeKind::AxisRoundedRect.code());
+            }
+            assert_eq!(instance.paint[0], BrushKind::Ramp.code());
+            let bounds = packed
+                .word_at(instance.shape[1])
+                .map(|word| bytemuck::cast::<Words, [f32; 4]>(word).map(f32::to_bits));
+            let rect = quad_rect(instance.quad)?;
+            if bounds == Some(card_bounds) {
+                card_rects.push(rect);
+            } else {
+                assert_eq!(bounds, Some(orb_bounds));
+                orb_rects.push(rect);
+            }
         }
     }
-    assert!(has_rect_interior && has_axis_rim);
     assert_pairwise_disjoint(&card_rects);
     assert_pairwise_disjoint(&orb_rects);
     let card_covered: f64 = card_rects.iter().copied().map(rect_area).sum();

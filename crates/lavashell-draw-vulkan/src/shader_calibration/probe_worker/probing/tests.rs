@@ -35,14 +35,14 @@ fn fed(
 }
 
 #[test]
-fn schedule_starts_with_three_clear_frames_and_abba_quads_cover_all_forty_two_pairs() {
+fn schedule_starts_with_three_clear_frames_and_abba_quads_cover_all_fifty_two_pairs() {
     let pairs: Vec<_> = ProbePair::every().collect();
     let drawing = (pairs.iter())
         .filter(|pair| matches!(pair, ProbePair::Drawing { .. }))
         .count();
     assert_eq!(
         (drawing, pairs.len() - drawing),
-        (1 + 2 + 2 + 2 + 4 + 4 + 3 + 3 + 4 + 6 + 1, 10)
+        (1 + 2 + 2 + 2 + 3 + 5 + 5 + 4 + 4 + 5 + 7 + 1, 11)
     );
     let round = round_schedule(true, [pairs[0]]);
     assert_eq!(round[0], MeasureStep::Clear);

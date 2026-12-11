@@ -193,3 +193,204 @@ fn small_circle_pills_asymmetric_subpixel_and_tiny_shapes_partition_exactly()
     }
     Ok(())
 }
+
+#[test]
+fn destination_reading_blend_keeps_split_axis_rounded_rect_in_one_axis_rounded_run()
+-> Result<(), crate::error::GpuDrawError> {
+    use super::{MenuGroup, ShapeKind, pack_specialized, solid};
+    use lavashell_draw::{BlendMode, RoundedRect};
+    use lavashell_draw_shaders::shader_codes::ShaderCode;
+
+    let card = RoundedRect::new(
+        PixelRect::from_edges(20.0, 20.0, 200.0, 140.0)?,
+        CornerRadii::uniform(16.0)?,
+    );
+    let packed = pack_specialized(256, |leaf| {
+        leaf.fill_rounded_rect(card, solid().with_blend(BlendMode::Multiply));
+        Ok(())
+    })?;
+    assert_eq!(packed.groups(), [MenuGroup::AxisRounded.group()]);
+    assert!(
+        packed.runs[0]
+            .1
+            .iter()
+            .any(|instance| instance.shape[0] == ShapeKind::Rect.code() && instance.shape[2] == 1)
+    );
+    assert!(
+        packed.runs[0]
+            .1
+            .iter()
+            .any(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
+    );
+    Ok(())
+}
+
+#[test]
+fn tight_per_corner_rim_pieces_avoid_interior_run_fragmentation_and_overcounting()
+-> Result<(), crate::error::GpuDrawError> {
+    use super::{MenuGroup, ShapeKind, pack_specialized, solid};
+    use crate::packing::test_support::{NoExternalImages, NoPrograms, SurfacePacker};
+    use crate::packing::{FrameShading, PieceRouting, SurfacePacking};
+    use crate::steps::RootStart;
+    use crate::workload::WorkloadTracker;
+    use crate::{RootInputs, WorkingSpace};
+    use lavashell_draw::{
+        FramePlanner, FrameSession, FramesInFlight, OutputHeadroom, PixelExtent, RoundedRect,
+    };
+    use lavashell_draw_shaders::shader_codes::ShaderCode;
+    use lavashell_draw_shaders::{DualSource, Partition, ShaderFeature, ShaderFeatures};
+    use lavashell_enum_values::FlagSet;
+
+    let card = RoundedRect::new(
+        PixelRect::from_edges(20.0, 20.0, 220.0, 140.0)?,
+        CornerRadii::uniform(16.0)?,
+    );
+    let inner_sharp = RoundedRect::sharp(PixelRect::from_edges(60.0, 40.0, 180.0, 120.0)?);
+    let inner_rounded = RoundedRect::new(
+        PixelRect::from_edges(80.0, 50.0, 160.0, 110.0)?,
+        CornerRadii::uniform(8.0)?,
+    );
+    let packed = pack_specialized(256, |leaf| {
+        leaf.fill_rounded_rect(card, solid());
+        leaf.fill_rounded_rect(inner_sharp, solid());
+        leaf.fill_rounded_rect(inner_rounded, solid());
+        Ok(())
+    })?;
+    assert_eq!(
+        packed.groups(),
+        [MenuGroup::Rects.group(), MenuGroup::AxisRounded.group()]
+    );
+    assert!(
+        packed.runs[0]
+            .1
+            .iter()
+            .all(|instance| instance.shape[0] == ShapeKind::Rect.code() && instance.shape[2] == 1)
+    );
+    assert!(
+        packed.runs[1]
+            .1
+            .iter()
+            .all(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
+    );
+
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(PixelExtent::new(256, 256)?);
+    draft.draw(|leaf| leaf.fill_rounded_rect(card, solid()));
+    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+    let mut surface = SurfacePacker::with_partition(256, Partition::specialized())?;
+    let mut workload = WorkloadTracker::default();
+    let progress = FramesInFlight::new(0, 0)?;
+    surface.space.start_frame();
+    surface.frame.pack_in_space(
+        &plan,
+        FrameShading {
+            dual_source: DualSource::Supported,
+            programs: &NoPrograms,
+            routing: PieceRouting {
+                partition: &Partition::specialized(),
+                workload: Some(&mut workload),
+            },
+        },
+        RootInputs {
+            external: &NoExternalImages,
+            start: RootStart::Planned,
+            output_headroom: OutputHeadroom::Unbounded,
+        },
+        SurfacePacking {
+            atlas: &mut surface.atlas,
+            space: &mut surface.space,
+            path_tiles: &mut surface.path_tiles,
+        },
+        progress,
+        WorkingSpace::LinearRec2020,
+    )?;
+    let axis_pixels = workload
+        .pixels()
+        .find(|&(needs, _)| needs == ShaderFeatures::new([ShaderFeature::AxisRounded]))
+        .map_or(0, |(_, pixels)| pixels);
+    assert_eq!(axis_pixels, 4 * 16 * 16);
+    Ok(())
+}
+
+#[test]
+fn program_paint_keeps_split_axis_rounded_rect_in_one_piece()
+-> Result<(), crate::error::GpuDrawError> {
+    use crate::frame_inputs::ProgramSupport;
+    use crate::packing::test_support::{NoExternalImages, SurfacePacker};
+    use crate::packing::{FrameShading, PieceRouting, SurfacePacking};
+    use crate::steps::{GeometryRun, RootStart, Step};
+    use crate::{RootInputs, WorkingSpace};
+    use lavashell_draw::{
+        FramePlanner, FrameSession, FramesInFlight, NonNegativeScalar, OutputHeadroom, PixelExtent,
+        Program, ProgramCall, ProgramId, ReadsDestination, RoundedRect,
+    };
+    use lavashell_draw_shaders::{DualSource, Partition};
+
+    struct BackdropProgram;
+
+    impl Program for BackdropProgram {
+        type Parameters = [f32; 4];
+        type Element = ();
+        type Reads = ReadsDestination;
+    }
+
+    struct AllowAllPrograms;
+
+    impl ProgramSupport for AllowAllPrograms {
+        fn draws_program(&self, _: ProgramId) -> bool {
+            true
+        }
+    }
+
+    let card = RoundedRect::new(
+        PixelRect::from_edges(20.0, 20.0, 200.0, 140.0)?,
+        CornerRadii::uniform(16.0)?,
+    );
+    let call = ProgramCall::<BackdropProgram>::new(
+        [0.0; 4],
+        [],
+        ReadsDestination {
+            reach: NonNegativeScalar::ZERO,
+            blur: None,
+        },
+    );
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(PixelExtent::new(256, 256)?);
+    draft.draw(|leaf| leaf.run_program(card, call));
+    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+    let mut packer = SurfacePacker::with_partition(256, Partition::specialized())?;
+    let progress = FramesInFlight::new(0, 0)?;
+    packer.space.start_frame();
+    packer.frame.pack_in_space(
+        &plan,
+        FrameShading {
+            dual_source: DualSource::Supported,
+            programs: &AllowAllPrograms,
+            routing: PieceRouting {
+                partition: &Partition::specialized(),
+                workload: None,
+            },
+        },
+        RootInputs {
+            external: &NoExternalImages,
+            start: RootStart::Planned,
+            output_headroom: OutputHeadroom::Unbounded,
+        },
+        SurfacePacking {
+            atlas: &mut packer.atlas,
+            space: &mut packer.space,
+            path_tiles: &mut packer.path_tiles,
+        },
+        progress,
+        WorkingSpace::LinearRec2020,
+    )?;
+    let program_draw_count = packer.frame.steps.iter().find_map(|step| match step {
+        Step::Geometry { runs, .. } => runs.iter().find_map(|run| match run {
+            GeometryRun::Program { runs, .. } => Some(runs.len()),
+            GeometryRun::Draw(_) => None,
+        }),
+        _ => None,
+    });
+    assert_eq!(program_draw_count, Some(1));
+    Ok(())
+}

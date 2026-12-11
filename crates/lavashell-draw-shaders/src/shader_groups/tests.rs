@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use ShaderFeature::{Clips, Crossings, Edges, Fields, Gradient, Paths, Shadow};
+use ShaderFeature::{AxisRounded, Clips, Crossings, Edges, Fields, Gradient, Paths, Shadow};
 use lavashell_enum_values::FlagSet;
 
 fn holds_every_implied_feature(features: ShaderFeatures) -> bool {
@@ -11,6 +11,7 @@ fn holds_every_implied_feature(features: ShaderFeatures) -> bool {
         && implies(Crossings, Edges)
         && implies(Clips, Edges)
         && implies(Fields, Edges)
+        && implies(Edges, AxisRounded)
 }
 
 #[test]
@@ -23,28 +24,32 @@ fn every_group_is_a_feature_set_holding_what_its_features_imply_and_each_such_se
 }
 
 #[test]
-fn four_free_combinations_of_shadow_and_gradient_times_thirteen_closed_edge_sets_give_fifty_two_groups()
+fn four_free_combinations_of_shadow_and_gradient_times_fourteen_closed_shape_sets_give_fifty_six_groups()
  {
-    assert_eq!(ShaderGroup::every().count(), 4 * 13);
+    assert_eq!(ShaderGroup::every().count(), 4 * 14);
 }
 
 #[test]
 fn closing_a_feature_set_adds_exactly_the_features_it_implies() {
     assert_eq!(
         ShaderFeatures::new([Paths]).closed(),
-        ShaderFeatures::new([Paths, Crossings, Edges])
+        ShaderFeatures::new([Paths, Crossings, Edges, AxisRounded])
     );
     assert_eq!(
         ShaderFeatures::new([Clips, Gradient]).closed(),
-        ShaderFeatures::new([Clips, Edges, Gradient])
+        ShaderFeatures::new([Clips, Edges, AxisRounded, Gradient])
     );
     assert_eq!(
         ShaderFeatures::new([Shadow]).closed(),
         ShaderFeatures::new([Shadow])
     );
     assert_eq!(
+        ShaderFeatures::new([AxisRounded]).closed(),
+        ShaderFeatures::new([AxisRounded])
+    );
+    assert_eq!(
         ShaderFeatures::new([Fields]).closed(),
-        ShaderFeatures::new([Fields, Edges])
+        ShaderFeatures::new([Fields, Edges, AxisRounded])
     );
 }
 
@@ -113,6 +118,14 @@ fn the_specialized_partition_enables_every_menu_group_and_routes_each_need_to_it
             "{needs:?}"
         );
     }
+    assert_eq!(
+        specialized.menu_of(ShaderFeatures::new([AxisRounded])),
+        MenuGroup::AxisRounded
+    );
+    assert_eq!(
+        specialized.menu_of(ShaderFeatures::new([AxisRounded, Gradient])),
+        MenuGroup::Gradients
+    );
     assert_eq!(
         specialized.menu_of(ShaderFeatures::new([Shadow])),
         MenuGroup::PureShadows

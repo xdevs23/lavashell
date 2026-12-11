@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::super::sizing::work_of;
 use super::*;
 
 #[test]
 fn constant_nonzero_timer_stops_growing_on_plateau_without_hanging()
 -> Result<(), ProbingTestFailure> {
     let mut probing = Probing::new(Duration::from_micros(2));
-    let mut total_frames = 0_usize;
-    let table = fed(&mut probing, |_, _| {
-        total_frames += 1;
+    let mut sizing_frames_per_key: HashMap<SizingKey, usize> = HashMap::new();
+    let mut measuring_frames = 0_usize;
+    let table = fed(&mut probing, |frame, measuring| {
+        if measuring {
+            measuring_frames += 1;
+        } else if let FrameKind::Pair(pair) = frame.kind {
+            *sizing_frames_per_key
+                .entry(SizingKey::of(pair))
+                .or_insert(0) += 1;
+        }
         gpu_only(Duration::from_micros(10))
     })?;
     assert!(table.prices_every_served_class());
@@ -15,7 +23,23 @@ fn constant_nonzero_timer_stops_growing_on_plateau_without_hanging()
         table.probe_pixels().get(),
         ProbeSize::INITIAL.class_pixels()
     );
-    assert!(total_frames < 750, "too many frames: {total_frames}");
+    let plateau_ratio = 100 / CostTable::COST_SAVINGS_PERCENT;
+    for (&key, &frames) in &sizing_frames_per_key {
+        let initial = ProbeSize::initial_for(key.scene());
+        let initial_work = u128::from(work_of(key.scene(), initial));
+        let steps_to_plateau = std::iter::successors(Some(initial), |size| {
+            let work = u128::from(work_of(key.scene(), *size));
+            (work < initial_work * plateau_ratio)
+                .then(|| size.grown())
+                .flatten()
+        })
+        .count();
+        assert_eq!(frames, 1 + steps_to_plateau, "{key:?}");
+    }
+    assert_eq!(
+        measuring_frames,
+        2 * round_schedule(true, ProbePair::every()).len()
+    );
     Ok(())
 }
 

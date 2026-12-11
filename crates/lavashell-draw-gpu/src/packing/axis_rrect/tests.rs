@@ -260,8 +260,8 @@ fn band_rechecks_containment_after_f32_narrowing() -> Result<(), GpuDrawError> {
 }
 
 #[test]
-fn unclipped_axis_rounded_rects_split_interior_rects_and_route_to_rects() -> Result<(), GpuDrawError>
-{
+fn unclipped_axis_rounded_rects_split_interior_rects_and_route_rims_to_axis_rounded()
+-> Result<(), GpuDrawError> {
     let card_rect = PixelRect::from_edges(20.0, 20.0, 220.0, 140.0)?;
     let card = RoundedRect::new(card_rect, CornerRadii::uniform(16.0)?);
     let orb_rect = PixelRect::from_edges(260.0, 20.0, 420.0, 180.0)?;
@@ -277,46 +277,81 @@ fn unclipped_axis_rounded_rects_split_interior_rects_and_route_to_rects() -> Res
     })?;
     assert_eq!(
         packed.groups(),
-        [MenuGroup::Rects.group(), MenuGroup::Rects.group()]
+        [
+            MenuGroup::Rects.group(),
+            MenuGroup::AxisRounded.group(),
+            MenuGroup::Rects.group(),
+            MenuGroup::AxisRounded.group(),
+        ]
     );
-    let card_rects = packed.runs[0]
-        .1
-        .iter()
-        .filter(|instance| instance.shape[0] == ShapeKind::Rect.code() && instance.shape[2] == 1)
-        .count();
-    let card_rims = packed.runs[0]
-        .1
-        .iter()
-        .filter(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
-        .count();
-    assert!(card_rects >= 3);
-    assert!(card_rims >= 4);
-    assert_eq!(card_rects + card_rims, packed.runs[0].1.len());
-
-    let orb_rects = packed.runs[1]
-        .1
-        .iter()
-        .filter(|instance| instance.shape[0] == ShapeKind::Rect.code() && instance.shape[2] == 1)
-        .count();
-    let orb_rims = packed.runs[1]
-        .1
-        .iter()
-        .filter(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
-        .count();
-    assert!(orb_rects >= 5);
-    assert!(orb_rims >= 4);
-    assert_eq!(orb_rects + orb_rims, packed.runs[1].1.len());
+    assert!(packed.runs[0].1.len() >= 3);
+    assert!(
+        packed.runs[0]
+            .1
+            .iter()
+            .all(|instance| instance.shape[0] == ShapeKind::Rect.code() && instance.shape[2] == 1)
+    );
+    assert!(packed.runs[1].1.len() >= 4);
     assert!(
         packed.runs[1]
             .1
             .iter()
-            .all(|instance| instance.paint[0] == BrushKind::Ramp.code())
+            .all(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
+    );
+
+    assert!(packed.runs[2].1.len() >= 5);
+    assert!(packed.runs[2].1.iter().all(|instance| {
+        instance.shape[0] == ShapeKind::Rect.code()
+            && instance.shape[2] == 1
+            && instance.paint[0] == BrushKind::Ramp.code()
+    }));
+    assert!(packed.runs[3].1.len() >= 4);
+    assert!(packed.runs[3].1.iter().all(|instance| {
+        instance.shape[0] == ShapeKind::AxisRoundedRect.code()
+            && instance.paint[0] == BrushKind::Ramp.code()
+    }));
+    Ok(())
+}
+
+#[test]
+fn disjoint_axis_rounded_rects_batch_interiors_in_rects_and_rims_in_axis_rounded()
+-> Result<(), GpuDrawError> {
+    let first = RoundedRect::new(
+        PixelRect::from_edges(20.0, 20.0, 180.0, 120.0)?,
+        CornerRadii::uniform(16.0)?,
+    );
+    let second = RoundedRect::new(
+        PixelRect::from_edges(220.0, 20.0, 380.0, 120.0)?,
+        CornerRadii::uniform(16.0)?,
+    );
+    let packed = pack_specialized(512, |leaf| {
+        leaf.fill_rounded_rect(first, solid());
+        leaf.fill_rounded_rect(second, solid());
+        Ok(())
+    })?;
+    assert_eq!(
+        packed.groups(),
+        [MenuGroup::Rects.group(), MenuGroup::AxisRounded.group()]
+    );
+    assert!(packed.runs[0].1.len() >= 6);
+    assert!(
+        packed.runs[0]
+            .1
+            .iter()
+            .all(|instance| instance.shape[0] == ShapeKind::Rect.code() && instance.shape[2] == 1)
+    );
+    assert!(packed.runs[1].1.len() >= 8);
+    assert!(
+        packed.runs[1]
+            .1
+            .iter()
+            .all(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
     );
     Ok(())
 }
 
 #[test]
-fn concentric_axis_band_routes_to_rects_with_carved_interior_and_protruding_band_falls_back()
+fn concentric_axis_band_routes_to_axis_rounded_with_carved_interior_and_protruding_band_falls_back()
 -> Result<(), GpuDrawError> {
     let outer = RoundedRect::new(
         PixelRect::from_edges(40.0, 40.0, 240.0, 180.0)?,
@@ -330,7 +365,7 @@ fn concentric_axis_band_routes_to_rects_with_carved_interior_and_protruding_band
         leaf.fill_band(outer, inner, solid());
         Ok(())
     })?;
-    assert_eq!(packed.groups(), [MenuGroup::Rects.group()]);
+    assert_eq!(packed.groups(), [MenuGroup::AxisRounded.group()]);
     assert_eq!(packed.runs[0].1.len(), 4);
     let expected_hole = covered_hole(&RoundedRectShape::new(inner, AffineTransform::IDENTITY)?);
     let mut quads = Vec::new();

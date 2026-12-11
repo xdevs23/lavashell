@@ -316,7 +316,10 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 let packed = self.store_axis_rrect(rim.cutout, axis_record, is_sharp)?;
                 (
                     encoding.axis_cut_shape(packed.at),
-                    rim_clip.needs.and(paint),
+                    rim_clip
+                        .needs
+                        .and(paint)
+                        .and(PieceNeeds::feature(ShaderFeature::AxisRounded)),
                     AxisPlacementDependence::RequiresBoxPlacementClip(region),
                 )
             }

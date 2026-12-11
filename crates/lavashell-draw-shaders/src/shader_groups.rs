@@ -5,6 +5,7 @@ use std::fmt;
 
 flag_set!(
     pub enum ShaderFeature in ShaderFeatures {
+        AxisRounded,
         Edges,
         Crossings,
         Paths,
@@ -19,6 +20,7 @@ flag_set!(
 flag_set!(
     pub enum MenuGroup in MenuGroups {
         Rects,
+        AxisRounded,
         PureShadows,
         RectGradients,
         Curves,
@@ -47,7 +49,8 @@ impl ShaderFeature {
         match self {
             Self::Paths => Some(Self::Crossings),
             Self::Crossings | Self::Clips | Self::Fields => Some(Self::Edges),
-            Self::Edges | Self::Shadow | Self::Gradient => None,
+            Self::Edges => Some(Self::AxisRounded),
+            Self::AxisRounded | Self::Shadow | Self::Gradient => None,
         }
     }
 }
@@ -98,18 +101,23 @@ impl fmt::Debug for ShaderGroup {
 impl MenuGroup {
     #[must_use]
     pub fn group(self) -> ShaderGroup {
-        use ShaderFeature::{Clips, Crossings, Edges, Fields, Gradient, Paths, Shadow};
+        use ShaderFeature::{
+            AxisRounded, Clips, Crossings, Edges, Fields, Gradient, Paths, Shadow,
+        };
         ShaderGroup(match self {
             Self::Rects => ShaderFeatures::default(),
+            Self::AxisRounded => ShaderFeatures::new([AxisRounded]),
             Self::PureShadows => ShaderFeatures::new([Shadow]),
             Self::RectGradients => ShaderFeatures::new([Gradient]),
-            Self::Curves => ShaderFeatures::new([Edges]),
-            Self::Shadows => ShaderFeatures::new([Edges, Shadow]),
-            Self::Gradients => ShaderFeatures::new([Edges, Gradient]),
-            Self::Fields => ShaderFeatures::new([Edges, Fields]),
-            Self::Clipped => ShaderFeatures::new([Edges, Clips, Crossings]),
-            Self::Paths => ShaderFeatures::new([Edges, Paths, Clips, Crossings]),
-            Self::ClippedGradients => ShaderFeatures::new([Edges, Gradient, Clips, Crossings]),
+            Self::Curves => ShaderFeatures::new([AxisRounded, Edges]),
+            Self::Shadows => ShaderFeatures::new([AxisRounded, Edges, Shadow]),
+            Self::Gradients => ShaderFeatures::new([AxisRounded, Edges, Gradient]),
+            Self::Fields => ShaderFeatures::new([AxisRounded, Edges, Fields]),
+            Self::Clipped => ShaderFeatures::new([AxisRounded, Edges, Clips, Crossings]),
+            Self::Paths => ShaderFeatures::new([AxisRounded, Edges, Paths, Clips, Crossings]),
+            Self::ClippedGradients => {
+                ShaderFeatures::new([AxisRounded, Edges, Gradient, Clips, Crossings])
+            }
             Self::Full => ShaderFeatures::all(),
         })
     }
@@ -118,16 +126,17 @@ impl MenuGroup {
     pub const fn rank_from_the_smallest(self) -> u8 {
         match self {
             Self::Rects => 0,
-            Self::PureShadows => 1,
-            Self::RectGradients => 2,
-            Self::Curves => 3,
-            Self::Shadows => 4,
-            Self::Gradients => 5,
-            Self::Fields => 6,
-            Self::Clipped => 7,
-            Self::Paths => 8,
-            Self::ClippedGradients => 9,
-            Self::Full => 10,
+            Self::AxisRounded => 1,
+            Self::PureShadows => 2,
+            Self::RectGradients => 3,
+            Self::Curves => 4,
+            Self::Shadows => 5,
+            Self::Gradients => 6,
+            Self::Fields => 7,
+            Self::Clipped => 8,
+            Self::Paths => 9,
+            Self::ClippedGradients => 10,
+            Self::Full => 11,
         }
     }
 
@@ -145,6 +154,7 @@ impl MenuGroup {
             Self::ClippedGradients => 9,
             Self::PureShadows => 10,
             Self::RectGradients => 11,
+            Self::AxisRounded => 12,
         }
     }
 

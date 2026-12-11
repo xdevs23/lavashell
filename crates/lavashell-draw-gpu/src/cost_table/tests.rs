@@ -87,6 +87,7 @@ fn a_device_drawing_smaller_groups_much_faster_splits_them_off()
     let steep = table(
         |group, _| match group {
             MenuGroup::Rects => Duration::from_micros(100),
+            MenuGroup::AxisRounded => Duration::from_micros(150),
             MenuGroup::PureShadows | MenuGroup::RectGradients => Duration::from_micros(200),
             MenuGroup::Curves => Duration::from_micros(250),
             MenuGroup::Shadows | MenuGroup::Gradients | MenuGroup::Fields => {
@@ -123,7 +124,8 @@ fn a_partition_saving_less_than_five_percent_of_the_modelled_cost_is_not_taken()
         let rects_cheaper = table(
             |group, _| match group {
                 MenuGroup::Rects => Duration::from_micros(rects_cost),
-                MenuGroup::PureShadows
+                MenuGroup::AxisRounded
+                | MenuGroup::PureShadows
                 | MenuGroup::RectGradients
                 | MenuGroup::Curves
                 | MenuGroup::Shadows
@@ -170,7 +172,8 @@ fn pixels_only_the_full_group_serves_count_towards_the_cost_a_partition_has_to_s
     let rects_cheaper = table(
         |group, _| match group {
             MenuGroup::Rects => Duration::from_micros(940),
-            MenuGroup::PureShadows
+            MenuGroup::AxisRounded
+            | MenuGroup::PureShadows
             | MenuGroup::RectGradients
             | MenuGroup::Curves
             | MenuGroup::Shadows
@@ -203,6 +206,7 @@ fn cheaper_paths_and_clipped_gradients_split_off_from_the_full_group()
             MenuGroup::Paths => Duration::from_micros(300),
             MenuGroup::ClippedGradients => Duration::from_micros(350),
             MenuGroup::Rects
+            | MenuGroup::AxisRounded
             | MenuGroup::PureShadows
             | MenuGroup::RectGradients
             | MenuGroup::Curves

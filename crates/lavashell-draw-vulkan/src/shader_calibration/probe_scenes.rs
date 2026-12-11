@@ -231,6 +231,23 @@ fn fused_pair(rect: PixelRect, radius: f64) -> Result<Arc<UnionField>, DrawError
     )?))
 }
 
+fn axis_rounded_band(rect: PixelRect) -> Result<(RoundedRect, RoundedRect), DrawError> {
+    let half_side = rect.width().min(rect.height()) / 2.0;
+    let outer = RoundedRect::new(rect, CornerRadii::uniform(half_side)?);
+    let center_x = f64::midpoint(rect.min_x(), rect.max_x());
+    let center_y = f64::midpoint(rect.min_y(), rect.max_y());
+    let inner = RoundedRect::new(
+        PixelRect::from_edges(
+            center_x - 0.5,
+            center_y - 0.5,
+            center_x + 0.5,
+            center_y + 0.5,
+        )?,
+        CornerRadii::uniform(0.25)?,
+    );
+    Ok((outer, inner))
+}
+
 impl ClassPiece {
     fn of(class: MenuGroup, side: f64) -> Result<Self, DrawError> {
         Ok(Self {
@@ -276,8 +293,13 @@ impl ClassPiece {
                 CornerRadii::uniform(radius)?,
             ))
         };
+        let sharp = RoundedRect::sharp(rect);
         match self.class {
-            MenuGroup::Rects => leaf.fill_rounded_rect(rounded, translucent()),
+            MenuGroup::Rects => leaf.fill_rounded_rect(sharp, translucent()),
+            MenuGroup::AxisRounded => {
+                let (outer, inner) = axis_rounded_band(rect)?;
+                leaf.fill_band(outer, inner, translucent());
+            }
             MenuGroup::PureShadows => {
                 let shadow = RoundedShadow {
                     caster: rounded,
@@ -288,7 +310,7 @@ impl ClassPiece {
                 leaf.transformed(tilted()?, |inside| inside.rounded_shadow(shadow));
             }
             MenuGroup::RectGradients => {
-                leaf.fill_rounded_rect(rounded, self.gradient.clone());
+                leaf.fill_rounded_rect(sharp, self.gradient.clone());
             }
             MenuGroup::Curves => {
                 leaf.transformed(tilted()?, |inside| {

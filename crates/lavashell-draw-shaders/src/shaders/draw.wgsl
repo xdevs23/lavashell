@@ -313,13 +313,6 @@ fn fs_layer_read(fragment: LayerFragment) -> @location(0) vec4<f32> {
     return read_output(shaded, pixel_of(fragment.position));
 }
 
-fn shape_domain(shape: vec4<u32>, origin: vec2<f32>) -> vec4<f32> {
-    if (shape.x == SHAPE_RECT || shape.x == SHAPE_AXIS_ROUNDED_RECT || shape.x == SHAPE_AXIS_BAND) {
-        return outline_bounds(shape.y, origin);
-    }
-    return vec4<f32>(0.0, 0.0, 1.0, 1.0);
-}
-
 fn pixel_coverage(input: CoverageInput) -> f32 {
     if (input.shape.x == SHAPE_RECT
         && input.shape.z != 0u

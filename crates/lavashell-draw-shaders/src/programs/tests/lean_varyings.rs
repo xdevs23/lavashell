@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
     BlendRoute, Brushing, DrawShaderError, DualSource, ExternalBrushing, MenuGroup, Program,
-    ProgramBrushing, ShaderResource, ShaderTarget, VS_INDEXED_ENTRY,
+    ProgramBrushing, ShaderResource, ShaderTarget, VS_INDEXED_ENTRY, draw_source,
 };
 use lavashell_draw::{BlendMode, Program as DrawProgram, ProgramId, ProgramInput, ReadsCoverage};
 use naga::{Binding, Module, TypeInner};
@@ -120,7 +120,12 @@ fn webgpu_webgl2_external_and_registered_programs_match_lean_varying_interfaces(
         ),
     ];
     for target in targets {
-        for menu in [MenuGroup::Rects, MenuGroup::RectGradients, MenuGroup::Full] {
+        for menu in [
+            MenuGroup::Rects,
+            MenuGroup::AxisRounded,
+            MenuGroup::RectGradients,
+            MenuGroup::Full,
+        ] {
             let program = Program::parse_draw(menu.group(), target)?;
             for brushing in Brushing::ALL {
                 let vs = vertex_output_locations(&program, brushing.vertex_entry())?;
@@ -164,5 +169,39 @@ fn webgpu_webgl2_external_and_registered_programs_match_lean_varying_interfaces(
             assert_eq!(vs, fs, "registered {input:?} {brushing:?}");
         }
     }
+    Ok(())
+}
+
+#[test]
+fn non_axis_rounded_groups_omit_axis_rrect_wgsl_and_axis_rounded_keeps_lean_varyings()
+-> Result<(), DrawShaderError> {
+    let omitted = [
+        "axis_rrect_area",
+        "axis_corner_cut",
+        "axis_shape_area",
+        "SHAPE_AXIS_ROUNDED_RECT",
+        "SHAPE_AXIS_BAND",
+        "SHAPE_AXIS_CUTOUT",
+    ];
+    for menu in [
+        MenuGroup::Rects,
+        MenuGroup::PureShadows,
+        MenuGroup::RectGradients,
+    ] {
+        let source = draw_source(menu.group());
+        for symbol in omitted {
+            assert!(!source.contains(symbol), "{menu:?} contained {symbol}");
+        }
+    }
+    let axis_source = draw_source(MenuGroup::AxisRounded.group());
+    assert!(axis_source.contains("axis_rrect_area"));
+    assert!(axis_source.contains("axis_corner_cut"));
+    assert!(!axis_source.contains("sweep_covered_area"));
+
+    let route = BlendRoute::SingleSource(BlendMode::SrcOver);
+    let axis_program = Program::parse_draw(MenuGroup::AxisRounded.group(), ShaderTarget::VULKAN)?;
+    let locs = fragment_input_locations(&axis_program, Brushing::Shape.fragment_entry(route))?;
+    assert_eq!(locs.len(), 4);
+    assert_eq!(locs.iter().map(|&(_, count)| count).sum::<u32>(), 16);
     Ok(())
 }

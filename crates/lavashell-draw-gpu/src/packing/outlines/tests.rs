@@ -131,7 +131,12 @@ fn primitives_strictly_inside_a_rounded_clips_inscribed_band_drop_the_clip()
     })?;
     assert_eq!(
         packed.groups(),
-        [MenuGroup::Rects.group(), MenuGroup::Rects.group()]
+        [
+            MenuGroup::Rects.group(),
+            MenuGroup::AxisRounded.group(),
+            MenuGroup::Rects.group(),
+            MenuGroup::AxisRounded.group(),
+        ]
     );
     assert!(packed.clips.len() >= 3);
     assert!(packed.clips.iter().all(|&clip| clip == [0; 4]));
@@ -342,12 +347,9 @@ fn retained_leaf_children_enclosed_in_rounded_placement_clip_strip_clips_while_c
         });
         Ok(())
     })?;
-    assert!(
-        enclosed_packed
-            .groups()
-            .iter()
-            .all(|group| *group == MenuGroup::Rects.group())
-    );
+    assert!(enclosed_packed.groups().iter().all(
+        |group| *group == MenuGroup::Rects.group() || *group == MenuGroup::AxisRounded.group()
+    ));
     let enclosed_shapes: Vec<u32> = enclosed_packed
         .runs
         .iter()

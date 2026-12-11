@@ -4,7 +4,7 @@ use crate::shader_groups::{ShaderFeature, ShaderFeatures, ShaderGroup};
 use lavashell_enum_values::FlagSet;
 use std::fmt;
 
-use ShaderFeature::{Clips, Crossings, Edges, Fields, Gradient, Paths, Shadow};
+use ShaderFeature::{AxisRounded, Clips, Crossings, Edges, Fields, Gradient, Paths, Shadow};
 
 struct Slice {
     included: fn(ShaderFeatures) -> bool,
@@ -52,7 +52,7 @@ const SLICES: &[Slice] = &[
         source: include_str!("shaders/regions.wgsl"),
     },
     Slice {
-        included: always,
+        included: |features| features.contains(AxisRounded),
         source: include_str!("shaders/axis_rrect.wgsl"),
     },
     Slice {
@@ -174,11 +174,29 @@ const DISPATCHES: &[Dispatch] = &[
     },
     Dispatch {
         included: always,
-        signature: "fn covered_area(regions: Regions, domain: vec4<f32>) -> f32",
+        signature: "fn shape_domain(shape: vec4<u32>, origin: vec2<f32>) -> vec4<f32>",
         prologue: &[],
         arms: &[
             Arm {
                 needs: &[],
+                guard: "shape.x == SHAPE_RECT",
+                body: "return outline_bounds(shape.y, origin);",
+            },
+            Arm {
+                needs: &[AxisRounded],
+                guard: "shape.x == SHAPE_AXIS_ROUNDED_RECT || shape.x == SHAPE_AXIS_BAND",
+                body: "return outline_bounds(shape.y, origin);",
+            },
+        ],
+        fallback: "return vec4<f32>(0.0, 0.0, 1.0, 1.0);",
+    },
+    Dispatch {
+        included: always,
+        signature: "fn covered_area(regions: Regions, domain: vec4<f32>) -> f32",
+        prologue: &[],
+        arms: &[
+            Arm {
+                needs: &[AxisRounded],
                 guard: "regions.shape.x == SHAPE_AXIS_ROUNDED_RECT || regions.shape.x == SHAPE_AXIS_BAND || regions.shape.x == SHAPE_AXIS_CUTOUT",
                 body: "return axis_shape_area(regions.shape, regions.origin, domain);",
             },
