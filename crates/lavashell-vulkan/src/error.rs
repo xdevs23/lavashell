@@ -223,6 +223,15 @@ pub enum Error {
     PastPresentationTimings(#[source] vk::Result),
 }
 
+impl Error {
+    #[must_use]
+    pub fn is_device_lost(&self) -> bool {
+        std::error::Error::source(self)
+            .and_then(|source| source.downcast_ref::<vk::Result>())
+            .is_some_and(|&result| result == vk::Result::ERROR_DEVICE_LOST)
+    }
+}
+
 impl NamesNextStep for Error {
     fn next_step(&self) -> NextStep {
         match self {

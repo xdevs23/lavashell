@@ -33,7 +33,7 @@ pub struct FinishedDrawing {
 
 pub(super) struct FrameInFlight {
     pub(super) completion: Arc<Submission>,
-    pub(super) presented: Option<Fence>,
+    pub(super) presented: Fence,
     pub(super) semaphores: FrameSemaphores,
     pub(super) _drawing: Option<Submitted>,
 }
@@ -76,11 +76,17 @@ impl AcquiredImage {
 
 impl Drop for AcquiredImage {
     fn drop(&mut self) {
-        if self.drop_waits
-            && let Err(error) = (self.owner.device().signal()).and_then(|signal| signal.wait())
+        if !self.drop_waits {
+            return;
+        }
+        let device = self.owner.device();
+        if let Err(signal_error) = device.signal().and_then(|signal| signal.wait())
+            && let Err(idle_error) = device.wait_idle()
+            && !idle_error.is_device_lost()
         {
             log::error!(
-                "an unpresented swapchain image is dropped before the work on it finished: {error}"
+                "an unpresented swapchain image is dropped before the work on it finished: \
+                 {signal_error}; waiting for the device to become idle failed: {idle_error}"
             );
         }
     }
@@ -140,8 +146,9 @@ impl Recorded {
 
 impl FrameInFlight {
     pub(super) fn status(&self) -> Result<Status, Error> {
-        let presented = self.presented.as_ref().map(Fence::status).transpose()?;
-        if self.completion.status()? == Status::Complete && presented == Some(Status::Complete) {
+        if self.completion.status()? == Status::Complete
+            && self.presented.status()? == Status::Complete
+        {
             Ok(Status::Complete)
         } else {
             Ok(Status::Pending)

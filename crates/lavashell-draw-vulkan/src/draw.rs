@@ -40,9 +40,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub(crate) struct DrawResources {
+    pub(crate) routing: ShaderRouting,
     pub(crate) device: Arc<Device>,
     pub(crate) pipelines: Pipelines,
-    pub(crate) routing: ShaderRouting,
     pass_clock: Result<TimestampClock, UntimedPasses>,
     frame: FrameData,
     frame_ids: IdCounter,

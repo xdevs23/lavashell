@@ -128,8 +128,8 @@ impl Swapchain {
         // SAFETY: The device has the extension enabled, as `require` checked. The surface and the old swapchain belong
         // to the instance of the device. The queue family of the device can present to the surface. `check` found the
         // request supported by the surface. ash 0.38 offers vkCreateSwapchainKHR only as an unsafe function.
-        let raw =
-            unsafe { functions.create_swapchain(&info, None) }.map_err(Error::CreateSwapchain)?;
+        let raw = unsafe { functions.create_swapchain(&info, None) };
+        let raw = device.observe_result(raw).map_err(Error::CreateSwapchain)?;
         let display_timing = device.contains(ash::google::display_timing::NAME).then(|| {
             ash::google::display_timing::Device::new(device.instance().ash(), device.ash())
         });
@@ -193,6 +193,7 @@ impl Swapchain {
                 fence.handle(),
             )
         };
+        let acquired = owner.device.observe_result(acquired);
         match acquired {
             Ok((index, suboptimal)) => {
                 self.acquiring.push(Acquiring {
@@ -277,18 +278,32 @@ impl Swapchain {
         // extension enabled. ash 0.38 offers vkQueuePresentKHR only as an unsafe function.
         let presented = (device)
             .with_queue(|queue| unsafe { self.owner.functions.queue_present(queue, &info) });
-        let (outcome, presented) = match presented {
-            Ok(suboptimal) => (Ok(Presented::Shown(fit(suboptimal))), Some(fence)),
-            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => (Ok(Presented::OutOfDate), Some(fence)),
-            Err(error) => (Err(Error::Present(error)), None),
-        };
-        self.frames.push_back(FrameInFlight {
-            completion: completion.clone(),
-            presented,
-            semaphores: image.semaphores.clone(),
-            _drawing: drawing,
-        });
-        outcome.map(|outcome| (outcome, completion))
+        match classify_present(presented) {
+            PresentOutcome::Queued(outcome) => {
+                self.frames.push_back(FrameInFlight {
+                    completion: completion.clone(),
+                    presented: fence,
+                    semaphores: image.semaphores.clone(),
+                    _drawing: drawing,
+                });
+                outcome.map(|outcome| (outcome, completion))
+            }
+            PresentOutcome::NotQueued(error) => {
+                drop(fence);
+                if let Err(wait_error) = completion.wait()
+                    && !wait_error.is_device_lost()
+                    && let Err(idle_error) = device.wait_idle()
+                    && !idle_error.is_device_lost()
+                {
+                    log::error!(
+                        "a failed swapchain presentation is released before its drawing finished: \
+                         {wait_error}; waiting for the device to become idle failed: {idle_error}"
+                    );
+                }
+                drop(drawing);
+                Err(error)
+            }
+        }
     }
 
     #[must_use]
@@ -303,7 +318,11 @@ impl Swapchain {
         // SAFETY: The swapchain is live, borrowed exclusively via `&mut self` (satisfying Vulkan external
         // synchronization on `swapchain`), and its device has VK_GOOGLE_display_timing enabled, as checked when
         // creating `display_timing`. ash 0.38 offers vkGetRefreshCycleDurationGOOGLE only as an unsafe function.
-        let properties = unsafe { display_timing.get_refresh_cycle_duration(self.owner.raw) }
+        let properties = unsafe { display_timing.get_refresh_cycle_duration(self.owner.raw) };
+        let properties = self
+            .owner
+            .device
+            .observe_result(properties)
             .map_err(Error::RefreshCycleDuration)?;
         Ok((properties.refresh_duration != 0)
             .then(|| Duration::from_nanos(properties.refresh_duration)))
@@ -326,6 +345,7 @@ impl Swapchain {
             // wrapper overwrites partial results on VK_INCOMPLETE, so the raw function pointer is called directly.
             let status =
                 unsafe { get_past(device, swapchain, &raw mut count, std::ptr::null_mut()) };
+            self.owner.device.note_status(status);
             match status {
                 vk::Result::SUCCESS => {}
                 vk::Result::ERROR_OUT_OF_DATE_KHR => return Ok(collected),
@@ -344,6 +364,7 @@ impl Swapchain {
             // at most `written` entries and updates `written` with the count written.
             let status =
                 unsafe { get_past(device, swapchain, &raw mut written, buffer.as_mut_ptr()) };
+            self.owner.device.note_status(status);
             match status {
                 vk::Result::SUCCESS | vk::Result::INCOMPLETE => {
                     let written = usize::try_from(written)
@@ -425,13 +446,17 @@ impl SwapchainHandle {
 impl Drop for Swapchain {
     fn drop(&mut self) {
         for frame in &self.frames {
-            let presented = frame.presented.as_ref().map(Fence::wait).transpose();
-            if let Err(error) = frame.completion.wait().and(presented) {
+            let presented = frame.presented.wait();
+            if let Err(error) = frame.completion.wait().and(presented)
+                && !error.is_device_lost()
+            {
                 log::error!("a Vulkan swapchain is destroyed before its frames finished: {error}");
             }
         }
         for acquiring in &self.acquiring {
-            if let Err(error) = acquiring.fence.wait() {
+            if let Err(error) = acquiring.fence.wait()
+                && !error.is_device_lost()
+            {
                 log::error!(
                     "a Vulkan swapchain is destroyed before its acquisitions finished: {error}"
                 );
@@ -452,6 +477,23 @@ impl Drop for SwapchainHandle {
     }
 }
 
+enum PresentOutcome {
+    Queued(Result<Presented, Error>),
+    NotQueued(Error),
+}
+
+fn classify_present(result: ash::prelude::VkResult<bool>) -> PresentOutcome {
+    match result {
+        Ok(suboptimal) => PresentOutcome::Queued(Ok(Presented::Shown(fit(suboptimal)))),
+        Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => PresentOutcome::Queued(Ok(Presented::OutOfDate)),
+        Err(
+            error @ (vk::Result::ERROR_SURFACE_LOST_KHR
+            | vk::Result::ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT),
+        ) => PresentOutcome::Queued(Err(Error::Present(error))),
+        Err(error) => PresentOutcome::NotQueued(Error::Present(error)),
+    }
+}
+
 fn fit(suboptimal: bool) -> Fit {
     if suboptimal {
         Fit::Suboptimal
@@ -459,3 +501,6 @@ fn fit(suboptimal: bool) -> Fit {
         Fit::Optimal
     }
 }
+
+#[cfg(test)]
+mod tests;

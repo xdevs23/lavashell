@@ -48,7 +48,9 @@ impl Submission {
 
 impl Drop for Submission {
     fn drop(&mut self) {
-        if let Err(error) = self.fence.wait() {
+        if let Err(error) = self.fence.wait()
+            && !error.is_device_lost()
+        {
             log::error!("Vulkan work is released before it completed: {error}");
         }
         self.held.clear();

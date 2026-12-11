@@ -37,7 +37,11 @@ impl Fence {
         // SAFETY: ash 0.38 offers vkGetFenceStatus only as an unsafe function. The fence was created on the device, of
         // which this fence has an `Arc`.
         let signaled = unsafe { self.device.ash().get_fence_status(self.handle) };
-        if signaled.map_err(Error::FenceStatus)? {
+        if self
+            .device
+            .observe_result(signaled)
+            .map_err(Error::FenceStatus)?
+        {
             Ok(Status::Complete)
         } else {
             Ok(Status::Pending)
@@ -48,12 +52,12 @@ impl Fence {
         // SAFETY: ash 0.38 offers vkWaitForFences only as an unsafe function. The fence was created on the device, of
         // which this fence has an `Arc`. `u64::MAX` nanoseconds is the longest timeout Vulkan can express, so the wait
         // ends only when the fence signals or the device is lost.
-        unsafe {
+        let waited = unsafe {
             self.device
                 .ash()
                 .wait_for_fences(&[self.handle], true, u64::MAX)
-        }
-        .map_err(Error::WaitFence)
+        };
+        self.device.observe_result(waited).map_err(Error::WaitFence)
     }
 }
 

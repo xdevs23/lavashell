@@ -149,10 +149,14 @@ impl VulkanRenderer {
 
 impl Drop for VulkanRenderer {
     fn drop(&mut self) {
-        if let Err(error) = self.poll_scene_imports() {
+        if let Err(error) = self.poll_scene_imports()
+            && !self.device.is_lost()
+        {
             log::error!("the renderer is dropped with scene imports it cannot release: {error}");
         }
-        if let Err(error) = self.device.wait_idle() {
+        if let Err(error) = self.device.wait_idle()
+            && !error.is_device_lost()
+        {
             log::error!("the renderer is dropped without finishing its GPU work: {error}");
         }
         self.imported.clear();

@@ -365,17 +365,17 @@ impl Recorded {
             .wait_dst_stage_mask(stages)
             .command_buffers(&buffers)
             .signal_semaphores(signals);
-        device.with_queue(|queue| {
+        let submitted = device.with_queue(|queue| {
             if self.discards_a_render_target_image(claimed_by_batch) {
-                return Err(RenderTargetError::ImageDiscarded.into());
+                return Ok(Err(RenderTargetError::ImageDiscarded));
             }
             // SAFETY: `with_queue` synchronizes the access to the queue. The fence is new and unsignaled, and the
             // commands were recorded completely on this device. The caller guarantees the states of the semaphores.
             // The returned `Submitted` has references to the pool and to the images used by the commands, and it waits
             // for the fence before it is dropped. ash 0.38 offers vkQueueSubmit only as an unsafe function.
-            unsafe { device.ash().queue_submit(queue, &[info], fence.handle()) }
-                .map_err(Error::Submit)
-        })?;
+            unsafe { device.ash().queue_submit(queue, &[info], fence.handle()) }.map(Ok)
+        });
+        submitted.map_err(Error::Submit)??;
         locked.apply();
         Ok(Submitted {
             submission: Submission::new(fence),

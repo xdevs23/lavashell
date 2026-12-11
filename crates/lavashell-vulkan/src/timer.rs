@@ -145,7 +145,10 @@ impl GpuTimer {
         // the live pool, and `results` has room for one 64-bit result for each. The only caller reads a span after the
         // submission that reset the pool and stamped both queries of the span completed, so both are written and become
         // available.
-        unsafe { device.get_query_pool_results(self.pool.handle, first, &mut results, flags) }
+        let read =
+            unsafe { device.get_query_pool_results(self.pool.handle, first, &mut results, flags) };
+        self.device()
+            .observe_result(read)
             .map_err(Error::QueryResults)?;
         let [start, end] = results.map(Ticks);
         self.pool.clock.elapsed(start, end)

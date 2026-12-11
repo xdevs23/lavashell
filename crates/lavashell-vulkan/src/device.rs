@@ -36,6 +36,7 @@ pub struct MemoryInUse {
 pub struct Device {
     handle: Ownership<ash::Device>,
     queue: Mutex<vk::Queue>,
+    lost: Mutex<bool>,
     queue_family: u32,
     physical: vk::PhysicalDevice,
     extensions: Vec<&'static CStr>,
@@ -105,6 +106,7 @@ impl Device {
         Ok(Self {
             handle: Ownership::Owned(device),
             queue: Mutex::new(queue),
+            lost: Mutex::new(false),
             queue_family: request.queue_family,
             physical: physical.handle(),
             extensions: request.extensions.to_vec(),
@@ -136,6 +138,7 @@ impl Device {
                 _keep_alive: host.keep_alive,
             },
             queue: Mutex::new(host.queue),
+            lost: Mutex::new(false),
             queue_family: host.queue_family,
             physical: host.physical,
             extensions: host.extensions,
@@ -213,9 +216,36 @@ impl Device {
         }
     }
 
-    pub(crate) fn with_queue<T>(&self, use_queue: impl FnOnce(vk::Queue) -> T) -> T {
-        let queue = lock_ignoring_poison(&self.queue);
-        use_queue(*queue)
+    #[must_use]
+    pub fn is_lost(&self) -> bool {
+        *lock_ignoring_poison(&self.lost)
+    }
+
+    pub(crate) fn note_status(&self, status: vk::Result) {
+        if status == vk::Result::ERROR_DEVICE_LOST {
+            *lock_ignoring_poison(&self.lost) = true;
+        }
+    }
+
+    pub(crate) fn observe_result<T>(
+        &self,
+        result: ash::prelude::VkResult<T>,
+    ) -> ash::prelude::VkResult<T> {
+        if let Err(status) = result {
+            self.note_status(status);
+        }
+        result
+    }
+
+    pub(crate) fn with_queue<T>(
+        &self,
+        use_queue: impl FnOnce(vk::Queue) -> ash::prelude::VkResult<T>,
+    ) -> ash::prelude::VkResult<T> {
+        let result = {
+            let queue = lock_ignoring_poison(&self.queue);
+            use_queue(*queue)
+        };
+        self.observe_result(result)
     }
 }
 
@@ -237,7 +267,9 @@ impl Drop for Device {
         let Ownership::Owned(handle) = &self.handle else {
             return;
         };
-        if let Err(error) = self.wait_idle() {
+        if let Err(error) = self.wait_idle()
+            && !error.is_device_lost()
+        {
             log::error!("the Vulkan device is destroyed without finishing its work: {error}");
         }
         // SAFETY: ash 0.38 offers vkDestroyDevice only as an unsafe function. The device was created here. Every object
@@ -246,3 +278,6 @@ impl Drop for Device {
         unsafe { handle.destroy_device(None) };
     }
 }
+
+#[cfg(test)]
+mod tests;

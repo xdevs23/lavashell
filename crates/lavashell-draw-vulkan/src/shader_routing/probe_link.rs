@@ -75,6 +75,9 @@ impl ProbeLink {
     }
 
     pub(super) fn keep_built_pipelines(&mut self) {
+        if self.built_pipelines.cache().device().is_lost() {
+            return;
+        }
         if let Err(failure) = self.built_pipelines.merge_into_original() {
             log::warn!(
                 "the draw backend does not keep the pipelines built for its shader groups in its \

@@ -22,3 +22,12 @@ fn a_failed_vulkan_call_takes_its_next_step_from_the_result_whatever_the_call() 
         Error::Submit(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY).next_step()
     );
 }
+
+#[test]
+fn is_device_lost_matches_only_vulkan_errors_caused_by_device_loss() {
+    assert!(Error::WaitIdle(vk::Result::ERROR_DEVICE_LOST).is_device_lost());
+    assert!(Error::WaitFence(vk::Result::ERROR_DEVICE_LOST).is_device_lost());
+    assert!(Error::Submit(vk::Result::ERROR_DEVICE_LOST).is_device_lost());
+    assert!(!Error::WaitIdle(vk::Result::ERROR_OUT_OF_HOST_MEMORY).is_device_lost());
+    assert!(!Error::ForeignObject.is_device_lost());
+}

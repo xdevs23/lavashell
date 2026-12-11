@@ -113,7 +113,7 @@ impl PersistedPipelineCache {
     }
 
     fn unhanded_bytes(&self, built: u64) -> Option<Vec<u8>> {
-        if built == self.pipelines_handed_to_writer {
+        if built == self.pipelines_handed_to_writer || self.cache.device().is_lost() {
             return None;
         }
         (self.cache.bytes())
