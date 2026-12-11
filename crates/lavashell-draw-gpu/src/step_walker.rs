@@ -1,111 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod recorder;
+
 use crate::error::GpuDrawError;
 use crate::pass_constants::{BlurSourceWindow, HalfScaleUpsample, SampledWindow, valid_bounds};
 use crate::pixel_ranges::{covering, covers_no_pixels};
 use crate::steps::{
-    BlurJob, BlurPass, DrawRun, FadeBelow, GeometryRun, PassClear, PassStart, ProgramSight, Step,
+    BlurJob, DrawRun, FadeBelow, GeometryRun, PassClear, PassStart, ProgramSight, Step,
 };
 use crate::valid_pixels::ValidPixels;
-use lavashell_draw::{PixelExtent, PixelRange, WorkingTargetId};
-use lavashell_enum_values::enum_with_values;
+use lavashell_draw::{PixelExtent, PixelRange};
+use recorder::ClearReach;
+pub use recorder::{
+    CopyOutside, DrawInputs, PassLoad, RenderedPass, SampledLayer, ScratchSlot, StepRecorder,
+    WorkingImages,
+};
 
 const VIEWS_THAT_ALTERNATE: usize = 2;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ClearReach {
-    Range,
-    RenderArea,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CopyOutside {
-    Keep,
-    Discard,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum PassLoad {
-    Keep,
-    ClearRenderArea(PassClear),
-    ClearRange(PassClear),
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct SampledLayer<View> {
-    pub view: View,
-    pub window: SampledWindow,
-}
-
-enum_with_values! {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum ScratchSlot {
-        First,
-        Second,
-    }
-
-    pub const ALL;
-}
-
-pub struct DrawInputs<'layer, View> {
-    pub window: Option<SampledWindow>,
-    pub layer: Option<&'layer View>,
-    pub destination: Option<View>,
-}
-
-pub struct RenderedPass<Draw> {
-    pub load: PassLoad,
-    pub draws: Vec<Draw>,
-    pub written: PixelRange,
-}
-
-pub struct WorkingImages<Image> {
-    pub targets: Vec<Image>,
-    pub fade_views: Vec<Image>,
-    pub destination_copy: Option<Image>,
-}
-
-pub trait StepRecorder {
-    type Sampling: Copy;
-    type Image: Copy;
-    type View;
-    type Draw;
-    type Error: From<GpuDrawError>;
-
-    fn view_of(&self, image: Self::Image) -> Self::View;
-
-    fn ready_to_sample(&mut self, view: &Self::View) -> Result<(), Self::Error>;
-
-    fn copy_range(
-        &mut self,
-        source: Self::Image,
-        destination: Self::Image,
-        range: &PixelRange,
-        outside: CopyOutside,
-    ) -> Result<(), Self::Error>;
-
-    fn scratch_view(&self, slot: ScratchSlot) -> Result<Self::View, Self::Error>;
-
-    fn blur_pass(
-        &mut self,
-        pass: &BlurPass,
-        source: &Self::View,
-        window: BlurSourceWindow,
-        slot: ScratchSlot,
-        job: &BlurJob,
-    ) -> Result<(), Self::Error>;
-
-    fn prepare(
-        &mut self,
-        run: &DrawRun<Self::Sampling>,
-        inputs: DrawInputs<'_, Self::View>,
-    ) -> Result<Self::Draw, Self::Error>;
-
-    fn render(
-        &mut self,
-        image: Self::Image,
-        pass: RenderedPass<Self::Draw>,
-    ) -> Result<(), Self::Error>;
-}
 
 pub struct StepWalker<Recorder: StepRecorder> {
     recorder: Recorder,
@@ -144,45 +54,6 @@ fn window(valid: Option<&PixelRange>) -> Result<SampledWindow, GpuDrawError> {
     })
 }
 
-impl ClearReach {
-    const fn of(target: usize) -> Self {
-        if target == WorkingTargetId::ROOT.slot() {
-            Self::Range
-        } else {
-            Self::RenderArea
-        }
-    }
-}
-
-impl PassLoad {
-    fn of(clear: Option<(PassClear, ClearReach)>, whole: &PixelRange) -> Self {
-        match clear {
-            Some((clear, reach)) if reach == ClearReach::RenderArea || clear.range == *whole => {
-                Self::ClearRenderArea(clear)
-            }
-            Some((clear, _)) if !covers_no_pixels(&clear.range) => Self::ClearRange(clear),
-            Some(_) | None => Self::Keep,
-        }
-    }
-
-    const fn cleared(&self) -> Option<&PixelRange> {
-        match self {
-            Self::Keep => None,
-            Self::ClearRenderArea(clear) | Self::ClearRange(clear) => Some(&clear.range),
-        }
-    }
-}
-
-impl ScratchSlot {
-    #[must_use]
-    pub const fn index(self) -> usize {
-        match self {
-            Self::First => 0,
-            Self::Second => 1,
-        }
-    }
-}
-
 impl<Recorder: StepRecorder> StepWalker<Recorder> {
     pub fn new(
         recorder: Recorder,
@@ -213,6 +84,7 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
                 fades,
                 blur,
                 run,
+                following,
                 ..
             } => {
                 let (seen, valid) = if fades.is_empty() {
@@ -225,7 +97,20 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
                 };
                 let seen = self.recorder.view_of(seen);
                 let layer = self.blur(seen, valid_bounds(valid.as_ref())?, blur)?;
-                self.draw_over(self.images.targets[*target], run, Some(&layer))
+                let image = self.images.targets[*target];
+                if run.reads.is_some() {
+                    self.draw_over(image, run, Some(&layer))?;
+                    return self.record_geometry_runs(
+                        *target,
+                        image,
+                        Pending::new(),
+                        None,
+                        following,
+                    );
+                }
+                let mut pending = Pending::new();
+                self.prepare_into(&mut pending, run, Some(&layer))?;
+                self.record_geometry_runs(*target, image, pending, None, following)
             }
             Step::Composite {
                 source,
@@ -292,7 +177,17 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
             }
             None => {}
         }
-        let mut pending = Pending::new();
+        self.record_geometry_runs(target, image, Pending::new(), clear, runs)
+    }
+
+    fn record_geometry_runs(
+        &mut self,
+        target: usize,
+        image: Recorder::Image,
+        mut pending: Pending<Recorder::Draw>,
+        mut clear: Option<(PassClear, ClearReach)>,
+        runs: &[GeometryRun<Recorder::Sampling>],
+    ) -> Result<(), Recorder::Error> {
         for run in runs {
             let (input, runs) = match run {
                 GeometryRun::Draw(run) if run.reads.is_none() => {

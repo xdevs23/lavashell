@@ -4,16 +4,21 @@ use super::outlines::ClipRegion;
 use super::{Packing, local_edges, premultiplied_in, range_edges};
 use crate::error::{CountedValue, GpuDrawError};
 use crate::frame_inputs::ExternalSamplingKey;
-use crate::steps::{BlurJob, DrawRun, FadeBelow, Shading, Step};
+use crate::steps::{BlurJob, DrawRun, FadeBelow, GeometryRun, Shading, Step};
 use crate::word_space::narrow_to_f32;
 use crate::workload::DrawnShading;
 use lavashell_draw::{
     BackdropBlurPass, BlendMode, BlurPyramidPlan, CompositePass, GroupLayer, OpenedGroup,
-    PixelRange, PixelRect, Placement, UnitInterval,
+    PixelRange, PixelRect, Placement, TimingLabel, UnitInterval,
 };
 use lavashell_draw_shaders::records::InstanceRecord;
 use lavashell_draw_shaders::shader_codes::{BrushKind, LayerTint, ShaderCode, ShapeKind};
 use lavashell_draw_shaders::{BlendRoute, Brushing, Coverage};
+
+pub(super) enum BackdropFold<Sampling> {
+    Folded,
+    Separate(Vec<GeometryRun<Sampling>>),
+}
 
 impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
     pub(super) fn backdrop(&mut self, backdrop: &BackdropBlurPass) -> Result<(), GpuDrawError> {
@@ -68,8 +73,48 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 mask: None,
                 image: None,
             },
+            following: Vec::new(),
         });
         Ok(())
+    }
+
+    pub(super) fn try_fold_into_backdrop(
+        &mut self,
+        target: usize,
+        timed: &[TimingLabel],
+        runs: Vec<GeometryRun<Sampling>>,
+    ) -> BackdropFold<Sampling> {
+        if runs.is_empty() || !self.last_step_matches_timing(timed) {
+            return BackdropFold::Separate(runs);
+        }
+        if let Some(Step::Backdrop {
+            target: backdrop_target,
+            run,
+            following,
+            ..
+        }) = self.data.steps.last_mut()
+            && *backdrop_target == target
+            && run.reads.is_none()
+            && following.is_empty()
+        {
+            *following = runs;
+            return BackdropFold::Folded;
+        }
+        BackdropFold::Separate(runs)
+    }
+
+    fn last_step_matches_timing(&self, timed: &[TimingLabel]) -> bool {
+        let end = self.data.steps.len();
+        let mut matched = 0_usize;
+        for span in &self.data.timed_spans {
+            if span.steps.end == end {
+                if !timed.contains(&span.label) {
+                    return false;
+                }
+                matched += 1;
+            }
+        }
+        matched == timed.len()
     }
 
     pub(super) fn composite(&mut self, composite: &CompositePass) -> Result<(), GpuDrawError> {

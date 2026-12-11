@@ -179,3 +179,80 @@ fn exact_rounded_clip_containment_matches_reference() -> Result<(), VulkanTestFa
         })
     })
 }
+
+#[test]
+fn promoted_clipped_sharp_rects_bands_and_split_folded_blurs_match_reference()
+-> Result<(), VulkanTestFailure> {
+    use lavashell_draw::{BackdropBlur, BlurEdgeMode};
+
+    let card = rounded([10.0, 10.0, 96.0, 62.0], 14.0)?;
+    let card_sharp = RoundedRect::sharp(rect(10.0, 10.0, 96.0, 62.0)?);
+    let oversized_clip = rounded([108.0, 10.0, 184.0, 62.0], 16.0)?;
+    let oversized_sharp = RoundedRect::sharp(rect(96.0, 2.0, 196.0, 74.0)?);
+    let frac_rect = rect(10.5, 72.25, 96.5, 118.75)?;
+    let frac_clip = RoundedRect::new(frac_rect, CornerRadii::uniform(12.0)?);
+    let frac_sharp = RoundedRect::sharp(frac_rect);
+    let band_clip = rounded([108.0, 72.0, 184.0, 118.0], 14.0)?;
+    let band_outer = rounded([106.0, 70.0, 186.0, 120.0], 16.0)?;
+    let band_inner = rounded([110.0, 74.0, 182.0, 116.0], 12.0)?;
+    let grad = gradient(192.0)?;
+
+    let mut clip_session = FrameSession::default();
+    let clip_scene = record(&mut clip_session, PixelExtent::new(196, 128)?, |draft| {
+        draft.draw(|leaf| {
+            leaf.clipped(card, |inside| {
+                inside.fill_rounded_rect(card_sharp, solid(70, 150, 230, 240));
+            });
+            leaf.clipped(oversized_clip, |inside| {
+                inside.fill_rounded_rect(oversized_sharp, grad);
+            });
+            leaf.clipped(frac_clip, |inside| {
+                inside.fill_rounded_rect(frac_sharp, solid(230, 140, 80, 220));
+            });
+            leaf.clipped(band_clip, |inside| {
+                inside.fill_band(band_outer, band_inner, solid(240, 230, 120, 235));
+            });
+        });
+    });
+    parity_with_reference(clip_scene)?
+        .assert_within_bounds("promoted clipped sharp rects and bands");
+
+    let bg = RoundedRect::sharp(rect(0.0, 0.0, 160.0, 256.0)?);
+    let stripe = RoundedRect::sharp(rect(0.0, 0.0, 80.0, 256.0)?);
+    let top_header = rounded([8.0, 8.0, 152.0, 64.0], 12.0)?;
+    let header_foreground = rounded([20.0, 20.0, 76.0, 48.0], 8.0)?;
+    let dock_shadow = RoundedShadow {
+        caster: rounded([12.0, 196.0, 148.0, 246.0], 14.0)?,
+        sigma: PositiveScalar::new(10.0)?,
+        color: WorkingColor::from_srgb_u8(0, 0, 0, 170),
+        interior: ShadowInterior::Cut,
+    };
+    let bottom_dock = rounded([12.0, 196.0, 148.0, 246.0], 14.0)?;
+    let dock_foreground = rounded([28.0, 208.0, 72.0, 234.0], 6.0)?;
+    let sigma = PositiveScalar::new(6.0)?;
+
+    let mut blur_session = FrameSession::default();
+    let blur_scene = record(&mut blur_session, PixelExtent::new(160, 256)?, |draft| {
+        draft.draw(|leaf| {
+            leaf.fill_rounded_rect(bg, solid(35, 55, 90, 255));
+            leaf.fill_rounded_rect(stripe, solid(190, 80, 60, 255));
+            leaf.backdrop_blur(BackdropBlur {
+                region: top_header,
+                sigma,
+                edge_mode: BlurEdgeMode::Clamp,
+                tint: Some(WorkingColor::from_srgb_u8(255, 255, 255, 45)),
+            });
+            leaf.fill_rounded_rect(header_foreground, solid(240, 235, 210, 230));
+            leaf.rounded_shadow(dock_shadow);
+            leaf.backdrop_blur(BackdropBlur {
+                region: bottom_dock,
+                sigma,
+                edge_mode: BlurEdgeMode::Clamp,
+                tint: Some(WorkingColor::from_srgb_u8(20, 30, 50, 70)),
+            });
+            leaf.fill_rounded_rect(dock_foreground, solid(250, 200, 80, 240));
+        });
+    });
+    parity_with_reference(blur_scene)?.assert_within_bounds("split and folded dual backdrop blurs");
+    Ok(())
+}

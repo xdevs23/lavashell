@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod clipped;
 mod split;
 
 use super::Packing;
@@ -305,7 +306,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         domain: AxisPieceDomain<'_>,
     ) -> Result<AxisPackOutcome<Sampling>, GpuDrawError> {
         if domain.clip.needs != PieceNeeds::default() {
-            return Ok(AxisPackOutcome::Ineligible);
+            return self.try_clipped_axis_shape_pieces(op, domain);
         }
         match op.shape() {
             PrimitiveShape::RoundedRect(shape_id) => {
@@ -365,7 +366,8 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         else {
             return Ok(AxisPackOutcome::Packed(Vec::new()));
         };
-        let template = self.instance_template(op, domain.clip)?;
+        let clip = domain.clip.without_redundant_box_clip(record.bounds);
+        let template = self.instance_template(op, clip)?;
         let mut records = Vec::with_capacity(split.interior.len() + split.rim.len());
         if !split.interior.is_empty() {
             let rect_shape = rect_shape_words_for(packed.at, record.bounds, &split.interior)?;
@@ -438,11 +440,12 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let inner_at = self
             .store_axis_rrect(inner_id, inner_record, inner_sharp)?
             .at;
+        let clip = domain.clip.without_redundant_box_clip(outer_record.bounds);
         let pieces = self.pack_axis_piece(
             op,
             [ShapeKind::AxisBand.code(), outer_at, inner_at, 0],
             covered_hole(&inner),
-            domain,
+            AxisPieceDomain { clip, ..domain },
             AxisPlacementDependence::RequiresBoxPlacementClip(region),
         )?;
         Ok(AxisPackOutcome::Packed(pieces))

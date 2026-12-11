@@ -80,3 +80,111 @@ fn integer_and_split_interior_rects_set_the_full_pixel_shape_flag() -> Result<()
     assert_eq!(clipped.runs[0].1[0].shape[2], 1);
     Ok(())
 }
+
+#[test]
+fn geometry_after_backdrop_folds_into_backdrop_step_only_when_timing_labels_match()
+-> Result<(), GpuDrawError> {
+    use crate::packing::test_support::{NoExternalImages, SurfacePacker};
+    use crate::steps::GeometryRun;
+    use lavashell_draw::{BackdropBlur, BlurEdgeMode, PixelRange, TimingLabel};
+
+    let extent = PixelExtent::new(400, 1000)?;
+    let background = RoundedRect::sharp(PixelRect::from_edges(0.0, 0.0, 400.0, 1000.0)?);
+    let top_header = RoundedRect::sharp(PixelRect::from_edges(0.0, 0.0, 400.0, 120.0)?);
+    let header_foreground = RoundedRect::sharp(PixelRect::from_edges(20.0, 20.0, 120.0, 80.0)?);
+    let dock_shadow = RoundedShadow {
+        caster: RoundedRect::sharp(PixelRect::from_edges(20.0, 860.0, 380.0, 980.0)?),
+        sigma: PositiveScalar::new(8.0)?,
+        color: WorkingColor::from_srgb_u8(0, 0, 0, 140),
+        interior: ShadowInterior::Cut,
+    };
+    let bottom_dock = RoundedRect::sharp(PixelRect::from_edges(20.0, 860.0, 380.0, 980.0)?);
+    let dock_foreground = RoundedRect::sharp(PixelRect::from_edges(60.0, 880.0, 140.0, 940.0)?);
+    let sigma = PositiveScalar::new(6.0)?;
+    let paint = Paint::solid(WorkingColor::from_srgb_u8(200, 210, 230, 255));
+
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(extent);
+    draft.draw(|leaf| {
+        leaf.fill_rounded_rect(background, paint.clone());
+        leaf.backdrop_blur(BackdropBlur {
+            region: top_header,
+            sigma,
+            edge_mode: BlurEdgeMode::Clamp,
+            tint: None,
+        });
+        leaf.fill_rounded_rect(header_foreground, paint.clone());
+        leaf.rounded_shadow(dock_shadow);
+        leaf.backdrop_blur(BackdropBlur {
+            region: bottom_dock,
+            sigma,
+            edge_mode: BlurEdgeMode::Clamp,
+            tint: None,
+        });
+        leaf.fill_rounded_rect(dock_foreground, paint.clone());
+    });
+    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+    let mut packer = SurfacePacker::new(1000)?;
+    packer.pack_plan(
+        &plan,
+        &NoExternalImages,
+        OutputColorSpace::SrgbRgba8.headroom(),
+        true,
+    )?;
+    assert_eq!(packer.frame.steps.len(), 3);
+    assert!(matches!(packer.frame.steps[0], Step::Geometry { .. }));
+    assert!(matches!(
+        &packer.frame.steps[1],
+        Step::Backdrop { following, .. } if following.is_empty()
+    ));
+    assert!(matches!(
+        &packer.frame.steps[2],
+        Step::Backdrop { following, .. } if !following.is_empty()
+    ));
+
+    let mut timed_session = FrameSession::default();
+    let mut timed_draft = timed_session.begin(extent);
+    let blur_label = TimingLabel::numbered(1);
+    let foreground_label = TimingLabel::numbered(2);
+    timed_draft.draw(|leaf| {
+        leaf.fill_rounded_rect(background, paint.clone());
+        leaf.timed(blur_label, |timed| {
+            timed.backdrop_blur(BackdropBlur {
+                region: top_header,
+                sigma,
+                edge_mode: BlurEdgeMode::Clamp,
+                tint: None,
+            });
+        });
+        leaf.timed(foreground_label, |timed| {
+            timed.fill_rounded_rect(header_foreground, paint);
+        });
+    });
+    let timed_plan = FramePlanner::default().plan(timed_draft.finish_borrowed())?;
+    let mut timed_packer = SurfacePacker::new(1000)?;
+    timed_packer.pack_plan(
+        &timed_plan,
+        &NoExternalImages,
+        OutputColorSpace::SrgbRgba8.headroom(),
+        true,
+    )?;
+    assert_eq!(timed_packer.frame.steps.len(), 3);
+    assert!(matches!(
+        &timed_packer.frame.steps[1],
+        Step::Backdrop { following, .. } if following.is_empty()
+    ));
+    assert!(matches!(
+        &timed_packer.frame.steps[2],
+        Step::Geometry { runs, .. }
+            if matches!(
+                runs.as_slice(),
+                [GeometryRun::Draw(draw)]
+                    if draw.scissor
+                        == PixelRange {
+                            columns: 20..120,
+                            rows: 20..80,
+                        }
+            )
+    ));
+    Ok(())
+}

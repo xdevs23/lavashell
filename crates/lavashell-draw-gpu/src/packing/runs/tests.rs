@@ -132,12 +132,20 @@ fn planned(
     pieces: &mut PassPieces<StandInSampling>,
     extent: PixelExtent,
 ) -> Result<PlannedPass, RunTestFailure> {
+    planned_in(pieces, extent, &extent.pixel_range())
+}
+
+fn planned_in(
+    pieces: &mut PassPieces<StandInSampling>,
+    extent: PixelExtent,
+    scissor: &PixelRange,
+) -> Result<PlannedPass, RunTestFailure> {
     let partition = Partition::full();
     let mut routing = PieceRouting {
         partition: &partition,
         workload: None,
     };
-    planned_by(pieces, extent, &mut routing)
+    planned_by_in(pieces, extent, scissor, &mut routing)
 }
 
 fn planned_by(
@@ -145,10 +153,18 @@ fn planned_by(
     extent: PixelExtent,
     routing: &mut PieceRouting<'_>,
 ) -> Result<PlannedPass, RunTestFailure> {
+    planned_by_in(pieces, extent, &extent.pixel_range(), routing)
+}
+
+fn planned_by_in(
+    pieces: &mut PassPieces<StandInSampling>,
+    extent: PixelExtent,
+    scissor: &PixelRange,
+    routing: &mut PieceRouting<'_>,
+) -> Result<PlannedPass, RunTestFailure> {
     let mut order = Vec::new();
-    let scissor = extent.pixel_range();
     let dual_source = DualSource::Supported;
-    let runs = pieces.plan_runs(extent, &scissor, dual_source, routing, |pieces| {
+    let runs = pieces.plan_runs(extent, scissor, dual_source, routing, |pieces| {
         let count = |order: &Vec<u32>| {
             u32::try_from(order.len()).map_err(GpuDrawError::range(CountedValue::InstanceCount))
         };
@@ -481,12 +497,12 @@ fn a_piece_that_reads_its_destination_and_draws_no_pixel_joins_the_run_before_it
 }
 
 #[test]
-fn a_run_of_pieces_that_read_their_destination_and_draw_no_pixel_copies_nothing()
+fn a_run_of_pieces_that_read_their_destination_and_draw_no_pixel_is_omitted()
 -> Result<(), RunTestFailure> {
     let mut pass = PassPieces::default();
     let batch = pass.start_batch(BlendMode::Multiply, Some(pass_extent()?.pixel_range()));
     pass.add(batch, glyph_drawing_no_pixel(0, 0));
-    assert_eq!(reads(&mut pass)?, [None]);
+    assert_eq!(reads(&mut pass)?, []);
     Ok(())
 }
 
@@ -611,3 +627,4 @@ fn no_piece_joins_a_run_across_a_closed_run() -> Result<(), RunTestFailure> {
 }
 
 mod coverage_program_pieces;
+mod tight_scissors;

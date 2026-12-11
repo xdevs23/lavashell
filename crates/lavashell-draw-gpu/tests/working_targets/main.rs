@@ -82,6 +82,7 @@ fn blurring_columns_and_rows(columns: u32, rows: u32) -> TestStep {
             kernel_at: 0,
         },
         run: blended(),
+        following: Vec::new(),
     }
 }
 

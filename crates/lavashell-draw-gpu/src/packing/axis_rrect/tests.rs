@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod clipped;
 mod retained_leaves;
 mod split;
 

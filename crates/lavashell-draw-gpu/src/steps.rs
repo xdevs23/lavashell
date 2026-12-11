@@ -115,6 +115,7 @@ pub enum Step<Sampling> {
         fades: Vec<FadeBelow<Sampling>>,
         blur: BlurJob,
         run: DrawRun<Sampling>,
+        following: Vec<GeometryRun<Sampling>>,
     },
     Composite {
         source: usize,
@@ -158,6 +159,13 @@ fn fade_mixes_mut<Sampling>(
     fades: &mut [FadeBelow<Sampling>],
 ) -> impl Iterator<Item = &mut DrawRun<Sampling>> {
     fades.iter_mut().map(|fade| &mut fade.mix)
+}
+
+fn program_blurs<Sampling>(runs: &[GeometryRun<Sampling>]) -> impl Iterator<Item = &BlurJob> {
+    runs.iter().filter_map(|run| match run {
+        GeometryRun::Program { sight, .. } => sight.blur.as_ref().map(|blur| &blur.job),
+        GeometryRun::Draw(_) => None,
+    })
 }
 
 impl<Sampling> ProgramSight<Sampling> {
@@ -231,7 +239,15 @@ impl<Sampling> Step<Sampling> {
     pub fn runs(&self) -> Vec<&DrawRun<Sampling>> {
         match self {
             Self::Geometry { runs, .. } => runs.iter().flat_map(GeometryRun::runs).collect(),
-            Self::Backdrop { fades, run, .. } => fade_mixes(fades).chain([run]).collect(),
+            Self::Backdrop {
+                fades,
+                run,
+                following,
+                ..
+            } => fade_mixes(fades)
+                .chain([run])
+                .chain(following.iter().flat_map(GeometryRun::runs))
+                .collect(),
             Self::Composite { filter, run, .. } => filter.iter().chain([run]).collect(),
         }
     }
@@ -241,7 +257,15 @@ impl<Sampling> Step<Sampling> {
             Self::Geometry { runs, .. } => {
                 runs.iter_mut().flat_map(GeometryRun::runs_mut).collect()
             }
-            Self::Backdrop { fades, run, .. } => fade_mixes_mut(fades).chain([run]).collect(),
+            Self::Backdrop {
+                fades,
+                run,
+                following,
+                ..
+            } => fade_mixes_mut(fades)
+                .chain([run])
+                .chain(following.iter_mut().flat_map(GeometryRun::runs_mut))
+                .collect(),
             Self::Composite { filter, run, .. } => filter.iter_mut().chain([run]).collect(),
         }
     }
@@ -252,13 +276,12 @@ impl<Sampling> Step<Sampling> {
 
     pub fn blurs(&self) -> Vec<&BlurJob> {
         match self {
-            Self::Geometry { runs, .. } => (runs.iter())
-                .filter_map(|run| match run {
-                    GeometryRun::Program { sight, .. } => sight.blur.as_ref().map(|blur| &blur.job),
-                    GeometryRun::Draw(_) => None,
-                })
+            Self::Geometry { runs, .. } => program_blurs(runs).collect(),
+            Self::Backdrop {
+                blur, following, ..
+            } => std::iter::once(blur)
+                .chain(program_blurs(following))
                 .collect(),
-            Self::Backdrop { blur, .. } => vec![blur],
             Self::Composite { blur, .. } => blur.iter().collect(),
         }
     }
@@ -269,7 +292,13 @@ impl<Sampling> Step<Sampling> {
                 .map(GeometryRun::views_through_fades)
                 .max()
                 .unwrap_or(0),
-            Self::Backdrop { fades, .. } => fades.len(),
+            Self::Backdrop {
+                fades, following, ..
+            } => (following.iter())
+                .map(GeometryRun::views_through_fades)
+                .max()
+                .unwrap_or(0)
+                .max(fades.len()),
             Self::Composite { filter, .. } => usize::from(filter.is_some()),
         }
     }
@@ -280,7 +309,12 @@ impl<Sampling> Step<Sampling> {
                 let programs = runs.iter().map(GeometryRun::views_through_fades);
                 start.as_ref().map_or(0, PassStart::copies) + programs.sum::<usize>()
             }
-            Self::Backdrop { fades, .. } => fades.len(),
+            Self::Backdrop {
+                fades, following, ..
+            } => {
+                let programs = following.iter().map(GeometryRun::views_through_fades);
+                fades.len() + programs.sum::<usize>()
+            }
             Self::Composite { filter, .. } => usize::from(filter.is_some()),
         };
         let destination_copies = (self.runs().into_iter())

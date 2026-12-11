@@ -172,14 +172,31 @@ fn runs_mut_visits_and_updates_every_run_across_geometry_backdrop_and_composite_
             }],
             blur: job(1),
             run: draw_run(rects, 5),
+            following: vec![
+                GeometryRun::Draw(draw_run(rects, 6)),
+                GeometryRun::Program {
+                    sight: ProgramSight {
+                        fades: vec![FadeBelow {
+                            below: 0,
+                            mix: draw_run(rects, 7),
+                        }],
+                        read: range.clone(),
+                        blur: Some(SightBlur {
+                            job: job(1),
+                            blurred_over: draw_run(rects, 8),
+                        }),
+                    },
+                    runs: vec![draw_run(external, 9)],
+                },
+            ],
         },
         Step::Composite {
             source: 1,
             destination: 0,
             bounds: range,
-            filter: Some(draw_run(rects, 6)),
+            filter: Some(draw_run(rects, 10)),
             blur: None,
-            run: draw_run(rects, 7),
+            run: draw_run(rects, 11),
         },
     ];
 
@@ -188,7 +205,7 @@ fn runs_mut_visits_and_updates_every_run_across_geometry_backdrop_and_composite_
         .flat_map(Step::runs)
         .map(|run| run.instances.start)
         .collect();
-    assert_eq!(expected_order, vec![0, 1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(expected_order, vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
 
     let mut visited_order = Vec::new();
     for step in &mut steps {
@@ -208,6 +225,8 @@ fn runs_mut_visits_and_updates_every_run_across_geometry_backdrop_and_composite_
         .collect();
     assert_eq!(
         updated,
-        vec![full, full, full, external, full, full, full, full]
+        vec![
+            full, full, full, external, full, full, full, full, full, external, full, full
+        ]
     );
 }

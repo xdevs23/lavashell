@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{
+    HoistedBackdrop, MovingFootprint, OpFootprint, PassRelation, compatible_geometry_header,
+    footprint_relation_to_pass, op_footprint, ops_conflict, pass_relation,
+};
+use crate::DrawError;
+use crate::geometry::PixelRect;
+use crate::planner::{ExecutionPlan, OpenedGroup, PassKind, PlannedBatch};
+use crate::primitive::PrimitiveOp;
+use std::ops::Range;
+
+#[derive(Clone, Copy)]
+pub(super) struct SplitPair {
+    pub(super) earlier_pass: usize,
+    pub(super) blocking_pass: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SplitTarget {
+    pub(super) pair: SplitPair,
+    pub(super) insert_slot: usize,
+}
+
+pub(super) enum SplitOutcome {
+    NotSplit,
+    BlockingPassKept,
+    BlockingPassRemoved,
+}
+
+struct SplitSelection {
+    batches: Range<usize>,
+    ops: Range<usize>,
+    scissor: PixelRect,
+    is_early: Vec<bool>,
+    leaves_in_range: Vec<usize>,
+}
+
+fn build_batches(
+    ops: &[PrimitiveOp],
+    first_op: usize,
+    scissor: PixelRect,
+) -> Option<Vec<PlannedBatch>> {
+    let mut batches: Vec<PlannedBatch> = Vec::new();
+    for (offset, op) in ops.iter().enumerate() {
+        let bounds = op.visible_bounds()?.intersect(scissor)?;
+        let blend = op.blend();
+        let end = first_op + offset + 1;
+        match batches.last_mut() {
+            Some(last)
+                if last.blend == blend
+                    && (blend.coverage_folds_into_source()
+                        || !last.bounds.shares_a_pixel_with(bounds)) =>
+            {
+                last.bounds = last.bounds.union(bounds);
+                last.ops.end = end;
+            }
+            _ => batches.push(PlannedBatch {
+                blend,
+                bounds,
+                ops: end - 1..end,
+            }),
+        }
+    }
+    Some(batches)
+}
+
+pub(super) fn find_split_target(
+    plan: &ExecutionPlan,
+    first_pass: usize,
+    blocking_pass: usize,
+    hoisted: &HoistedBackdrop<'_>,
+    enclosing: &[OpenedGroup],
+) -> Result<Option<SplitTarget>, DrawError> {
+    let PassKind::Geometry(blocking) = &plan.passes[blocking_pass] else {
+        return Ok(None);
+    };
+    if blocking.target != hoisted.target
+        || blocking.start.is_some()
+        || blocking.timed != hoisted.timed
+        || blocking.enclosing != enclosing
+        || blocking.batches.is_empty()
+    {
+        return Ok(None);
+    }
+    let mut anchor_slot = None;
+    for earlier_pass in (first_pass..blocking_pass).rev() {
+        let pass = &plan.passes[earlier_pass];
+        if let PassKind::BackdropBlur(anchor) = pass
+            && anchor.target == hoisted.target
+            && anchor.timed == hoisted.timed
+            && anchor.enclosing == enclosing
+        {
+            anchor_slot = Some(earlier_pass + 1);
+        }
+        if let PassKind::Geometry(earlier) = pass
+            && compatible_geometry_header(earlier, blocking)
+            && earlier.batches.end == blocking.batches.start
+        {
+            return Ok(anchor_slot.map(|insert_slot| SplitTarget {
+                pair: SplitPair {
+                    earlier_pass,
+                    blocking_pass,
+                },
+                insert_slot,
+            }));
+        }
+        if pass_relation(plan, pass, hoisted)? == PassRelation::Dependent {
+            return Ok(None);
+        }
+    }
+    Ok(None)
+}
+
+fn select_early_ops(
+    plan: &ExecutionPlan,
+    pair: SplitPair,
+    hoisted: &HoistedBackdrop<'_>,
+) -> Result<Option<SplitSelection>, DrawError> {
+    let PassKind::Geometry(blocking) = &plan.passes[pair.blocking_pass] else {
+        return Ok(None);
+    };
+    let (first_batch, end_batch) = (blocking.batches.start, blocking.batches.end);
+    if first_batch >= end_batch {
+        return Ok(None);
+    }
+    let contiguous = plan.batches[first_batch..end_batch]
+        .windows(2)
+        .all(|pair| pair[0].ops.end == pair[1].ops.start);
+    let first_op = plan.batches[first_batch].ops.start;
+    let end_op = plan.batches[end_batch - 1].ops.end;
+    if !contiguous || first_op >= end_op {
+        return Ok(None);
+    }
+    let scissor = blocking.scissor;
+    let extent = plan.extent;
+    let op_count = end_op - first_op;
+    let mut footprints = Vec::with_capacity(op_count);
+    let mut is_early = vec![false; op_count];
+    for (op_offset, op) in plan.ops[first_op..end_op].iter().enumerate() {
+        let footprint = op_footprint(op, scissor, extent)?;
+        if footprint
+            .read
+            .is_some_and(|read| read.overlaps(hoisted.written))
+        {
+            return Ok(None);
+        }
+        if footprint
+            .write
+            .is_some_and(|written| written.overlaps(hoisted.read))
+        {
+            is_early[op_offset] = true;
+        }
+        footprints.push(footprint);
+    }
+    if !is_early.iter().any(|&early| early) {
+        return Ok(None);
+    }
+    let mut leaves_in_range = Vec::new();
+    for (leaf_index, leaf) in plan.leaves.iter().enumerate() {
+        let overlaps = leaf.ops.start < end_op && first_op < leaf.ops.end;
+        if overlaps {
+            if leaf.ops.start < first_op || leaf.ops.end > end_op {
+                return Ok(None);
+            }
+            leaves_in_range.push(leaf_index);
+        }
+    }
+    close_early_dependencies(plan, first_op, &footprints, &leaves_in_range, &mut is_early);
+    for (op_offset, &early) in is_early.iter().enumerate() {
+        if !early {
+            continue;
+        }
+        let moving = MovingFootprint {
+            target: blocking.target,
+            timed: &blocking.timed,
+            footprint: footprints[op_offset],
+        };
+        for pass in &plan.passes[pair.earlier_pass + 1..pair.blocking_pass] {
+            if footprint_relation_to_pass(plan, pass, &moving)? == PassRelation::Dependent {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(SplitSelection {
+        batches: first_batch..end_batch,
+        ops: first_op..end_op,
+        scissor,
+        is_early,
+        leaves_in_range,
+    }))
+}
+
+fn close_early_dependencies(
+    plan: &ExecutionPlan,
+    first_op: usize,
+    footprints: &[OpFootprint],
+    leaves_in_range: &[usize],
+    is_early: &mut [bool],
+) {
+    let mut leaf_of_op = vec![None; footprints.len()];
+    for &leaf_index in leaves_in_range {
+        let leaf_ops = plan.leaves[leaf_index].ops.clone();
+        let leaf_offsets = (leaf_ops.start - first_op)..(leaf_ops.end - first_op);
+        leaf_of_op[leaf_offsets].fill(Some(leaf_index));
+    }
+    let mut pending: Vec<usize> = (0..footprints.len())
+        .filter(|&op_offset| is_early[op_offset])
+        .collect();
+    let mark = |op_offset: usize, is_early: &mut [bool], pending: &mut Vec<usize>| {
+        if !is_early[op_offset] {
+            is_early[op_offset] = true;
+            pending.push(op_offset);
+        }
+    };
+    while let Some(later) = pending.pop() {
+        if let Some(leaf_index) = leaf_of_op[later] {
+            let leaf_ops = plan.leaves[leaf_index].ops.clone();
+            for sibling in (leaf_ops.start - first_op)..(leaf_ops.end - first_op) {
+                mark(sibling, is_early, &mut pending);
+            }
+        }
+        for earlier in 0..later {
+            if !is_early[earlier] && ops_conflict(footprints[earlier], footprints[later]) {
+                mark(earlier, is_early, &mut pending);
+            }
+        }
+    }
+}
+
+fn apply_geometry_split(
+    plan: &mut ExecutionPlan,
+    pair: SplitPair,
+    selection: &SplitSelection,
+) -> SplitOutcome {
+    let (first_batch, end_batch) = (selection.batches.start, selection.batches.end);
+    let (first_op, end_op) = (selection.ops.start, selection.ops.end);
+    let op_count = end_op - first_op;
+    let early_count = selection.is_early.iter().filter(|&&early| early).count();
+    let mut early_ops = Vec::with_capacity(early_count);
+    let mut late_ops = Vec::with_capacity(op_count - early_count);
+    let mut old_to_new = vec![0; op_count];
+    for (op_offset, op) in plan.ops[first_op..end_op].iter().enumerate() {
+        if selection.is_early[op_offset] {
+            old_to_new[op_offset] = first_op + early_ops.len();
+            early_ops.push(op.clone());
+        } else {
+            old_to_new[op_offset] = first_op + early_count + late_ops.len();
+            late_ops.push(op.clone());
+        }
+    }
+    let (Some(early_batches), Some(late_batches)) = (
+        build_batches(&early_ops, first_op, selection.scissor),
+        build_batches(&late_ops, first_op + early_count, selection.scissor),
+    ) else {
+        return SplitOutcome::NotSplit;
+    };
+    let early_batch_count = early_batches.len();
+    let late_batch_count = late_batches.len();
+    for (slot, op) in plan.ops[first_op..end_op]
+        .iter_mut()
+        .zip(early_ops.into_iter().chain(late_ops))
+    {
+        *slot = op;
+    }
+    for &leaf_index in &selection.leaves_in_range {
+        let leaf = &mut plan.leaves[leaf_index];
+        let leaf_len = leaf.ops.len();
+        let new_start = old_to_new[leaf.ops.start - first_op];
+        leaf.ops = new_start..new_start + leaf_len;
+    }
+    if !selection.leaves_in_range.is_empty() {
+        plan.leaves.sort_by_key(|leaf| leaf.ops.start);
+    }
+    let old_batch_count = end_batch - first_batch;
+    let new_batch_count = early_batch_count + late_batch_count;
+    drop(plan.batches.splice(
+        first_batch..end_batch,
+        early_batches.into_iter().chain(late_batches),
+    ));
+    if let PassKind::Geometry(earlier) = &mut plan.passes[pair.earlier_pass] {
+        earlier.batches.end = first_batch + early_batch_count;
+    }
+    if let PassKind::Geometry(blocking) = &mut plan.passes[pair.blocking_pass] {
+        blocking.batches = (first_batch + early_batch_count)..(first_batch + new_batch_count);
+    }
+    for (pass_index, pass) in plan.passes.iter_mut().enumerate() {
+        if pass_index == pair.earlier_pass || pass_index == pair.blocking_pass {
+            continue;
+        }
+        if let PassKind::Geometry(geometry) = pass
+            && geometry.batches.start >= end_batch
+        {
+            geometry.batches = (geometry.batches.start - old_batch_count + new_batch_count)
+                ..(geometry.batches.end - old_batch_count + new_batch_count);
+        }
+    }
+    if late_batch_count == 0 {
+        drop(plan.passes.remove(pair.blocking_pass));
+        SplitOutcome::BlockingPassRemoved
+    } else {
+        SplitOutcome::BlockingPassKept
+    }
+}
+
+pub(super) fn try_split_geometry_pass(
+    plan: &mut ExecutionPlan,
+    pair: SplitPair,
+    hoisted: &HoistedBackdrop<'_>,
+) -> Result<SplitOutcome, DrawError> {
+    let Some(selection) = select_early_ops(plan, pair, hoisted)? else {
+        return Ok(SplitOutcome::NotSplit);
+    };
+    Ok(apply_geometry_split(plan, pair, &selection))
+}

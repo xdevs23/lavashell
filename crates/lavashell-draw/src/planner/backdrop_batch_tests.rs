@@ -89,12 +89,12 @@ fn disjoint_header_and_dock_backdrop_blurs_hoist_into_two_root_geometry_passes()
 }
 
 #[test]
-fn geometry_overlapping_later_backdrop_reach_prevents_hoisting() -> Result<(), DrawError> {
+fn geometry_overlapping_both_backdrops_prevents_hoisting() -> Result<(), DrawError> {
     let mut session = FrameSession::default();
     let mut draft = session.begin(PixelExtent::new(1440, 3120)?);
     let background = rect(0.0, 0.0, 1440.0, 3120.0)?;
     let top_header = rect(0.0, 0.0, 1440.0, 413.0)?;
-    let near_dock_card = rect(40.0, 2600.0, 1400.0, 2705.0)?;
+    let bridging_card = rect(40.0, 380.0, 1400.0, 2705.0)?;
     let bottom_dock = rect(0.0, 2714.0, 1440.0, 3078.0)?;
     let dock_icon = rect(120.0, 2760.0, 240.0, 2880.0)?;
     let sigma = PositiveScalar::new(18.0)?;
@@ -106,7 +106,7 @@ fn geometry_overlapping_later_backdrop_reach_prevents_hoisting() -> Result<(), D
             edge_mode: BlurEdgeMode::Clamp,
             tint: None,
         });
-        leaf.fill_rounded_rect(near_dock_card, solid(200, 90, 60, 255));
+        leaf.fill_rounded_rect(bridging_card, solid(200, 90, 60, 255));
         leaf.backdrop_blur(BackdropBlur {
             region: bottom_dock,
             sigma,
@@ -400,7 +400,7 @@ fn overlapping_backdrop_blurs_on_same_target_preserve_order_and_block_crossing()
     let mut draft = session.begin(PixelExtent::new(400, 800)?);
     let background = rect(0.0, 0.0, 400.0, 800.0)?;
     let first = rect(0.0, 0.0, 400.0, 100.0)?;
-    let middle_card = rect(40.0, 300.0, 360.0, 420.0)?;
+    let middle_card = rect(40.0, 80.0, 360.0, 420.0)?;
     let second = rect(0.0, 360.0, 400.0, 520.0)?;
     let third = rect(0.0, 480.0, 400.0, 640.0)?;
     let dock_icon = rect(40.0, 500.0, 120.0, 580.0)?;
@@ -445,3 +445,5 @@ fn overlapping_backdrop_blurs_on_same_target_preserve_order_and_block_crossing()
     assert_eq!(blur_tops, [0.0, 360.0, 480.0]);
     Ok(())
 }
+
+mod split;

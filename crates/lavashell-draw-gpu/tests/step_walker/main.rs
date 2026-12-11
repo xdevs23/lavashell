@@ -229,6 +229,7 @@ fn blurred(read: PixelRange) -> TestStep {
             kernel_at: 0,
         },
         run: numbered(7..8, blended()),
+        following: Vec::new(),
     }
 }
 
@@ -705,6 +706,7 @@ fn a_multilevel_blur_folds_its_final_upsample_into_the_sampled_layer_window()
             kernel_at: 0,
         },
         run: numbered(7..8, blended()),
+        following: Vec::new(),
     };
     let events = walk(
         working_images(1, 0),
@@ -843,3 +845,5 @@ fn a_program_sight_blur_uses_half_scale_for_blurred_over_and_direct_one_to_one_f
     }));
     Ok(())
 }
+
+mod backdrop_folding;

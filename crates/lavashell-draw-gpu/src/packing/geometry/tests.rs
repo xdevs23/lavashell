@@ -9,13 +9,15 @@ use crate::packing::{FrameData, FrameShading, PathTileCache, PieceRouting, Surfa
 use crate::staged_bytes::{MaskStaging, TexelStaging};
 use crate::steps::RootStart;
 use lavashell_draw::{
-    AtlasFormat, Clip, ClipOutline, ClipShape, ClipSide, CornerRadii, CornerRadius, DrawError,
-    ExternalImageId, FramePlanner, FrameSession, FramesInFlight, GlyphAtlas, GlyphAtlasHost,
-    GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, InterpolationSpace,
-    LinearRec2020, LoweringScope, OutputColorSpace, PathCache, PixelExtent, PositiveScalar,
-    PrimitiveCommand, ProgramId, RetainedLeaf, RoundedRect, RoundedRectShape, RoundedShadow,
-    ShadowInterior, ShapeArena, VectorPoint, WorkingColor,
+    AffineTransform, AtlasFormat, Clip, ClipOutline, ClipShape, ClipSide, CornerRadii,
+    CornerRadius, DrawError, ExternalImageId, FramePlanner, FrameSession, FramesInFlight,
+    GlyphAtlas, GlyphAtlasHost, GradientExtend, GradientKind, GradientSpec, GradientStop,
+    GradientStops, InterpolationSpace, LinearRec2020, LoweringScope, OutputColorSpace, Paint,
+    PathCache, PixelExtent, PositiveScalar, PrimitiveCommand, ProgramId, RetainedLeaf, RoundedRect,
+    RoundedRectShape, RoundedShadow, ShadowInterior, ShapeArena, UnitInterval, VectorPoint,
+    WorkingColor,
 };
+use lavashell_draw_shaders::shader_codes::BrushKind;
 use lavashell_draw_shaders::{DualSource, MenuGroup, Partition};
 use lavashell_test_draw_gpu::StandInSampling;
 use std::num::NonZeroUsize;

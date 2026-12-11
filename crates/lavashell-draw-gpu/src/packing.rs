@@ -258,7 +258,9 @@ impl<Sampling: ExternalSamplingKey> FrameData<Sampling> {
         for pass in plan.passes() {
             let first = packing.data.steps.len();
             match pass {
-                PassKind::Geometry(geometry) => packing.geometry(geometry, plan)?,
+                PassKind::Geometry(geometry) => {
+                    packing.geometry(geometry, pass.timing_labels(), plan)?;
+                }
                 PassKind::BackdropBlur(backdrop) => packing.backdrop(backdrop)?,
                 PassKind::CompositeTarget(composite) => packing.composite(composite)?,
             }

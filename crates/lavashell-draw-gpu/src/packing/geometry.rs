@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod paint;
 mod quads;
 
 use super::axis_rrect::{
     AxisPackOutcome, AxisPieceDomain, AxisPlacementDependence, AxisRrectGeometry,
 };
+use super::layers::BackdropFold;
 use super::needs::PieceNeeds;
 use super::outlines::{ClipRegion, PackedClip};
 use super::runs::{PieceSource, RunPiece};
@@ -14,12 +16,13 @@ use crate::glyph_pages::AtlasPage;
 use crate::steps::{ImageTexture, PassClear, PassStart, Step};
 use crate::word_space::{narrow_to_f32, rect_edges};
 use lavashell_draw::{
-    AffineTransform, Brush, DeviceProgramRead, ExecutionPlan, GeometryPass, Paint, PixelRect,
-    PrimitiveOp, PrimitivePaint, PrimitiveShape, ShapeId, TargetStart, UnitInterval,
+    DeviceProgramRead, ExecutionPlan, GeometryPass, PixelRect, PrimitiveOp, PrimitivePaint,
+    PrimitiveShape, ShapeId, TargetStart, TimingLabel,
 };
 use lavashell_draw_shaders::records::{InstanceRecord, Words};
-use lavashell_draw_shaders::shader_codes::{BrushKind, ShaderCode, ShapeKind};
+use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
 use lavashell_draw_shaders::{Coverage, ShaderFeature};
+pub(super) use paint::{InstanceTemplate, PackedPaint};
 pub(super) use quads::{
     INSET_OF_THE_ARC_MIDPOINT_PER_RADIUS, covered_hole, edge_quads, instance_quads, rect_area,
 };
@@ -45,27 +48,21 @@ impl<Sampling> OpPiece<Sampling> {
         self.axis_placement = axis_placement;
         self
     }
-}
 
-pub(super) struct InstanceTemplate<Sampling> {
-    pub(super) record: InstanceRecord,
-    pub(super) image: Option<ImageTexture<Sampling>>,
-    pub(super) paint_needs: PieceNeeds,
-    pub(super) needs: PieceNeeds,
-}
-
-pub(super) struct PackedPaint<Sampling> {
-    pub(super) paint: [u32; 4],
-    pub(super) color: [f32; 4],
-    pub(super) from_local: AffineTransform,
-    pub(super) image: Option<ImageTexture<Sampling>>,
-    pub(super) needs: PieceNeeds,
+    const fn axis_shape(&self) -> Option<AxisRrectGeometry> {
+        match self.axis_placement {
+            AxisPlacementDependence::RequiresBoxPlacementClip(region)
+            | AxisPlacementDependence::BlockedByCurvedPlacementClip(region) => region.axis_shape,
+            AxisPlacementDependence::None => None,
+        }
+    }
 }
 
 impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
     pub(super) fn geometry(
         &mut self,
         geometry: &GeometryPass,
+        timed: &[TimingLabel],
         plan: &ExecutionPlan,
     ) -> Result<(), GpuDrawError> {
         let scissor = geometry.scissor();
@@ -111,8 +108,11 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 }
                 let local_shape = self.op_axis_shape(op);
                 for piece in op_pieces {
-                    let placed = ClipRegion::with_axis_shape(piece.bounds, local_shape)
-                        .placed_by(op.placement());
+                    let placed = ClipRegion::with_axis_shape(
+                        piece.bounds,
+                        piece.axis_shape().or(local_shape),
+                    )
+                    .placed_by(op.placement());
                     let drawn = placed.map(|region| region.quad);
                     let placement_needs = match placed {
                         Some(region) => self.clip_needs_within(op.placement().clip(), region)?,
@@ -140,8 +140,17 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             |pieces| order_pieces(&mut self.data.order, pieces),
         )?;
         self.data.pass_pieces = pieces;
+        let target = geometry.target().slot();
+        let runs = if start.is_none() {
+            match self.try_fold_into_backdrop(target, timed, runs) {
+                BackdropFold::Folded => return Ok(()),
+                BackdropFold::Separate(runs) => runs,
+            }
+        } else {
+            runs
+        };
         self.data.steps.push(Step::Geometry {
-            target: geometry.target().slot(),
+            target,
             start,
             runs,
         });
@@ -369,78 +378,6 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             needs,
             axis_placement: AxisPlacementDependence::None,
         }))
-    }
-
-    fn packed_paint(&mut self, op: &PrimitiveOp) -> Result<PackedPaint<Sampling>, GpuDrawError> {
-        let paint_from_local = op.paint_from_local();
-        Ok(match op.paint() {
-            PrimitivePaint::Brushed(Paint {
-                brush: Brush::Solid(color),
-                ..
-            }) => PackedPaint {
-                paint: [BrushKind::Solid.code(), 0, 0, 0],
-                color: premultiplied_in(*color, self.working_space)?,
-                from_local: paint_from_local,
-                image: None,
-                needs: PieceNeeds::default(),
-            },
-            PrimitivePaint::Brushed(Paint {
-                brush: Brush::Gradient(spec),
-                ..
-            }) => {
-                if let Some(ramp) = self.try_ramp_paint(op, spec, paint_from_local)? {
-                    ramp
-                } else {
-                    PackedPaint {
-                        paint: [BrushKind::Gradient.code(), self.gradient(spec)?, 0, 0],
-                        color: [0.0; 4],
-                        from_local: paint_from_local,
-                        image: None,
-                        needs: PieceNeeds::feature(ShaderFeature::Gradient),
-                    }
-                }
-            }
-            PrimitivePaint::Image(brush) => self.image(brush, paint_from_local)?,
-            PrimitivePaint::Program(call) => PackedPaint {
-                paint: [
-                    BrushKind::Program.code(),
-                    self.program_call(call.call(), paint_from_local)?,
-                    0,
-                    0,
-                ],
-                color: [0.0; 4],
-                from_local: paint_from_local,
-                image: None,
-                needs: PieceNeeds::default(),
-            },
-        })
-    }
-
-    pub(super) fn instance_template(
-        &mut self,
-        op: &PrimitiveOp,
-        clip: PackedClip,
-    ) -> Result<InstanceTemplate<Sampling>, GpuDrawError> {
-        let packed = self.packed_paint(op)?;
-        let [m0, m1, m2, m3, m4, m5] = packed.from_local.matrix();
-        let opacity = op.group_opacity().map_or(1.0, UnitInterval::get);
-        let record = InstanceRecord {
-            quad: [0.0; 4],
-            clip_bounds: clip.bounds,
-            color: packed.color,
-            shape: [0; 4],
-            clips: clip.words,
-            paint: packed.paint,
-            paint_x: narrow_to_f32([m0, m2, m4, opacity])?,
-            paint_y: narrow_to_f32([m1, m3, m5, 0.0])?,
-            placement: self.placement(op.placement())?,
-        };
-        Ok(InstanceTemplate {
-            record,
-            image: packed.image,
-            paint_needs: packed.needs,
-            needs: clip.needs.and(packed.needs),
-        })
     }
 
     fn shape_instances(

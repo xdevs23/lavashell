@@ -156,6 +156,10 @@ impl<Sampling: ExternalSamplingKey> OpenRun<Sampling> {
         let reads = (batch.reads.as_ref()).filter(|_| self.key.route.reads_destination())?;
         common_pixels(&self.drawn?.pixel_range(extent)?, reads)
     }
+
+    fn scissor(&self, extent: PixelExtent, pass_scissor: &PixelRange) -> Option<PixelRange> {
+        common_pixels(&self.drawn?.pixel_range(extent)?, pass_scissor)
+    }
 }
 
 impl<Sampling: ExternalSamplingKey> PassPieces<Sampling> {
@@ -216,28 +220,32 @@ impl<Sampling: ExternalSamplingKey> PassPieces<Sampling> {
                 PassItem::Closed(run) => planner.add_closed(run)?,
             }
         }
-        let runs = (planned.drain(..))
-            .map(|run| match run {
-                PlannedRun::Closed(run) => Ok(*run),
+        let mut runs = Vec::with_capacity(planned.len());
+        for run in planned.drain(..) {
+            match run {
+                PlannedRun::Closed(run) => runs.push(*run),
                 PlannedRun::Open(run) => {
+                    let Some(scissor) = run.scissor(extent, scissor) else {
+                        continue;
+                    };
                     let batch = &batches[run.batch.0];
                     let reads = run.pixels_read(batch, extent);
                     let (mask, image) = run.key.source.textures();
-                    Ok(GeometryRun::Draw(DrawRun {
+                    runs.push(GeometryRun::Draw(DrawRun {
                         shading: run.key.shading,
                         mode: batch.mode,
                         route: run.key.route,
                         instances: order(run.pieces)?,
                         reads,
-                        scissor: scissor.clone(),
+                        scissor,
                         mask,
                         image,
-                    }))
+                    }));
                 }
-            })
-            .collect();
+            }
+        }
         batches.clear();
-        runs
+        Ok(runs)
     }
 }
 

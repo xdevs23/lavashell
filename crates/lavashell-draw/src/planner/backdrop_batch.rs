@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod split;
+
 use super::{
     ExecutionPlan, GeometryPass, PassKind, TargetStart, WorkingTargetId, reads_through_fades,
 };
@@ -6,6 +8,7 @@ use crate::DrawError;
 use crate::geometry::{PixelExtent, PixelRect};
 use crate::primitive::{PrimitiveOp, PrimitivePaint};
 use crate::timing::TimingLabel;
+use split::{SplitOutcome, SplitTarget, find_split_target, try_split_geometry_pass};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PassRelation {
@@ -13,11 +16,42 @@ enum PassRelation {
     Dependent,
 }
 
+#[derive(Clone, Copy)]
+struct OpFootprint {
+    write: Option<PixelRect>,
+    read: Option<PixelRect>,
+}
+
+struct MovingFootprint<'timing> {
+    target: WorkingTargetId,
+    timed: &'timing [TimingLabel],
+    footprint: OpFootprint,
+}
+
 struct HoistedBackdrop<'timing> {
     target: WorkingTargetId,
     timed: &'timing [TimingLabel],
     read: PixelRect,
     written: PixelRect,
+}
+
+impl<'timing> HoistedBackdrop<'timing> {
+    const fn moving(&self) -> MovingFootprint<'timing> {
+        MovingFootprint {
+            target: self.target,
+            timed: self.timed,
+            footprint: OpFootprint {
+                write: Some(self.written),
+                read: Some(self.read),
+            },
+        }
+    }
+}
+
+fn op_write_bounds(op: &PrimitiveOp, scissor: PixelRect) -> Option<PixelRect> {
+    op.visible_bounds()
+        .and_then(|bounds| bounds.intersect(scissor))
+        .map(PixelRect::covered_pixels)
 }
 
 fn op_destination_read_bounds(
@@ -45,52 +79,69 @@ fn op_destination_read_bounds(
     ))
 }
 
-fn pass_relation(
+fn op_footprint(
+    op: &PrimitiveOp,
+    scissor: PixelRect,
+    extent: PixelExtent,
+) -> Result<OpFootprint, DrawError> {
+    Ok(OpFootprint {
+        write: op_write_bounds(op, scissor),
+        read: op_destination_read_bounds(op, scissor, extent)?,
+    })
+}
+
+fn rects_overlap(first: Option<PixelRect>, second: Option<PixelRect>) -> bool {
+    first
+        .zip(second)
+        .is_some_and(|(left, right)| left.overlaps(right))
+}
+
+fn ops_conflict(first: OpFootprint, second: OpFootprint) -> bool {
+    rects_overlap(first.write, second.write)
+        || rects_overlap(first.write, second.read)
+        || rects_overlap(first.read, second.write)
+}
+
+fn footprint_relation_to_pass(
     plan: &ExecutionPlan,
     pass: &PassKind,
-    hoisted: &HoistedBackdrop<'_>,
+    moving: &MovingFootprint<'_>,
 ) -> Result<PassRelation, DrawError> {
-    if pass.timing_labels() != hoisted.timed {
+    if pass.timing_labels() != moving.timed {
         return Ok(PassRelation::Dependent);
     }
     let extent = plan.extent;
     match pass {
         PassKind::Geometry(geometry) => {
-            if geometry.target == hoisted.target {
+            if geometry.target == moving.target {
                 if geometry.start.is_some() {
                     return Ok(PassRelation::Dependent);
                 }
                 for batch in &plan.batches[geometry.batches.clone()] {
                     for op in &plan.ops[batch.ops.clone()] {
-                        if let Some(written) = op
-                            .visible_bounds()
-                            .and_then(|bounds| bounds.intersect(geometry.scissor))
-                            && written.covered_pixels().overlaps(hoisted.read)
-                        {
-                            return Ok(PassRelation::Dependent);
-                        }
-                        if let Some(read) =
-                            op_destination_read_bounds(op, geometry.scissor, extent)?
-                            && read.overlaps(hoisted.written)
-                        {
+                        if ops_conflict(
+                            op_footprint(op, geometry.scissor, extent)?,
+                            moving.footprint,
+                        ) {
                             return Ok(PassRelation::Dependent);
                         }
                     }
                 }
                 return Ok(PassRelation::Independent);
             }
-            if geometry.start == Some(TargetStart::CopyOf(hoisted.target))
-                && geometry.scissor.covered_pixels().overlaps(hoisted.written)
+            if geometry.start == Some(TargetStart::CopyOf(moving.target))
+                && moving
+                    .footprint
+                    .write
+                    .is_some_and(|written| written.overlaps(geometry.scissor.covered_pixels()))
             {
                 return Ok(PassRelation::Dependent);
             }
-            if reads_through_fades(&geometry.enclosing, hoisted.target) {
+            if reads_through_fades(&geometry.enclosing, moving.target) {
                 for batch in &plan.batches[geometry.batches.clone()] {
                     for op in &plan.ops[batch.ops.clone()] {
-                        if let Some(read) =
-                            op_destination_read_bounds(op, geometry.scissor, extent)?
-                            && read.overlaps(hoisted.written)
-                        {
+                        let read = op_destination_read_bounds(op, geometry.scissor, extent)?;
+                        if rects_overlap(moving.footprint.write, read) {
                             return Ok(PassRelation::Dependent);
                         }
                     }
@@ -99,43 +150,66 @@ fn pass_relation(
             Ok(PassRelation::Independent)
         }
         PassKind::BackdropBlur(other) => {
-            if other.target == hoisted.target {
-                if other.written.covered_pixels().overlaps(hoisted.read)
-                    || other
-                        .read_area(extent)?
-                        .covered_pixels()
-                        .overlaps(hoisted.written)
-                {
-                    return Ok(PassRelation::Dependent);
-                }
-                return Ok(PassRelation::Independent);
+            let other_read = other.read_area(extent)?.covered_pixels();
+            if other.target == moving.target {
+                let other_footprint = OpFootprint {
+                    write: Some(other.written.covered_pixels()),
+                    read: Some(other_read),
+                };
+                return Ok(if ops_conflict(other_footprint, moving.footprint) {
+                    PassRelation::Dependent
+                } else {
+                    PassRelation::Independent
+                });
             }
-            if reads_through_fades(&other.enclosing, hoisted.target)
-                && other
-                    .read_area(extent)?
-                    .covered_pixels()
-                    .overlaps(hoisted.written)
+            if reads_through_fades(&other.enclosing, moving.target)
+                && moving
+                    .footprint
+                    .write
+                    .is_some_and(|written| written.overlaps(other_read))
             {
                 return Ok(PassRelation::Dependent);
             }
             Ok(PassRelation::Independent)
         }
         PassKind::CompositeTarget(composite) => {
-            if composite.destination == hoisted.target
-                && composite.bounds.covered_pixels().overlaps(hoisted.read)
-            {
+            if composite.source == moving.target {
                 return Ok(PassRelation::Dependent);
+            }
+            if composite.destination == moving.target {
+                let bounds = composite.bounds.covered_pixels();
+                let composite_footprint = OpFootprint {
+                    write: Some(bounds),
+                    read: None,
+                };
+                return Ok(if ops_conflict(composite_footprint, moving.footprint) {
+                    PassRelation::Dependent
+                } else {
+                    PassRelation::Independent
+                });
             }
             Ok(PassRelation::Independent)
         }
     }
 }
 
-fn can_merge_geometry(left: &GeometryPass, right: &GeometryPass) -> bool {
+fn pass_relation(
+    plan: &ExecutionPlan,
+    pass: &PassKind,
+    hoisted: &HoistedBackdrop<'_>,
+) -> Result<PassRelation, DrawError> {
+    footprint_relation_to_pass(plan, pass, &hoisted.moving())
+}
+
+fn compatible_geometry_header(left: &GeometryPass, right: &GeometryPass) -> bool {
     left.target == right.target
         && left.enclosing == right.enclosing
         && left.timed == right.timed
         && left.scissor == right.scissor
+}
+
+fn can_merge_geometry(left: &GeometryPass, right: &GeometryPass) -> bool {
+    compatible_geometry_header(left, right)
         && right.start.is_none()
         && left.batches.end == right.batches.start
 }
@@ -165,8 +239,8 @@ pub(super) fn hoist_disjoint_backdrops(
     target: WorkingTargetId,
 ) -> Result<(), DrawError> {
     let extent = plan.extent;
-    let pass_count = plan.passes.len();
-    for index in first_pass..pass_count {
+    let mut index = first_pass;
+    while index < plan.passes.len() {
         let (read, written, timed, enclosing) = match &plan.passes[index] {
             PassKind::BackdropBlur(backdrop) if backdrop.target == target => (
                 backdrop.read_area(extent)?.covered_pixels(),
@@ -174,7 +248,10 @@ pub(super) fn hoist_disjoint_backdrops(
                 backdrop.timed.clone(),
                 backdrop.enclosing.clone(),
             ),
-            _ => continue,
+            _ => {
+                index += 1;
+                continue;
+            }
         };
         let hoisted = HoistedBackdrop {
             target,
@@ -183,6 +260,7 @@ pub(super) fn hoist_disjoint_backdrops(
             written,
         };
         let mut insert_at = None;
+        let mut blocked_at = None;
         for earlier in (first_pass..index).rev() {
             let matches_anchor = matches!(
                 &plan.passes[earlier],
@@ -195,7 +273,24 @@ pub(super) fn hoist_disjoint_backdrops(
                 insert_at = Some(earlier + 1);
             }
             if pass_relation(plan, &plan.passes[earlier], &hoisted)? == PassRelation::Dependent {
+                blocked_at = Some(earlier);
                 break;
+            }
+        }
+        if insert_at.is_none()
+            && let Some(blocking_pass) = blocked_at
+            && let Some(SplitTarget { pair, insert_slot }) =
+                find_split_target(plan, first_pass, blocking_pass, &hoisted, &enclosing)?
+        {
+            match try_split_geometry_pass(plan, pair, &hoisted)? {
+                SplitOutcome::NotSplit => {}
+                SplitOutcome::BlockingPassKept => {
+                    insert_at = Some(insert_slot);
+                }
+                SplitOutcome::BlockingPassRemoved => {
+                    index -= 1;
+                    insert_at = Some(insert_slot);
+                }
             }
         }
         if let Some(slot) = insert_at
@@ -203,6 +298,7 @@ pub(super) fn hoist_disjoint_backdrops(
         {
             plan.passes[slot..=index].rotate_right(1);
         }
+        index += 1;
     }
     coalesce_geometry_passes(&mut plan.passes, first_pass);
     Ok(())

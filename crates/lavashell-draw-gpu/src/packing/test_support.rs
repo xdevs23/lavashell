@@ -165,6 +165,33 @@ impl PackedSpecialized {
     }
 }
 
+fn collect_geometry_runs(
+    step_runs: &[GeometryRun<StandInSampling>],
+    frame: &FrameData<StandInSampling>,
+    space_bytes: &[u8],
+    runs: &mut Vec<(ShaderGroup, Vec<InstanceRecord>)>,
+) {
+    for run in step_runs {
+        let GeometryRun::Draw(draw) = run else {
+            continue;
+        };
+        let Shading::Built(.., group) = draw.shading else {
+            continue;
+        };
+        let instances = (draw.instances.clone())
+            .filter_map(|order_at| {
+                let order_index = usize::try_from(order_at).ok()?;
+                let instance_id = usize::try_from(*frame.instance_order.get(order_index)?).ok()?;
+                let start = instance_id.checked_mul(size_of::<InstanceRecord>())?;
+                let end = start.checked_add(size_of::<InstanceRecord>())?;
+                let bytes = space_bytes.get(start..end)?;
+                Some(bytemuck::pod_read_unaligned(bytes))
+            })
+            .collect();
+        runs.push((group, instances));
+    }
+}
+
 pub(super) fn pack_specialized(
     side: u32,
     record: impl FnOnce(&mut LeafDraft) -> Result<(), DrawError>,
@@ -198,32 +225,13 @@ pub(super) fn pack_specialized(
             Step::Geometry {
                 runs: step_runs, ..
             } => {
-                for run in step_runs {
-                    let GeometryRun::Draw(draw) = run else {
-                        continue;
-                    };
-                    let Shading::Built(.., group) = draw.shading else {
-                        continue;
-                    };
-                    let instances = (draw.instances.clone())
-                        .filter_map(|order_at| {
-                            let order_index = usize::try_from(order_at).ok()?;
-                            let instance_id =
-                                usize::try_from(*packer.frame.instance_order.get(order_index)?)
-                                    .ok()?;
-                            let start = instance_id.checked_mul(size_of::<InstanceRecord>())?;
-                            let end = start.checked_add(size_of::<InstanceRecord>())?;
-                            let bytes = space_bytes.get(start..end)?;
-                            Some(bytemuck::pod_read_unaligned(bytes))
-                        })
-                        .collect();
-                    runs.push((group, instances));
-                }
+                collect_geometry_runs(step_runs, &packer.frame, &space_bytes, &mut runs);
             }
-            Step::Backdrop { run, .. } => {
+            Step::Backdrop { run, following, .. } => {
                 if let Shading::Built(.., group) = run.shading {
                     backdrop_groups.push(group);
                 }
+                collect_geometry_runs(following, &packer.frame, &space_bytes, &mut runs);
             }
             Step::Composite { run, .. } => {
                 if let Shading::Built(.., group) = run.shading {

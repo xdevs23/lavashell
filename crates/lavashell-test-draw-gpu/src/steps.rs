@@ -128,6 +128,7 @@ pub fn backdrop<Sampling>(
         fades,
         blur: blur_job(),
         run,
+        following: Vec::new(),
     }
 }
 
