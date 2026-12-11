@@ -16,6 +16,7 @@ use crate::shape::{ClipStack, RoundedRectShape, ShapeArena, ShapeId};
 use crate::timing::TimingLabel;
 use std::ops::Range;
 
+mod backdrop_batch;
 mod damage;
 mod discarded;
 
@@ -950,6 +951,7 @@ impl Planning<'_> {
                 | PassKind::CompositeTarget(_) => needed,
             };
         }
+        backdrop_batch::hoist_disjoint_backdrops(self.plan, pass.first_pass, pass.target)?;
         Ok(())
     }
 
@@ -1007,6 +1009,8 @@ fn placed_primitives(
     Ok(Some(placed))
 }
 
+#[cfg(test)]
+mod backdrop_batch_tests;
 #[cfg(test)]
 mod damage_tests;
 #[cfg(test)]

@@ -67,18 +67,23 @@ fn smooth_linear_and_radial_gradients_share_one_ramp_tile_and_route_to_rects()
     })?;
     assert_eq!(packed.groups(), [MenuGroup::Rects.group()]);
     assert_eq!(packed.mask_upload_formats, [AtlasFormat::Rgba16F]);
-    assert_eq!(packed.runs[0].1.len(), 2);
-    assert_eq!(packed.runs[0].1[0].paint[0], BrushKind::Ramp.code());
-    assert_eq!(
-        packed.runs[0].1[0].paint[1],
-        GradientGeometry::Linear.code()
+    let instances = &packed.runs[0].1;
+    assert_ne!(instances.len(), 0);
+    let shared_color = instances[0].color.map(f32::to_bits);
+    assert!(instances.iter().all(|instance| {
+        instance.paint[0] == BrushKind::Ramp.code()
+            && instance.color.map(f32::to_bits) == shared_color
+    }));
+    assert!(
+        instances
+            .iter()
+            .any(|instance| instance.paint[1] == GradientGeometry::Linear.code())
     );
-    assert_eq!(packed.runs[0].1[1].paint[0], BrushKind::Ramp.code());
-    assert_eq!(
-        packed.runs[0].1[1].paint[1],
-        GradientGeometry::Radial.code()
+    assert!(
+        instances
+            .iter()
+            .any(|instance| instance.paint[1] == GradientGeometry::Radial.code())
     );
-    assert_eq!(packed.runs[0].1[0].color, packed.runs[0].1[1].color);
     Ok(())
 }
 

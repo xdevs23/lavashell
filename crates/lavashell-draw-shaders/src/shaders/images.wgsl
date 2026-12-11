@@ -44,9 +44,12 @@ fn image_mipmapped(header: u32, at: vec2<f32>) -> vec4<f32> {
     return fine + (coarse - fine) * between;
 }
 
-fn image_source(fragment: Fragment) -> vec4<f32> {
-    let at = paint_position(fragment.index, local_position(fragment));
-    let header = fragment.paint.y;
+fn image_source(fragment: IndexedFragment) -> vec4<f32> {
+    let at = paint_position(
+        fragment.paint_index.y,
+        local_position(fragment.position, fragment.offset_opacity_clip.xy),
+    );
+    let header = fragment.paint_index.x;
     var sampled = vec4<f32>(0.0);
     switch frame_word(header).x {
         case SAMPLING_NEAREST: {
@@ -59,22 +62,26 @@ fn image_source(fragment: Fragment) -> vec4<f32> {
             sampled = image_mipmapped(header, at);
         }
     }
-    return sampled * fragment.offset_opacity.z;
+    return sampled * fragment.offset_opacity_clip.z;
 }
 
-fn shade_image(fragment: Fragment) -> Shaded {
-    let coverage = covered_or_discarded(vec4<f32>(coverage_of(fragment)));
+fn shade_image(fragment: IndexedFragment) -> Shaded {
+    let coverage = covered_or_discarded(vec4<f32>(indexed_coverage(fragment)));
     return Shaded(coverage, image_source(fragment));
 }
 
-fn shade_glyph_image(fragment: Fragment) -> Shaded {
-    let coverage = masked_coverage(fragment);
+fn shade_glyph_image(fragment: IndexedFragment) -> Shaded {
+    let coverage = masked_coverage(
+        indexed_coverage(fragment),
+        fragment.shape,
+        local_position(fragment.position, fragment.offset_opacity_clip.xy),
+    );
     return Shaded(coverage, image_source(fragment));
 }
 
 @fragment
-fn fs_image_over(fragment: Fragment) -> @location(0) vec4<f32> {
-    let coverage = coverage_of(fragment);
+fn fs_image_over(fragment: IndexedFragment) -> @location(0) vec4<f32> {
+    let coverage = indexed_coverage(fragment);
     if (coverage <= 0.0) {
         return vec4<f32>(0.0);
     }
@@ -82,26 +89,30 @@ fn fs_image_over(fragment: Fragment) -> @location(0) vec4<f32> {
 }
 
 @fragment
-fn fs_image_single(fragment: Fragment) -> @location(0) vec4<f32> {
+fn fs_image_single(fragment: IndexedFragment) -> @location(0) vec4<f32> {
     let shaded = shade_image(fragment);
     return shaded.source * shaded.coverage;
 }
 
 @fragment
-fn fs_image_dual(fragment: Fragment) -> DualOutput {
+fn fs_image_dual(fragment: IndexedFragment) -> DualOutput {
     let shaded = shade_image(fragment);
     return dual_output(shaded);
 }
 
 @fragment
-fn fs_image_read(fragment: Fragment) -> @location(0) vec4<f32> {
+fn fs_image_read(fragment: IndexedFragment) -> @location(0) vec4<f32> {
     let shaded = shade_image(fragment);
-    return read_output(shaded, pixel_of(fragment));
+    return read_output(shaded, pixel_of(fragment.position));
 }
 
 @fragment
-fn fs_glyph_image_over(fragment: Fragment) -> @location(0) vec4<f32> {
-    let coverage = masked_coverage_over(fragment);
+fn fs_glyph_image_over(fragment: IndexedFragment) -> @location(0) vec4<f32> {
+    let coverage = masked_coverage_over(
+        indexed_coverage(fragment),
+        fragment.shape,
+        local_position(fragment.position, fragment.offset_opacity_clip.xy),
+    );
     if (all(coverage <= vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
@@ -109,19 +120,19 @@ fn fs_glyph_image_over(fragment: Fragment) -> @location(0) vec4<f32> {
 }
 
 @fragment
-fn fs_glyph_image_single(fragment: Fragment) -> @location(0) vec4<f32> {
+fn fs_glyph_image_single(fragment: IndexedFragment) -> @location(0) vec4<f32> {
     let shaded = shade_glyph_image(fragment);
     return shaded.source * shaded.coverage;
 }
 
 @fragment
-fn fs_glyph_image_dual(fragment: Fragment) -> DualOutput {
+fn fs_glyph_image_dual(fragment: IndexedFragment) -> DualOutput {
     let shaded = shade_glyph_image(fragment);
     return dual_output(shaded);
 }
 
 @fragment
-fn fs_glyph_image_read(fragment: Fragment) -> @location(0) vec4<f32> {
+fn fs_glyph_image_read(fragment: IndexedFragment) -> @location(0) vec4<f32> {
     let shaded = shade_glyph_image(fragment);
-    return read_output(shaded, pixel_of(fragment));
+    return read_output(shaded, pixel_of(fragment.position));
 }

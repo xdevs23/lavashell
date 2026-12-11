@@ -69,6 +69,36 @@ fn kernel_weight(distance: u32) -> f32 {
 }
 
 fn convolve(at: vec2<i32>, step: vec2<i32>) -> vec4<f32> {
+    let step_f = vec2<f32>(step);
+    let base = at + blur.source_offset;
+    let center = vec2<f32>(base) + vec2<f32>(0.5);
+    let reach = step_f * f32(blur.radius) + vec2<f32>(step.yx);
+    if (all(center - reach >= safe_bilinear_min()) && all(center + reach <= safe_bilinear_max())) {
+        let inv_size = source_inv_size();
+        var sum = textureLoad(source_image, base, 0) * kernel_weight(0u);
+        var distance = 1u;
+        loop {
+            if (distance + 1u > blur.radius) {
+                break;
+            }
+            let w0 = kernel_weight(distance);
+            let w1 = kernel_weight(distance + 1u);
+            let w = w0 + w1;
+            let delta = select(0.0, w1 / w, w > 0.0);
+            let offset = step_f * (f32(distance) + delta);
+            sum += (textureSampleLevel(source_image, source_sampler, (center + offset) * inv_size, 0.0)
+                + textureSampleLevel(source_image, source_sampler, (center - offset) * inv_size, 0.0))
+                * w;
+            distance += 2u;
+        }
+        if (distance == blur.radius) {
+            let offset = step * i32(distance);
+            sum += (textureLoad(source_image, base + offset, 0)
+                + textureLoad(source_image, base - offset, 0))
+                * kernel_weight(distance);
+        }
+        return round_f16(sum);
+    }
     var sum = sample_source(at.x, at.y) * kernel_weight(0u);
     for (var distance = 1u; distance <= blur.radius; distance++) {
         let offset = step * i32(distance);

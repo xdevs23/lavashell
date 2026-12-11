@@ -41,27 +41,34 @@ fn mask_coverage(shape: vec4<u32>, position: vec2<f32>) -> vec4<f32> {
     return texel;
 }
 
-fn masked_coverage(fragment: Fragment) -> vec4<f32> {
-    let coverage = covered_or_discarded(vec4<f32>(coverage_of(fragment)));
-    return covered_or_discarded(coverage * mask_coverage(fragment.shape, local_position(fragment)));
+fn masked_coverage(coverage: f32, shape: vec4<u32>, local: vec2<f32>) -> vec4<f32> {
+    let covered = covered_or_discarded(vec4<f32>(coverage));
+    return covered_or_discarded(covered * mask_coverage(shape, local));
 }
 
-fn masked_coverage_over(fragment: Fragment) -> vec4<f32> {
-    let coverage = coverage_of(fragment);
+fn masked_coverage_over(coverage: f32, shape: vec4<u32>, local: vec2<f32>) -> vec4<f32> {
     if (coverage <= 0.0) {
         return vec4<f32>(0.0);
     }
-    return vec4<f32>(coverage) * mask_coverage(fragment.shape, local_position(fragment));
+    return vec4<f32>(coverage) * mask_coverage(shape, local);
 }
 
-fn shade_glyph(fragment: Fragment) -> Shaded {
-    let coverage = masked_coverage(fragment);
+fn shade_glyph(fragment: ShapeFragment) -> Shaded {
+    let coverage = masked_coverage(
+        shape_coverage(fragment),
+        fragment.shape,
+        local_position(fragment.position, fragment.offset_opacity_clip.xy),
+    );
     return Shaded(coverage, shape_source(fragment));
 }
 
 @fragment
-fn fs_glyph_over(fragment: Fragment) -> @location(0) vec4<f32> {
-    let coverage = masked_coverage_over(fragment);
+fn fs_glyph_over(fragment: ShapeFragment) -> @location(0) vec4<f32> {
+    let coverage = masked_coverage_over(
+        shape_coverage(fragment),
+        fragment.shape,
+        local_position(fragment.position, fragment.offset_opacity_clip.xy),
+    );
     if (all(coverage <= vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
@@ -69,19 +76,19 @@ fn fs_glyph_over(fragment: Fragment) -> @location(0) vec4<f32> {
 }
 
 @fragment
-fn fs_glyph_single(fragment: Fragment) -> @location(0) vec4<f32> {
+fn fs_glyph_single(fragment: ShapeFragment) -> @location(0) vec4<f32> {
     let shaded = shade_glyph(fragment);
     return shaded.source * shaded.coverage;
 }
 
 @fragment
-fn fs_glyph_dual(fragment: Fragment) -> DualOutput {
+fn fs_glyph_dual(fragment: ShapeFragment) -> DualOutput {
     let shaded = shade_glyph(fragment);
     return dual_output(shaded);
 }
 
 @fragment
-fn fs_glyph_read(fragment: Fragment) -> @location(0) vec4<f32> {
+fn fs_glyph_read(fragment: ShapeFragment) -> @location(0) vec4<f32> {
     let shaded = shade_glyph(fragment);
-    return read_output(shaded, pixel_of(fragment));
+    return read_output(shaded, pixel_of(fragment.position));
 }

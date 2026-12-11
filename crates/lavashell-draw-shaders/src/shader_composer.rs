@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::fragment_interface::fragment_interface_wgsl;
 use crate::shader_groups::{ShaderFeature, ShaderFeatures, ShaderGroup};
 use lavashell_enum_values::FlagSet;
 use std::fmt;
@@ -119,14 +120,14 @@ const SLICES: &[Slice] = &[
 const DISPATCHES: &[Dispatch] = &[
     Dispatch {
         included: always,
-        signature: "fn shape_source(fragment: Fragment) -> vec4<f32>",
+        signature: "fn shape_source(fragment: ShapeFragment) -> vec4<f32>",
         prologue: &[],
         arms: &[Arm {
             needs: &[Gradient],
             guard: "fragment.paint.x == BRUSH_GRADIENT",
-            body: "return gradient_source(fragment.paint.y, fragment.paint_at, fragment.offset_opacity.z);",
+            body: "return gradient_source(fragment.paint.y, fragment.paint_at, fragment.offset_opacity_clip.z);",
         }],
-        fallback: "return fragment.color * fragment.offset_opacity.z;",
+        fallback: "return fragment.color * fragment.offset_opacity_clip.z;",
     },
     Dispatch {
         included: always,
@@ -350,6 +351,8 @@ pub fn draw_source(group: ShaderGroup) -> String {
         source.push_str(slice.source);
         source.push('\n');
     }
+    source.push_str(&fragment_interface_wgsl(features));
+    source.push('\n');
     for dispatch in DISPATCHES
         .iter()
         .filter(|dispatch| (dispatch.included)(features))

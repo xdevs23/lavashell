@@ -27,13 +27,14 @@ pub(crate) enum ProgramWords {
 pub(crate) struct PipelineShape<'shape> {
     pub(crate) pass: &'shape Arc<RenderPass>,
     pub(crate) layout: &'shape Arc<PipelineLayout>,
+    pub(crate) vertex: &'static str,
     pub(crate) entry: &'static str,
     pub(crate) blend: Option<Blend>,
 }
 
 pub(crate) struct ProgramModules {
     words: ProgramWords,
-    vertex: ShaderModule,
+    vertices: HashMap<&'static str, ShaderModule>,
     fragments: HashMap<&'static str, ShaderModule>,
 }
 
@@ -52,7 +53,17 @@ impl ValidatedProgram {
         }
     }
 
-    fn vertex_module(&self, device: &Arc<Device>) -> Result<ShaderModule, VulkanDrawError> {
+    fn vertex_module(
+        &self,
+        device: &Arc<Device>,
+        entry_point: &'static str,
+    ) -> Result<ShaderModule, VulkanDrawError> {
+        if entry_point != self.vertex_entry {
+            return Err(VulkanDrawError::UncheckedEntryPoint {
+                program: self.program,
+                entry_point,
+            });
+        }
         ShaderModule::new(device, &self.vertex)
             .map_err(VulkanDrawError::compile(self.program, self.vertex_entry))
     }
@@ -73,12 +84,16 @@ impl ValidatedProgram {
 }
 
 impl ProgramWords {
-    fn vertex_module(&self, device: &Arc<Device>) -> Result<ShaderModule, VulkanDrawError> {
+    fn vertex_module(
+        &self,
+        device: &Arc<Device>,
+        entry_point: &'static str,
+    ) -> Result<ShaderModule, VulkanDrawError> {
         match self {
             Self::Separate(program) | Self::Combining(program, _) => {
-                stage_module(device, program, ShaderStage::Vertex, program.vertex_entry())
+                stage_module(device, program, ShaderStage::Vertex, entry_point)
             }
-            Self::Validated(validated) => validated.vertex_module(device),
+            Self::Validated(validated) => validated.vertex_module(device, entry_point),
         }
     }
 
@@ -100,13 +115,12 @@ impl ProgramWords {
 }
 
 impl ProgramModules {
-    pub(crate) fn new(cache: &PipelineCache, words: ProgramWords) -> Result<Self, VulkanDrawError> {
-        let vertex = words.vertex_module(cache.device())?;
-        Ok(Self {
+    pub(crate) fn new(words: ProgramWords) -> Self {
+        Self {
             words,
-            vertex,
+            vertices: HashMap::new(),
             fragments: HashMap::new(),
-        })
+        }
     }
 
     pub(crate) fn build(
@@ -114,6 +128,12 @@ impl ProgramModules {
         cache: &PipelineCache,
         shape: PipelineShape<'_>,
     ) -> Result<Arc<GraphicsPipeline>, VulkanDrawError> {
+        let vertex = match self.vertices.entry(shape.vertex) {
+            Entry::Occupied(compiled) => compiled.into_mut(),
+            Entry::Vacant(missing) => {
+                missing.insert(self.words.vertex_module(cache.device(), shape.vertex)?)
+            }
+        };
         let fragment = match self.fragments.entry(shape.entry) {
             Entry::Occupied(compiled) => compiled.into_mut(),
             Entry::Vacant(missing) => {
@@ -122,7 +142,7 @@ impl ProgramModules {
         };
         let spec = GraphicsPipelineSpec {
             cache,
-            vertex: &self.vertex,
+            vertex,
             fragment,
             blend: shape.blend,
         };

@@ -2,7 +2,7 @@
 use lavashell_draw::{PixelRect, RoundedRectShape};
 use std::f64::consts::FRAC_1_SQRT_2;
 
-const INSET_OF_THE_ARC_MIDPOINT_PER_RADIUS: f64 = 1.0 - FRAC_1_SQRT_2;
+pub(crate) const INSET_OF_THE_ARC_MIDPOINT_PER_RADIUS: f64 = 1.0 - FRAC_1_SQRT_2;
 
 pub(crate) fn rect_area(rect: PixelRect) -> f64 {
     rect.width() * rect.height()

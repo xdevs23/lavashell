@@ -11,9 +11,9 @@ use crate::steps::Shading;
 use lavashell_draw::{DrawError, ProgramId, ProgramLayer, RegisteredProgram};
 use lavashell_draw_gpu::ProgramSupport;
 use lavashell_draw_shaders::{
-    BlendRoute, BlurStep, Brushing, COPY_ENTRY, DECODE_ENTRY, DualSource, ENCODE_ENTRY,
-    HALVE_LEVEL_ENTRY, PLACE_LEVEL_ENTRY, Program, ProgramBrushing, ShaderGroup, ShaderProgram,
-    ShaderTarget,
+    BlendRoute, BlurStep, Brushing, COPY_ENTRY, COVER_VERTEX_ENTRY, DECODE_ENTRY, DualSource,
+    ENCODE_ENTRY, HALVE_LEVEL_ENTRY, PLACE_LEVEL_ENTRY, Program, ProgramBrushing, ShaderGroup,
+    ShaderProgram, ShaderTarget, VS_INDEXED_ENTRY,
 };
 use lavashell_vulkan::{
     AttachmentLoad, Blend, Device, GraphicsPipeline, PipelineCache, PipelineLayout, RenderPass,
@@ -69,6 +69,19 @@ impl PipelineKey {
             Self::Decode => ShaderProgram::Decode,
             Self::Copy(_) => ShaderProgram::Copy,
             Self::HalveLevel | Self::PlaceLevel => ShaderProgram::Levels,
+        }
+    }
+
+    const fn vertex_entry(self) -> &'static str {
+        match self {
+            Self::Draw(brushing, ..) => brushing.vertex_entry(),
+            Self::Program(..) | Self::External(_) => VS_INDEXED_ENTRY,
+            Self::Blur(..)
+            | Self::Encode(_)
+            | Self::Decode
+            | Self::Copy(_)
+            | Self::HalveLevel
+            | Self::PlaceLevel => COVER_VERTEX_ENTRY,
         }
     }
 
@@ -134,7 +147,7 @@ fn validate_registered(
         registered.input(),
         ShaderTarget::VULKAN,
     )?;
-    let vertex_entry = program.vertex_entry();
+    let vertex_entry = VS_INDEXED_ENTRY;
     let vertex = words(&program, ShaderStage::Vertex, vertex_entry)?;
     let fragments = (ProgramBrushing::of_input(registered.input()).iter())
         .map(|&brushing| {
@@ -241,13 +254,12 @@ impl Pipelines {
 
     fn modules(&mut self, program: ShaderProgram) -> Result<&mut ProgramModules, DrawError> {
         let Self {
-            cache,
             registered,
             modules,
             ..
         } = self;
         compiled(modules, program, || {
-            Ok(ProgramModules::new(cache, words_of(program, registered)?)?)
+            Ok(ProgramModules::new(words_of(program, registered)?))
         })
     }
 
@@ -261,6 +273,7 @@ impl Pipelines {
         let shape = PipelineShape {
             pass,
             layout,
+            vertex: key.vertex_entry(),
             entry: key.fragment_entry(self.shapes.dual_source),
             blend,
         };

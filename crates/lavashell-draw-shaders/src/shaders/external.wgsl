@@ -102,10 +102,13 @@ fn external_between_decoded_texels(position: vec2<f32>, crop: vec4<f32>, extent:
     return mix(top, bottom, fraction.y);
 }
 
-fn external_source(fragment: Fragment) -> vec4<f32> {
-    let at = paint_position(fragment.index, local_position(fragment));
-    let header = fragment.paint.y;
-    let opacity = fragment.offset_opacity.z;
+fn external_source(fragment: IndexedFragment) -> vec4<f32> {
+    let at = paint_position(
+        fragment.paint_index.y,
+        local_position(fragment.position, fragment.offset_opacity_clip.xy),
+    );
+    let header = fragment.paint_index.x;
+    let opacity = fragment.offset_opacity_clip.z;
     let codes = frame_word(header);
     let crop = vec4<f32>(frame_word(header + 1u));
     let image = frame_word(header + 2u);
@@ -138,48 +141,52 @@ fn external_source(fragment: Fragment) -> vec4<f32> {
     return external_texel(position, extent, decoding) * opacity;
 }
 
-fn shade_external_image(fragment: Fragment) -> Shaded {
-    let coverage = covered_or_discarded(vec4<f32>(coverage_of(fragment)));
+fn shade_external_image(fragment: IndexedFragment) -> Shaded {
+    let coverage = covered_or_discarded(vec4<f32>(indexed_coverage(fragment)));
     return Shaded(coverage, external_source(fragment));
 }
 
-fn shade_external_glyph_image(fragment: Fragment) -> Shaded {
-    let coverage = masked_coverage(fragment);
+fn shade_external_glyph_image(fragment: IndexedFragment) -> Shaded {
+    let coverage = masked_coverage(
+        indexed_coverage(fragment),
+        fragment.shape,
+        local_position(fragment.position, fragment.offset_opacity_clip.xy),
+    );
     return Shaded(coverage, external_source(fragment));
 }
 
 @fragment
-fn fs_external_image_single(fragment: Fragment) -> @location(0) vec4<f32> {
+fn fs_external_image_single(fragment: IndexedFragment) -> @location(0) vec4<f32> {
     let shaded = shade_external_image(fragment);
     return shaded.source * shaded.coverage;
 }
 
 @fragment
-fn fs_external_image_dual(fragment: Fragment) -> DualOutput {
+fn fs_external_image_dual(fragment: IndexedFragment) -> DualOutput {
     let shaded = shade_external_image(fragment);
     return dual_output(shaded);
 }
 
 @fragment
-fn fs_external_image_read(fragment: Fragment) -> @location(0) vec4<f32> {
+fn fs_external_image_read(fragment: IndexedFragment) -> @location(0) vec4<f32> {
     let shaded = shade_external_image(fragment);
-    return read_output(shaded, pixel_of(fragment));
+    return read_output(shaded, pixel_of(fragment.position));
 }
 
 @fragment
-fn fs_external_glyph_image_single(fragment: Fragment) -> @location(0) vec4<f32> {
+fn fs_external_glyph_image_single(fragment: IndexedFragment) -> @location(0) vec4<f32> {
     let shaded = shade_external_glyph_image(fragment);
     return shaded.source * shaded.coverage;
 }
 
 @fragment
-fn fs_external_glyph_image_dual(fragment: Fragment) -> DualOutput {
+fn fs_external_glyph_image_dual(fragment: IndexedFragment) -> DualOutput {
     let shaded = shade_external_glyph_image(fragment);
     return dual_output(shaded);
 }
 
 @fragment
-fn fs_external_glyph_image_read(fragment: Fragment) -> @location(0) vec4<f32> {
+fn fs_external_glyph_image_read(fragment: IndexedFragment) -> @location(0) vec4<f32> {
     let shaded = shade_external_glyph_image(fragment);
-    return read_output(shaded, pixel_of(fragment));
+    return read_output(shaded, pixel_of(fragment.position));
 }

@@ -24,8 +24,11 @@ fn program_element_floats() -> u32 {
     return program_call.data.z;
 }
 
-fn program_position(fragment: Fragment) -> vec2<f32> {
-    let call = fragment.paint.y;
+fn program_position(fragment: IndexedFragment) -> vec2<f32> {
+    let call = fragment.paint_index.x;
     program_call = ProgramCall(frame_floats_at(call), frame_floats_at(call + 1u), frame_word(call + 2u));
-    return paint_position(fragment.index, local_position(fragment));
+    return paint_position(
+        fragment.paint_index.y,
+        local_position(fragment.position, fragment.offset_opacity_clip.xy),
+    );
 }

@@ -8,7 +8,7 @@ use std::collections::hash_map::Entry;
 
 struct ProgramModules {
     program: Program,
-    vertex: ShaderModule,
+    vertices: HashMap<&'static str, ShaderModule>,
     fragments: HashMap<&'static str, ShaderModule>,
 }
 
@@ -73,20 +73,24 @@ impl<'compile> ShaderModules<'compile> {
     pub(crate) fn prepare(
         &mut self,
         program: ShaderProgram,
+        vertex_entry: &'static str,
         fragment_entry: &'static str,
     ) -> Result<(), DrawError> {
         let modules = match self.programs.entry(program) {
             Entry::Occupied(known) => known.into_mut(),
             Entry::Vacant(missing) => {
                 let parsed = parse(program, self.target, self.registered)?;
-                let vertex = module_of(self.device, &parsed, parsed.vertex_entry())?;
                 missing.insert(ProgramModules {
                     program: parsed,
-                    vertex,
+                    vertices: HashMap::new(),
                     fragments: HashMap::new(),
                 })
             }
         };
+        if !modules.vertices.contains_key(vertex_entry) {
+            let vertex = module_of(self.device, &modules.program, vertex_entry)?;
+            modules.vertices.extend([(vertex_entry, vertex)]);
+        }
         if !modules.fragments.contains_key(fragment_entry) {
             let fragment = module_of(self.device, &modules.program, fragment_entry)?;
             modules.fragments.extend([(fragment_entry, fragment)]);
@@ -97,18 +101,25 @@ impl<'compile> ShaderModules<'compile> {
     pub(crate) fn entries(
         &self,
         program: ShaderProgram,
+        vertex_entry: &'static str,
         fragment_entry: &'static str,
     ) -> Result<StageEntries<'_>, WebGpuDrawError> {
-        let unprepared = || WebGpuDrawError::UnpreparedShaderModule {
+        let unprepared = |entry_point| WebGpuDrawError::UnpreparedShaderModule {
             program,
-            entry_point: fragment_entry,
+            entry_point,
         };
-        let modules = self.programs.get(&program).ok_or_else(unprepared)?;
-        let fragment = (modules.fragments.get(fragment_entry)).ok_or_else(unprepared)?;
+        let modules = self
+            .programs
+            .get(&program)
+            .ok_or_else(|| unprepared(fragment_entry))?;
+        let vertex =
+            (modules.vertices.get(vertex_entry)).ok_or_else(|| unprepared(vertex_entry))?;
+        let fragment =
+            (modules.fragments.get(fragment_entry)).ok_or_else(|| unprepared(fragment_entry))?;
         Ok(StageEntries {
             vertex: ShaderEntry {
-                module: &modules.vertex,
-                entry_point: modules.program.vertex_entry(),
+                module: vertex,
+                entry_point: vertex_entry,
             },
             fragment: ShaderEntry {
                 module: fragment,

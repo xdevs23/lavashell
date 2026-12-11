@@ -8,9 +8,9 @@ use crate::steps::Shading;
 use lavashell_draw::{BlendMode, DrawError, ProgramId, ProgramLayer};
 use lavashell_draw_gpu::ProgramSupport;
 use lavashell_draw_shaders::{
-    BlendRoute, BlurStep, Brushing, Coverage, DECODE_ENTRY, DualSource, ENCODE_ENTRY, FILL_ENTRY,
-    HALVE_LEVEL_ENTRY, MenuGroup, PLACE_LEVEL_ENTRY, Partition, ProgramBrushing, ShaderGroup,
-    ShaderProgram, ShaderTarget,
+    BlendRoute, BlurStep, Brushing, COVER_VERTEX_ENTRY, Coverage, DECODE_ENTRY, DualSource,
+    ENCODE_ENTRY, FILL_ENTRY, HALVE_LEVEL_ENTRY, MenuGroup, PLACE_LEVEL_ENTRY, Partition,
+    ProgramBrushing, ShaderGroup, ShaderProgram, ShaderTarget, VS_INDEXED_ENTRY,
 };
 use lavashell_enum_values::FlagSet;
 use lavashell_webgpu::{
@@ -75,6 +75,19 @@ impl PipelineKey {
             | Self::Fill
             | Self::HalveLevel
             | Self::PlaceLevel => None,
+        }
+    }
+
+    const fn vertex_entry(self) -> &'static str {
+        match self {
+            Self::Draw(brushing, ..) => brushing.vertex_entry(),
+            Self::Program(..) => VS_INDEXED_ENTRY,
+            Self::Blur(_)
+            | Self::Encode(_)
+            | Self::Decode
+            | Self::Fill
+            | Self::HalveLevel
+            | Self::PlaceLevel => COVER_VERTEX_ENTRY,
         }
     }
 
@@ -169,8 +182,9 @@ async fn compile_pipeline(
     key: PipelineKey,
 ) -> Result<(PipelineKey, RenderPipeline), WebGpuDrawError> {
     let program = key.program();
+    let vertex_entry = key.vertex_entry();
     let entry_point = key.fragment_entry(dual_source);
-    let entries = modules.entries(program, entry_point)?;
+    let entries = modules.entries(program, vertex_entry, entry_point)?;
     let targets = [ColorTarget {
         format: key.target_format(),
         blend: key.route(dual_source).and_then(pipeline_blend),
@@ -199,7 +213,11 @@ impl WebGpuPipelines {
         let target = ShaderTarget::webgpu(dual_source);
         let mut modules = ShaderModules::new(device, target, programs);
         for key in &keys {
-            modules.prepare(key.program(), key.fragment_entry(dual_source))?;
+            modules.prepare(
+                key.program(),
+                key.vertex_entry(),
+                key.fragment_entry(dual_source),
+            )?;
         }
         let compiling = (keys.iter())
             .map(|&key| compile_pipeline(device, &layouts, &modules, dual_source, key));

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod split;
+
 use super::Packing;
 use super::geometry::{OpPiece, covered_hole, instance_quads};
 use super::needs::PieceNeeds;
@@ -9,7 +11,8 @@ use crate::word_space::{narrow_to_f32, rect_edges};
 use lavashell_draw::{
     DrawError, PixelRect, PrimitiveOp, PrimitiveShape, RoundedRectShape, ShapeId,
 };
-use lavashell_draw_shaders::records::{AxisRrectRecord, Words};
+use lavashell_draw_shaders::Coverage;
+use lavashell_draw_shaders::records::{AxisRrectRecord, InstanceRecord, Words};
 use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -329,26 +332,72 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             return Ok(AxisPackOutcome::Ineligible);
         };
         let region = ClipRegion::axis_rrect(domain.quad, geometry);
-        let (kind, dependence) = if is_sharp {
-            (ShapeKind::Rect, AxisPlacementDependence::None)
-        } else if self.placement_clip_shape_within(op.placement(), region)?
-            == PlacementClipShape::BoxOnly
+        if is_sharp {
+            let packed = self.store_axis_rrect(shape_id, record, true)?;
+            let quads = instance_quads(domain.quad, None, domain.clip_holes);
+            if quads.is_empty() {
+                return Ok(AxisPackOutcome::Packed(Vec::new()));
+            }
+            let shape = rect_shape_words_for(packed.at, record.bounds, &quads)?;
+            let pieces = self.pack_axis_quads(
+                op,
+                shape,
+                &quads,
+                domain.clip,
+                AxisPlacementDependence::None,
+            )?;
+            return Ok(AxisPackOutcome::Packed(pieces));
+        }
+        if self.placement_clip_shape_within(op.placement(), region)? != PlacementClipShape::BoxOnly
         {
-            (
-                ShapeKind::AxisRoundedRect,
-                AxisPlacementDependence::RequiresBoxPlacementClip(region),
-            )
-        } else {
             return Ok(AxisPackOutcome::BlockedByCurvedClips(region));
+        }
+        let packed = self.store_axis_rrect(shape_id, record, false)?;
+        let quads = instance_quads(domain.quad, None, domain.clip_holes);
+        if quads.is_empty() {
+            return Ok(AxisPackOutcome::Packed(Vec::new()));
+        }
+        let narrowed = AxisRrectGeometry::from_record(record);
+        let split = split::split_axis_quads(&geometry, &narrowed, &quads)?;
+        let Some(bounds) = (split.interior.iter().chain(&split.rim))
+            .copied()
+            .reduce(PixelRect::union)
+        else {
+            return Ok(AxisPackOutcome::Packed(Vec::new()));
         };
-        let packed = self.store_axis_rrect(shape_id, record, is_sharp)?;
-        let shape = if kind == ShapeKind::Rect {
-            rect_shape_words_for(packed.at, record.bounds, &[domain.quad])?
-        } else {
-            [kind.code(), packed.at, 0, 0]
-        };
-        let pieces = self.pack_axis_piece(op, shape, None, domain, dependence)?;
-        Ok(AxisPackOutcome::Packed(pieces))
+        let template = self.instance_template(op, domain.clip)?;
+        let mut records = Vec::with_capacity(split.interior.len() + split.rim.len());
+        if !split.interior.is_empty() {
+            let rect_shape = rect_shape_words_for(packed.at, record.bounds, &split.interior)?;
+            for &quad in &split.interior {
+                records.push(InstanceRecord {
+                    quad: narrow_to_f32(rect_edges(quad))?,
+                    shape: rect_shape,
+                    ..template.record
+                });
+            }
+        }
+        if !split.rim.is_empty() {
+            let rim_shape = [ShapeKind::AxisRoundedRect.code(), packed.at, 0, 0];
+            for &quad in &split.rim {
+                records.push(InstanceRecord {
+                    quad: narrow_to_f32(rect_edges(quad))?,
+                    shape: rim_shape,
+                    ..template.record
+                });
+            }
+        }
+        let instances = self.pack_instances(records)?;
+        Ok(AxisPackOutcome::Packed(vec![OpPiece {
+            range: self.target,
+            bounds,
+            coverage: Coverage::Shared,
+            mask: None,
+            image: template.image,
+            instances,
+            needs: template.needs,
+            axis_placement: AxisPlacementDependence::RequiresBoxPlacementClip(region),
+        }]))
     }
 
     fn try_axis_band_pieces(
@@ -399,6 +448,28 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         Ok(AxisPackOutcome::Packed(pieces))
     }
 
+    fn pack_axis_quads(
+        &mut self,
+        op: &PrimitiveOp,
+        shape: Words,
+        quads: &[PixelRect],
+        clip: PackedClip,
+        axis_placement: AxisPlacementDependence,
+    ) -> Result<Vec<OpPiece<Sampling>>, GpuDrawError> {
+        let template = self.instance_template(op, clip)?;
+        let piece = self
+            .shape_piece(
+                shape,
+                template.record,
+                None,
+                template.image,
+                quads,
+                template.needs,
+            )?
+            .map(|piece| piece.with_axis_placement(axis_placement));
+        Ok(piece.into_iter().collect())
+    }
+
     fn pack_axis_piece(
         &mut self,
         op: &PrimitiveOp,
@@ -411,18 +482,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         if quads.is_empty() {
             return Ok(Vec::new());
         }
-        let template = self.instance_template(op, domain.clip)?;
-        let piece = self
-            .shape_piece(
-                shape,
-                template.record,
-                None,
-                template.image,
-                &quads,
-                template.needs,
-            )?
-            .map(|piece| piece.with_axis_placement(axis_placement));
-        Ok(piece.into_iter().collect())
+        self.pack_axis_quads(op, shape, &quads, domain.clip, axis_placement)
     }
 }
 

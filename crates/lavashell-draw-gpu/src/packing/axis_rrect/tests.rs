@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod retained_leaves;
+mod split;
 
 use super::*;
 use crate::packing::geometry::{covered_hole, rect_area};
@@ -258,8 +259,8 @@ fn band_rechecks_containment_after_f32_narrowing() -> Result<(), GpuDrawError> {
 }
 
 #[test]
-fn unclipped_axis_rounded_rects_route_directly_to_rects_without_splitting()
--> Result<(), GpuDrawError> {
+fn unclipped_axis_rounded_rects_split_interior_rects_and_route_to_rects() -> Result<(), GpuDrawError>
+{
     let card_rect = PixelRect::from_edges(20.0, 20.0, 220.0, 140.0)?;
     let card = RoundedRect::new(card_rect, CornerRadii::uniform(16.0)?);
     let orb_rect = PixelRect::from_edges(260.0, 20.0, 420.0, 180.0)?;
@@ -277,19 +278,39 @@ fn unclipped_axis_rounded_rects_route_directly_to_rects_without_splitting()
         packed.groups(),
         [MenuGroup::Rects.group(), MenuGroup::Rects.group()]
     );
-    assert_eq!(packed.runs[0].1.len(), 1);
-    assert_eq!(
-        packed.runs[0].1[0].shape[0],
-        ShapeKind::AxisRoundedRect.code()
+    let card_rects = packed.runs[0]
+        .1
+        .iter()
+        .filter(|instance| instance.shape[0] == ShapeKind::Rect.code() && instance.shape[2] == 1)
+        .count();
+    let card_rims = packed.runs[0]
+        .1
+        .iter()
+        .filter(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
+        .count();
+    assert!(card_rects >= 3);
+    assert!(card_rims >= 4);
+    assert_eq!(card_rects + card_rims, packed.runs[0].1.len());
+
+    let orb_rects = packed.runs[1]
+        .1
+        .iter()
+        .filter(|instance| instance.shape[0] == ShapeKind::Rect.code() && instance.shape[2] == 1)
+        .count();
+    let orb_rims = packed.runs[1]
+        .1
+        .iter()
+        .filter(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
+        .count();
+    assert!(orb_rects >= 5);
+    assert!(orb_rims >= 4);
+    assert_eq!(orb_rects + orb_rims, packed.runs[1].1.len());
+    assert!(
+        packed.runs[1]
+            .1
+            .iter()
+            .all(|instance| instance.paint[0] == BrushKind::Ramp.code())
     );
-    assert_eq!(quad_rect(packed.runs[0].1[0].quad)?, card_rect);
-    assert_eq!(packed.runs[1].1.len(), 1);
-    assert_eq!(
-        packed.runs[1].1[0].shape[0],
-        ShapeKind::AxisRoundedRect.code()
-    );
-    assert_eq!(packed.runs[1].1[0].paint[0], BrushKind::Ramp.code());
-    assert_eq!(quad_rect(packed.runs[1].1[0].quad)?, orb_rect);
     Ok(())
 }
 
@@ -344,6 +365,8 @@ fn concentric_axis_band_routes_to_rects_with_carved_interior_and_protruding_band
 enum AxisGeometryTestFailure {
     #[error(transparent)]
     Draw(#[from] DrawError),
+    #[error(transparent)]
+    Index(#[from] std::num::TryFromIntError),
     #[error("expected axis-aligned rounded rect geometry")]
     NotAxisAligned,
 }

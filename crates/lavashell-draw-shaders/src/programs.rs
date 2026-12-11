@@ -26,6 +26,11 @@ pub enum ShaderProgram {
     Registered(ProgramId),
 }
 
+pub const COVER_VERTEX_ENTRY: &str = "vs_cover";
+pub(crate) const VS_SHAPE_ENTRY: &str = "vs_shape";
+pub(crate) const VS_LAYER_ENTRY: &str = "vs_layer";
+pub(crate) const VS_RAMP_ENTRY: &str = "vs_ramp";
+pub const VS_INDEXED_ENTRY: &str = "vs_indexed";
 pub const ENCODE_ENTRY: &str = "fs_encode";
 pub const DECODE_ENTRY: &str = "fs_decode";
 pub const FILL_ENTRY: &str = "fs_fill";
@@ -89,6 +94,16 @@ impl Brushing {
             (true, false) => Self::Glyph,
             (false, true) => Self::Image,
             (true, true) => Self::GlyphImage,
+        }
+    }
+
+    #[must_use]
+    pub const fn vertex_entry(self) -> &'static str {
+        match self {
+            Self::Shape | Self::Glyph => VS_SHAPE_ENTRY,
+            Self::Layer => VS_LAYER_ENTRY,
+            Self::Ramp | Self::GlyphRamp => VS_RAMP_ENTRY,
+            Self::Image | Self::GlyphImage => VS_INDEXED_ENTRY,
         }
     }
 
@@ -419,20 +434,6 @@ impl Program {
     #[must_use]
     pub const fn module(&self) -> &Module {
         &self.module
-    }
-
-    #[must_use]
-    pub const fn vertex_entry(&self) -> &'static str {
-        match self.id {
-            ShaderProgram::Draw(_) | ShaderProgram::External | ShaderProgram::Registered(_) => {
-                "vs_instance"
-            }
-            ShaderProgram::Blur
-            | ShaderProgram::Encode
-            | ShaderProgram::Decode
-            | ShaderProgram::Copy
-            | ShaderProgram::Levels => "vs_cover",
-        }
     }
 
     pub fn entry_point(&self, entry_point: &str) -> Result<EntryPointModule, DrawShaderError> {

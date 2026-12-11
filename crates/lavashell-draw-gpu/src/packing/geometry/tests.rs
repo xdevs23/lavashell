@@ -383,6 +383,36 @@ fn packing_a_retained_leaf_with_shared_outside_clips_cuts_each_shadow_and_reuses
     Ok(())
 }
 
+fn assert_orb_pixels_exact(orb_rects: &[PixelRect], orb_rect: PixelRect) -> Result<(), DrawError> {
+    let mut covered_pixels = 0_u32;
+    let mut culled_pixels = 0_u32;
+    for row in 20_u32..180_u32 {
+        let y = f64::from(row);
+        for col in 260_u32..420_u32 {
+            let x = f64::from(col);
+            let pixel = PixelRect::from_edges(x, y, x + 1.0, y + 1.0)?;
+            let covered = orb_rects
+                .iter()
+                .filter(|&&rect| rect.overlaps(pixel))
+                .count();
+            if covered == 0 {
+                let closest_x = 340.0_f64.clamp(x, x + 1.0) - 340.0;
+                let closest_y = 100.0_f64.clamp(y, y + 1.0) - 100.0;
+                assert!(closest_x.hypot(closest_y) >= 80.0);
+                culled_pixels += 1;
+            } else {
+                assert_eq!(covered, 1);
+                covered_pixels += 1;
+            }
+        }
+    }
+    assert!(culled_pixels > 0);
+    let orb_covered: f64 = orb_rects.iter().copied().map(rect_area).sum();
+    assert_eq!(orb_covered, f64::from(covered_pixels));
+    assert_eq!(orb_covered + f64::from(culled_pixels), rect_area(orb_rect));
+    Ok(())
+}
+
 #[test]
 fn smooth_gradient_rounded_rect_and_circle_route_to_rects_and_clipped_splits_interior()
 -> Result<(), GpuDrawError> {
@@ -415,22 +445,37 @@ fn smooth_gradient_rounded_rect_and_circle_route_to_rects_and_clipped_splits_int
         Ok(())
     })?;
     assert_eq!(packed.groups(), [MenuGroup::Rects.group()]);
-    assert_eq!(packed.runs[0].1.len(), 2);
-    let expected_bounds = [[20.0_f32, 20.0, 220.0, 140.0], [260.0, 20.0, 420.0, 180.0]];
-    let mut all_rects = Vec::new();
-    for (instance, expected) in packed.runs[0].1.iter().zip(expected_bounds) {
-        assert_eq!(instance.shape[0], ShapeKind::AxisRoundedRect.code());
+    let card_bounds = [20.0_f32, 20.0, 220.0, 140.0].map(f32::to_bits);
+    let orb_bounds = [260.0_f32, 20.0, 420.0, 180.0].map(f32::to_bits);
+    let mut card_rects = Vec::new();
+    let mut orb_rects = Vec::new();
+    let mut has_rect_interior = false;
+    let mut has_axis_rim = false;
+    for instance in &packed.runs[0].1 {
+        assert!(
+            instance.shape[0] == ShapeKind::Rect.code()
+                || instance.shape[0] == ShapeKind::AxisRoundedRect.code()
+        );
+        has_rect_interior |= instance.shape[0] == ShapeKind::Rect.code() && instance.shape[2] == 1;
+        has_axis_rim |= instance.shape[0] == ShapeKind::AxisRoundedRect.code();
         assert_eq!(instance.paint[0], BrushKind::Ramp.code());
         let bounds = packed
             .word_at(instance.shape[1])
-            .map(bytemuck::cast::<Words, [f32; 4]>);
-        assert_eq!(bounds, Some(expected));
-        all_rects.push(quad_rect(instance.quad)?);
+            .map(|word| bytemuck::cast::<Words, [f32; 4]>(word).map(f32::to_bits));
+        let rect = quad_rect(instance.quad)?;
+        if bounds == Some(card_bounds) {
+            card_rects.push(rect);
+        } else {
+            assert_eq!(bounds, Some(orb_bounds));
+            orb_rects.push(rect);
+        }
     }
-    assert_pairwise_disjoint(&all_rects);
-    let covered_area: f64 = all_rects.iter().copied().map(rect_area).sum();
-    let expected_area = rect_area(card_rect) + rect_area(orb_rect);
-    assert_eq!(covered_area, expected_area);
+    assert!(has_rect_interior && has_axis_rim);
+    assert_pairwise_disjoint(&card_rects);
+    assert_pairwise_disjoint(&orb_rects);
+    let card_covered: f64 = card_rects.iter().copied().map(rect_area).sum();
+    assert_eq!(card_covered, rect_area(card_rect));
+    assert_orb_pixels_exact(&orb_rects, orb_rect)?;
 
     let outer_clip = RoundedRect::new(
         PixelRect::from_edges(20.0, 20.0, 220.0, 140.0)?,

@@ -15,13 +15,9 @@ fn axis_corner_cut(
     if (box_area <= 0.0) {
         return 0.0;
     }
-    let one_minus_u0 = qx1 / rx;
     let one_minus_u1 = qx0 / rx;
-    let one_minus_v0 = py1 / ry;
     let one_minus_v1 = py0 / ry;
-    let u0 = (rx - qx1) / rx;
     let u1 = (rx - qx0) / rx;
-    let v0 = (ry - py1) / ry;
     let v1 = (ry - py0) / ry;
     let inside1 = select(
         u1 * u1 <= one_minus_v1 * (1.0 + v1),
@@ -31,6 +27,10 @@ fn axis_corner_cut(
     if (inside1) {
         return 0.0;
     }
+    let one_minus_u0 = qx1 / rx;
+    let one_minus_v0 = py1 / ry;
+    let u0 = (rx - qx1) / rx;
+    let v0 = (ry - py1) / ry;
     let outside0 = select(
         u0 * u0 >= one_minus_v0 * (1.0 + v0),
         v0 * v0 >= one_minus_u0 * (1.0 + u0),
@@ -105,35 +105,42 @@ fn axis_rrect_area(at: u32, origin: vec2<f32>, domain: vec4<f32>) -> f32 {
     let bottom_radii = frame_floats_at(at + 2u);
     let left_inset = max(top_radii.x, bottom_radii.z);
     let right_inset = max(top_radii.z, bottom_radii.x);
-    if (clipped.x >= bounds.x + left_inset && clipped.z <= bounds.z - right_inset) {
+    let in_left = clipped.x < bounds.x + left_inset;
+    let in_right = clipped.z > bounds.z - right_inset;
+    if (!in_left && !in_right) {
         return domain_area(clipped);
     }
     let top_inset = max(top_radii.y, top_radii.w);
     let bottom_inset = max(bottom_radii.w, bottom_radii.y);
-    if (clipped.y >= bounds.y + top_inset && clipped.w <= bounds.w - bottom_inset) {
+    let in_top = clipped.y < bounds.y + top_inset;
+    let in_bottom = clipped.w > bounds.w - bottom_inset;
+    if (!in_top && !in_bottom) {
         return domain_area(clipped);
     }
+    let x_start = select(1u, 0u, in_left);
+    let x_end = select(1u, 2u, in_right);
+    let y_start = select(1u, 0u, in_top);
+    let y_end = select(1u, 2u, in_bottom);
     var area = domain_area(clipped);
-    for (var corner_index = 0u; corner_index < 4u; corner_index++) {
-        let is_right = corner_index == 1u || corner_index == 2u;
-        let is_bottom = corner_index >= 2u;
-        let radii = select(
-            select(top_radii.xy, top_radii.zw, is_right),
-            select(bottom_radii.zw, bottom_radii.xy, is_right),
-            is_bottom,
-        );
-        if (radii.x > 0.0 && radii.y > 0.0) {
-            let min_x = select(bounds.x, bounds.z - radii.x, is_right);
-            let max_x = select(bounds.x + radii.x, bounds.z, is_right);
-            let min_y = select(bounds.y, bounds.w - radii.y, is_bottom);
-            let max_y = select(bounds.y + radii.y, bounds.w, is_bottom);
-            let corner = intersect_rects(clipped, vec4<f32>(min_x, min_y, max_x, max_y));
-            if (!is_empty_rect(corner)) {
-                let raw_qx0 = select(corner.x - bounds.x, bounds.z - corner.z, is_right);
-                let raw_qx1 = select(corner.z - bounds.x, bounds.z - corner.x, is_right);
-                let raw_py0 = select(corner.y - bounds.y, bounds.w - corner.w, is_bottom);
-                let raw_py1 = select(corner.w - bounds.y, bounds.w - corner.y, is_bottom);
-                area -= axis_corner_cut(raw_qx0, raw_qx1, raw_py0, raw_py1, radii.x, radii.y);
+    for (var iy = y_start; iy < y_end; iy++) {
+        let is_bottom = iy != 0u;
+        let row_radii = select(top_radii, bottom_radii, is_bottom);
+        for (var ix = x_start; ix < x_end; ix++) {
+            let is_right = ix != 0u;
+            let radii = select(row_radii.xy, row_radii.zw, is_right != is_bottom);
+            if (radii.x > 0.0 && radii.y > 0.0) {
+                let min_x = select(bounds.x, bounds.z - radii.x, is_right);
+                let max_x = select(bounds.x + radii.x, bounds.z, is_right);
+                let min_y = select(bounds.y, bounds.w - radii.y, is_bottom);
+                let max_y = select(bounds.y + radii.y, bounds.w, is_bottom);
+                let corner = intersect_rects(clipped, vec4<f32>(min_x, min_y, max_x, max_y));
+                if (!is_empty_rect(corner)) {
+                    let raw_qx0 = select(corner.x - bounds.x, bounds.z - corner.z, is_right);
+                    let raw_qx1 = select(corner.z - bounds.x, bounds.z - corner.x, is_right);
+                    let raw_py0 = select(corner.y - bounds.y, bounds.w - corner.w, is_bottom);
+                    let raw_py1 = select(corner.w - bounds.y, bounds.w - corner.y, is_bottom);
+                    area -= axis_corner_cut(raw_qx0, raw_qx1, raw_py0, raw_py1, radii.x, radii.y);
+                }
             }
         }
     }

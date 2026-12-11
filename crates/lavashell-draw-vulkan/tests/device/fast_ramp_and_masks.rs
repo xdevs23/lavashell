@@ -384,3 +384,68 @@ fn scrolling_and_clipped_non_rotated_paths_reuse_atlas_masks_and_match_reference
     }
     Ok(())
 }
+
+#[test]
+fn non_power_of_two_blur_preserves_cross_axis_border_and_interior_parity()
+-> Result<(), VulkanTestFailure> {
+    let extent = PixelExtent::new(137, 113)?;
+    let bg = RoundedRect::sharp(rect(0.0, 0.0, 137.0, 113.0)?);
+    let top_band = RoundedRect::sharp(rect(0.0, 0.0, 137.0, 29.0)?);
+    let left_band = RoundedRect::sharp(rect(0.0, 29.0, 41.0, 113.0)?);
+    let accent = rounded([35.0, 23.0, 119.0, 97.0], 11.0)?;
+    let small_blur_region = rounded([7.0, 11.0, 129.0, 53.0], 9.0)?;
+    let wide_blur_region = rounded([11.0, 61.0, 127.0, 107.0], 12.0)?;
+    let decal_card = rounded([19.0, 17.0, 117.0, 95.0], 10.0)?;
+    let small_sigma = PositiveScalar::new(3.0)?;
+    let wide_sigma = PositiveScalar::new(11.0)?;
+    let decal_sigma = PositiveScalar::new(4.5)?;
+    let mut session = FrameSession::default();
+    let scene = record(&mut session, extent, |draft| {
+        draft.draw(|leaf| {
+            leaf.fill_rounded_rect(
+                bg,
+                Paint::solid(WorkingColor::from_srgb_u8(20, 32, 54, 255)),
+            );
+            leaf.fill_rounded_rect(
+                top_band,
+                Paint::solid(WorkingColor::from_srgb_u8(245, 75, 45, 255)),
+            );
+            leaf.fill_rounded_rect(
+                left_band,
+                Paint::solid(WorkingColor::from_srgb_u8(50, 220, 130, 255)),
+            );
+            leaf.fill_rounded_rect(
+                accent,
+                Paint::solid(WorkingColor::from_srgb_u8(70, 140, 250, 235)),
+            );
+            leaf.backdrop_blur(BackdropBlur {
+                region: small_blur_region,
+                sigma: small_sigma,
+                edge_mode: BlurEdgeMode::Clamp,
+                tint: None,
+            });
+            leaf.backdrop_blur(BackdropBlur {
+                region: wide_blur_region,
+                sigma: wide_sigma,
+                edge_mode: BlurEdgeMode::Clamp,
+                tint: Some(WorkingColor::from_srgb_u8(255, 255, 255, 36)),
+            });
+            leaf.grouped(
+                Group {
+                    opacity: UnitInterval::ONE,
+                    blend: lavashell_draw::BlendMode::SrcOver,
+                    blur: Some(decal_sigma),
+                    program: None,
+                },
+                |inside| {
+                    inside.fill_rounded_rect(
+                        decal_card,
+                        Paint::solid(WorkingColor::from_srgb_u8(240, 195, 65, 210)),
+                    );
+                },
+            );
+        });
+    });
+    parity_with_reference(scene)?.assert_within_bounds("npot blur cross-axis border parity");
+    Ok(())
+}
