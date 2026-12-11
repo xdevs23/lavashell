@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::VulkanDrawError;
+use crate::pipelines::TargetFormat;
 use crate::test_device::{DeviceTestFailure, open_test_device};
 use lavashell_actor::{Receiver, mailbox};
 use lavashell_draw::{BlendMode, ProgramLayer};
@@ -24,6 +25,8 @@ enum CalibrationTestFailure {
     WarmUpEnded,
     #[error("calibration finished without replying with a cost table")]
     NoCalibrationReply,
+    #[error("prebuild finished without replying with prebuilt pipelines")]
+    NoPrebuiltReply,
 }
 
 fn started_worker(
@@ -35,7 +38,7 @@ fn started_worker(
     let probing = VulkanDrawBackend::probing(renderer.resources.pipelines.sharing_shapes(&cache))?;
     let (replies_to, replies) = mailbox();
     let cancelled = Arc::new(AtomicBool::new(cancelled));
-    Ok((ProbeWorker::start(probing, replies_to, cancelled)?, replies))
+    Ok((ProbeWorker::start(probing, replies_to, cancelled), replies))
 }
 
 fn no_reply_arrived(replies: &Receiver<ProbeReply>) -> bool {
@@ -46,14 +49,20 @@ fn no_reply_arrived(replies: &Receiver<ProbeReply>) -> bool {
 fn every_clear_and_warm_up_frame_draws_on_a_device_and_retains_one_plan_per_scene()
 -> Result<(), CalibrationTestFailure> {
     let (mut worker, replies) = started_worker(false)?;
+    assert!(matches!(worker.session, ProbeSessionState::Unstarted));
     let min_ticks = Probing::clock_floor_ticks().map_err(ProbeFailure::from)?;
     let clock = worker.backend.resources.device.timestamp_clock()?;
     assert!(clock.duration_of_ticks(min_ticks)? > Duration::ZERO);
 
+    worker.ensure_session()?;
     let ProbeWorker {
-        backend, session, ..
-    } = &mut worker;
-    let session = session.as_mut().ok_or(CalibrationTestFailure::NoSession)?;
+        backend,
+        session: ProbeSessionState::Active(session),
+        ..
+    } = &mut worker
+    else {
+        return Err(CalibrationTestFailure::NoSession);
+    };
     let mut clear_frames = 0_usize;
     while session
         .probing
@@ -100,7 +109,7 @@ fn every_clear_and_warm_up_frame_draws_on_a_device_and_retains_one_plan_per_scen
 fn real_device_calibration_completes_and_prices_every_served_class()
 -> Result<(), CalibrationTestFailure> {
     let (mut worker, replies) = started_worker(false)?;
-    while worker.session.is_some() {
+    while !matches!(worker.session, ProbeSessionState::Finished) {
         assert_eq!(worker.handle(ProbeRequest::Tick)?, Flow::Continue);
     }
     let Ok(arrived) = replies.take_arrived() else {
@@ -117,8 +126,7 @@ fn real_device_calibration_completes_and_prices_every_served_class()
 fn a_cancelled_worker_stops_before_it_draws_a_probe_frame() -> Result<(), CalibrationTestFailure> {
     let (mut worker, replies) = started_worker(true)?;
     assert_eq!(worker.handle(ProbeRequest::Tick)?, Flow::Stop);
-    let session = worker.session.ok_or(CalibrationTestFailure::NoSession)?;
-    assert!(session.plans.is_empty());
+    assert!(matches!(worker.session, ProbeSessionState::Unstarted));
     assert!(no_reply_arrived(&replies));
     Ok(())
 }
@@ -131,7 +139,7 @@ fn a_cancelled_worker_stops_before_it_builds_a_pipeline_of_a_prebuild()
         Brushing::Shape,
         BlendRoute::SingleSource(BlendMode::SrcOver),
         ShaderGroup::full(),
-        crate::pipelines::TargetFormat::Rgba16F,
+        TargetFormat::Rgba16F,
     );
     let prebuild = ProbeRequest::Prebuild {
         partition: Arc::new(Partition::full()),
@@ -139,6 +147,33 @@ fn a_cancelled_worker_stops_before_it_builds_a_pipeline_of_a_prebuild()
     };
     assert_eq!(worker.handle(prebuild)?, Flow::Stop);
     assert!(!worker.backend.pipelines().is_built(key));
+    assert!(matches!(worker.session, ProbeSessionState::Unstarted));
     assert!(no_reply_arrived(&replies));
+    Ok(())
+}
+
+#[test]
+fn prebuild_builds_requested_pipelines_without_starting_a_probe_session()
+-> Result<(), CalibrationTestFailure> {
+    let (mut worker, replies) = started_worker(false)?;
+    let key = PipelineKey::Draw(
+        Brushing::Shape,
+        BlendRoute::SingleSource(BlendMode::SrcOver),
+        ShaderGroup::full(),
+        TargetFormat::Rgba16F,
+    );
+    let prebuild = ProbeRequest::Prebuild {
+        partition: Arc::new(Partition::full()),
+        keys: vec![key],
+    };
+    assert_eq!(worker.handle(prebuild)?, Flow::Continue);
+    assert!(matches!(worker.session, ProbeSessionState::Unstarted));
+    let Ok(arrived) = replies.take_arrived() else {
+        return Err(CalibrationTestFailure::NoPrebuiltReply);
+    };
+    assert!(matches!(
+        arrived.as_slice(),
+        [ProbeReply::Prebuilt { pipelines, .. }] if pipelines.len() == 1
+    ));
     Ok(())
 }

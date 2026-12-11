@@ -5,7 +5,7 @@ use crate::frame_root::FrameRoot;
 use crate::output_encode::OutputImage;
 use crate::pipelines::{PipelineKey, Pipelines, TargetFormat};
 use crate::recorder::{DirectRenderTarget, DrawTarget};
-use crate::steps::{FrameData, Step};
+use crate::steps::{DrawRun, FrameData, Shading, Step};
 use crate::surface_state::ResidentRootSpace;
 use ash::vk;
 use lavashell_draw::{
@@ -13,7 +13,7 @@ use lavashell_draw::{
     PrimitiveShape, TargetStart, WorkingTargetId,
 };
 use lavashell_draw_gpu::{BlurJob, PassClear, RootStart, WorkingImages, WorkingSpace};
-use lavashell_draw_shaders::{Coverage, DualSource};
+use lavashell_draw_shaders::{Coverage, DualSource, ShaderGroup};
 use lavashell_vulkan::{Recording, RenderTarget};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -289,14 +289,41 @@ fn plan_may_read_destination(plan: &ExecutionPlan, dual_source: DualSource) -> b
     })
 }
 
+const fn run_pipeline_key(run: &DrawRun, target_format: TargetFormat) -> PipelineKey {
+    PipelineKey::of_run(run.shading, run.route, target_format)
+}
+
+pub(crate) fn fall_back_unbuilt_specialized(
+    steps: &mut [Step],
+    target_format: TargetFormat,
+    pipelines: &Pipelines,
+) -> Vec<PipelineKey> {
+    let mut missing = Vec::new();
+    for step in steps {
+        for run in step.runs_mut() {
+            let Shading::Built(brushing, group) = run.shading else {
+                continue;
+            };
+            if group == ShaderGroup::full() {
+                continue;
+            }
+            let key = run_pipeline_key(run, target_format);
+            if !pipelines.is_built(key) {
+                missing.push(key);
+                run.shading = Shading::Built(brushing, ShaderGroup::full());
+            }
+        }
+    }
+    missing
+}
+
 pub(crate) fn frame_pipelines(
     steps: &[Step],
     target_format: TargetFormat,
 ) -> impl Iterator<Item = PipelineKey> + '_ {
     let blur_format = target_format.blur_format();
     steps.iter().flat_map(move |step| {
-        let runs = (step.runs().into_iter())
-            .map(move |run| PipelineKey::of_run(run.shading, run.route, target_format));
+        let runs = (step.runs().into_iter()).map(move |run| run_pipeline_key(run, target_format));
         let blurs = (step.blurs().into_iter())
             .flat_map(BlurJob::pass_sequence)
             .map(move |pass| PipelineKey::Blur(pass.step, blur_format));

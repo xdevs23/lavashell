@@ -3,7 +3,8 @@ use crate::BACKEND_NAME;
 use crate::blank_texture::BlankTexture;
 use crate::error::{BackendStep, VulkanDrawError};
 use crate::frame_path::{
-    FramePath, RootPromotion, frame_pipelines, prepare_frame_path, record_root_start,
+    FramePath, RootPromotion, fall_back_unbuilt_specialized, frame_pipelines, prepare_frame_path,
+    record_root_start,
 };
 use crate::frame_root::FrameRoot;
 use crate::frame_slots::{FrameBindings, FrameCompletion, FrameSlot, FrameSlots};
@@ -263,6 +264,16 @@ impl DrawResources {
             &mut self.frame.staged_bytes,
         )?;
         let target_format = path.target_format();
+        if self.routing.compiles_asynchronously() {
+            let missing = fall_back_unbuilt_specialized(
+                &mut self.frame.steps,
+                target_format,
+                &self.pipelines,
+            );
+            if !missing.is_empty() {
+                self.routing.request_compile(&self.pipelines, missing);
+            }
+        }
         let decodes = self.frame.clear_over_host_pixels().is_some() || promotion.decodes();
         let used = (frame_pipelines(&self.frame.steps, target_format))
             .chain(root.pipelines(plan, decodes, path.encodes_output()))

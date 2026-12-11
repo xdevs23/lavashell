@@ -19,6 +19,7 @@ mod glyph_pages;
 mod instance_buffer;
 mod level_generation;
 mod output_encode;
+mod pipeline_compiler;
 mod pipelines;
 mod program_modules;
 mod recorder;
@@ -62,7 +63,7 @@ impl VulkanDrawBackend {
         cache: &Arc<PipelineCache>,
         programs: &ProgramLayer,
     ) -> Result<Self, VulkanDrawError> {
-        let routing = ShaderRouting::fixed(Arc::new(Partition::specialized()));
+        let routing = ShaderRouting::asynchronous(Arc::new(Partition::specialized()));
         Self::routed(Pipelines::new(cache, programs)?, routing)
     }
 

@@ -154,9 +154,20 @@ fn fade_mixes<Sampling>(fades: &[FadeBelow<Sampling>]) -> impl Iterator<Item = &
     fades.iter().map(|fade| &fade.mix)
 }
 
+fn fade_mixes_mut<Sampling>(
+    fades: &mut [FadeBelow<Sampling>],
+) -> impl Iterator<Item = &mut DrawRun<Sampling>> {
+    fades.iter_mut().map(|fade| &mut fade.mix)
+}
+
 impl<Sampling> ProgramSight<Sampling> {
     fn runs(&self) -> impl Iterator<Item = &DrawRun<Sampling>> {
         fade_mixes(&self.fades).chain(self.blur.iter().map(|blur| &blur.blurred_over))
+    }
+
+    fn runs_mut(&mut self) -> impl Iterator<Item = &mut DrawRun<Sampling>> {
+        fade_mixes_mut(&mut self.fades)
+            .chain(self.blur.iter_mut().map(|blur| &mut blur.blurred_over))
     }
 
     fn views_through_fades(&self) -> usize {
@@ -176,6 +187,17 @@ impl<Sampling> GeometryRun<Sampling> {
             Self::Program { sight, runs } => (Some(sight), runs.as_slice()),
         };
         sight.into_iter().flat_map(ProgramSight::runs).chain(runs)
+    }
+
+    fn runs_mut(&mut self) -> impl Iterator<Item = &mut DrawRun<Sampling>> {
+        let (sight, runs) = match self {
+            Self::Draw(run) => (None, std::slice::from_mut(run)),
+            Self::Program { sight, runs } => (Some(sight), runs.as_mut_slice()),
+        };
+        sight
+            .into_iter()
+            .flat_map(ProgramSight::runs_mut)
+            .chain(runs)
     }
 
     fn views_through_fades(&self) -> usize {
@@ -211,6 +233,16 @@ impl<Sampling> Step<Sampling> {
             Self::Geometry { runs, .. } => runs.iter().flat_map(GeometryRun::runs).collect(),
             Self::Backdrop { fades, run, .. } => fade_mixes(fades).chain([run]).collect(),
             Self::Composite { filter, run, .. } => filter.iter().chain([run]).collect(),
+        }
+    }
+
+    pub fn runs_mut(&mut self) -> Vec<&mut DrawRun<Sampling>> {
+        match self {
+            Self::Geometry { runs, .. } => {
+                runs.iter_mut().flat_map(GeometryRun::runs_mut).collect()
+            }
+            Self::Backdrop { fades, run, .. } => fade_mixes_mut(fades).chain([run]).collect(),
+            Self::Composite { filter, run, .. } => filter.iter_mut().chain([run]).collect(),
         }
     }
 

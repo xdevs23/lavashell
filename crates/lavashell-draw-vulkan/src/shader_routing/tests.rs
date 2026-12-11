@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod async_compile;
 mod axis_routing;
 mod calibrated_cache;
 mod format_workloads;
@@ -346,7 +347,8 @@ fn every_menu_partition_draws_the_working_pixels_the_full_group_draws()
 -> Result<(), DeviceTestFailure> {
     let device = open_test_device()?;
     let cache = PipelineCache::new(&device, None)?;
-    let mut backend = VulkanDrawBackend::new(&cache, &ProgramLayer::default())?;
+    let mut backend =
+        VulkanDrawBackend::probing(Pipelines::new(&cache, &ProgramLayer::default())?)?;
     let plan = every_class_scene()?;
     let mut reader = Reader::new(&device)?;
     let mut target = readable_working_target(&device, &mut reader)?;
@@ -370,7 +372,8 @@ fn axis_rrect_band_and_cutout_draw_identical_working_pixels_under_full_and_speci
 -> Result<(), DeviceTestFailure> {
     let device = open_test_device()?;
     let cache = PipelineCache::new(&device, None)?;
-    let mut backend = VulkanDrawBackend::new(&cache, &ProgramLayer::default())?;
+    let mut backend =
+        VulkanDrawBackend::probing(Pipelines::new(&cache, &ProgramLayer::default())?)?;
     let mut session = FrameSession::default();
     let mut draft = session.begin(PixelExtent::new(SIDE, SIDE)?);
     draft.clear(WorkingColor::from_srgb_u8(20, 24, 32, 255));
@@ -497,12 +500,13 @@ fn a_cheaper_partition_found_by_an_evaluation_is_prebuilt_by_the_worker_into_the
     let built_by_the_renderer = renderer_cache.pipelines_built();
     let Some(CalibrationState::Calibrated {
         link: Some(link),
-        awaits_prebuilt: true,
+        pending_prebuild: Some(pending),
         ..
     }) = calibration_of(&mut stored.backend)
     else {
         return Err(DeviceTestFailure::Missing("a prebuild request"));
     };
+    assert!(!pending.is_empty());
     link.join();
     let built_by_the_worker = link.built_pipelines.cache().pipelines_built();
     assert_ne!(built_by_the_worker, 0);

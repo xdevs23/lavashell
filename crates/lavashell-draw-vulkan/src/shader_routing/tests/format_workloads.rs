@@ -40,7 +40,7 @@ fn workloads_stay_partitioned_by_target_format_and_prebuild_per_format()
     calibration.state = CalibrationState::Calibrated {
         link: Some(probe_link),
         costs,
-        awaits_prebuilt: false,
+        pending_prebuild: None,
     };
     calibration.frames_since_evaluation = FRAMES_BETWEEN_EVALUATIONS - 1;
 

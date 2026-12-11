@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{SIDE, gradient, read_working, readable_working_target, rounded, solid};
 use crate::VulkanDrawBackend;
+use crate::pipelines::Pipelines;
 use crate::test_device::{DeviceTestFailure, open_test_device};
 use lavashell_draw::{
     Clip, ClipShape, ClipSide, FillRule, FramePlanner, FrameSession, PathCommand, PathContour,
@@ -17,7 +18,8 @@ fn outside_drop_shadow_and_exact_containment_match_under_full_and_specialized_pa
 -> Result<(), DeviceTestFailure> {
     let device = open_test_device()?;
     let cache = PipelineCache::new(&device, None)?;
-    let mut backend = VulkanDrawBackend::new(&cache, &ProgramLayer::default())?;
+    let mut backend =
+        VulkanDrawBackend::probing(Pipelines::new(&cache, &ProgramLayer::default())?)?;
     let mut session = FrameSession::default();
     let mut draft = session.begin(PixelExtent::new(SIDE, SIDE)?);
     draft.clear(WorkingColor::from_srgb_u8(20, 24, 32, 255));

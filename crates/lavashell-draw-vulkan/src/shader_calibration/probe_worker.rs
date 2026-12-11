@@ -75,9 +75,15 @@ struct ProbeSession {
     plans: HashMap<ProbeScene, (ProbeSize, ExecutionPlan)>,
 }
 
+enum ProbeSessionState {
+    Unstarted,
+    Active(Box<ProbeSession>),
+    Finished,
+}
+
 pub(crate) struct ProbeWorker {
     backend: VulkanDrawBackend,
-    session: Option<ProbeSession>,
+    session: ProbeSessionState,
     replies: Sender<ProbeReply>,
     cancelled: Arc<AtomicBool>,
 }
@@ -198,29 +204,37 @@ impl ProbeSession {
 }
 
 impl ProbeWorker {
-    pub(crate) fn start(
+    pub(crate) const fn start(
         backend: VulkanDrawBackend,
         replies: Sender<ProbeReply>,
         cancelled: Arc<AtomicBool>,
-    ) -> Result<Self, ProbeFailure> {
-        let session = ProbeSession::new(&backend.resources.device)?;
-        Ok(Self {
+    ) -> Self {
+        Self {
             backend,
-            session: Some(session),
+            session: ProbeSessionState::Unstarted,
             replies,
             cancelled,
-        })
+        }
     }
 
     fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
     }
 
+    fn ensure_session(&mut self) -> Result<(), ProbeFailure> {
+        if matches!(self.session, ProbeSessionState::Unstarted) {
+            let started = ProbeSession::new(&self.backend.resources.device)?;
+            self.session = ProbeSessionState::Active(Box::new(started));
+        }
+        Ok(())
+    }
+
     fn probe_once(&mut self) -> Result<Flow, ProbeFailure> {
         if self.is_cancelled() {
             return Ok(Flow::Stop);
         }
-        let Some(session) = &mut self.session else {
+        self.ensure_session()?;
+        let ProbeSessionState::Active(session) = &mut self.session else {
             return Ok(Flow::Continue);
         };
         let Some(frame) = session.probing.next_frame() else {
@@ -230,7 +244,9 @@ impl ProbeWorker {
         let Some(table) = session.probing.record(time)? else {
             return Ok(Flow::Continue);
         };
-        if let Some(finished) = self.session.take() {
+        if let ProbeSessionState::Active(finished) =
+            std::mem::replace(&mut self.session, ProbeSessionState::Finished)
+        {
             self.backend.retire_surface(finished.target.key());
         }
         self.replies.push(ProbeReply::Calibrated(table))?;

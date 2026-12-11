@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{BlurJob, BlurPass};
-use lavashell_draw::{BlurEdgeMode, PixelRange};
-use lavashell_draw_shaders::BlurStep;
+use super::{
+    BlurJob, BlurPass, DrawRun, FadeBelow, GeometryRun, ProgramSight, Shading, SightBlur, Step,
+};
+use lavashell_draw::{BlendMode, BlurEdgeMode, PixelRange};
+use lavashell_draw_shaders::{
+    BlendRoute, BlurStep, Brushing, ExternalBrushing, MenuGroup, ShaderGroup,
+};
 
 fn job(levels: usize) -> BlurJob {
     let read = PixelRange {
@@ -108,5 +112,102 @@ fn a_blur_clips_convolution_and_upsample_passes_to_written_grown_by_upsample_rea
                 },
             },
         ]
+    );
+}
+
+fn draw_run(shading: Shading<()>, index: u32) -> DrawRun<()> {
+    DrawRun {
+        shading,
+        mode: BlendMode::SrcOver,
+        route: BlendRoute::SingleSource(BlendMode::SrcOver),
+        instances: index..(index + 1),
+        reads: None,
+        scissor: PixelRange {
+            columns: 0..10,
+            rows: 0..10,
+        },
+        mask: None,
+        image: None,
+    }
+}
+
+#[test]
+fn runs_mut_visits_and_updates_every_run_across_geometry_backdrop_and_composite_steps() {
+    let rects = Shading::Built(Brushing::Shape, MenuGroup::Rects.group());
+    let full = Shading::Built(Brushing::Shape, ShaderGroup::full());
+    let external = Shading::External(ExternalBrushing::Image, ());
+    let range = PixelRange {
+        columns: 0..10,
+        rows: 0..10,
+    };
+
+    let mut steps = [
+        Step::Geometry {
+            target: 0,
+            start: None,
+            runs: vec![
+                GeometryRun::Draw(draw_run(rects, 0)),
+                GeometryRun::Program {
+                    sight: ProgramSight {
+                        fades: vec![FadeBelow {
+                            below: 0,
+                            mix: draw_run(rects, 1),
+                        }],
+                        read: range.clone(),
+                        blur: Some(SightBlur {
+                            job: job(1),
+                            blurred_over: draw_run(rects, 2),
+                        }),
+                    },
+                    runs: vec![draw_run(external, 3)],
+                },
+            ],
+        },
+        Step::Backdrop {
+            target: 0,
+            written: range.clone(),
+            fades: vec![FadeBelow {
+                below: 0,
+                mix: draw_run(rects, 4),
+            }],
+            blur: job(1),
+            run: draw_run(rects, 5),
+        },
+        Step::Composite {
+            source: 1,
+            destination: 0,
+            bounds: range,
+            filter: Some(draw_run(rects, 6)),
+            blur: None,
+            run: draw_run(rects, 7),
+        },
+    ];
+
+    let expected_order: Vec<u32> = steps
+        .iter()
+        .flat_map(Step::runs)
+        .map(|run| run.instances.start)
+        .collect();
+    assert_eq!(expected_order, vec![0, 1, 2, 3, 4, 5, 6, 7]);
+
+    let mut visited_order = Vec::new();
+    for step in &mut steps {
+        for run in step.runs_mut() {
+            visited_order.push(run.instances.start);
+            if matches!(run.shading, Shading::Built(Brushing::Shape, _)) {
+                run.shading = full;
+            }
+        }
+    }
+    assert_eq!(visited_order, expected_order);
+
+    let updated: Vec<Shading<()>> = steps
+        .iter()
+        .flat_map(Step::runs)
+        .map(|run| run.shading)
+        .collect();
+    assert_eq!(
+        updated,
+        vec![full, full, full, external, full, full, full, full]
     );
 }

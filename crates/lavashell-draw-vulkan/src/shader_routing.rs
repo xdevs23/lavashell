@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::VulkanDrawBackend;
+use crate::pipeline_compiler::AsyncCompiler;
 use crate::pipelines::{PipelineKey, Pipelines, TargetFormat};
 use crate::shader_calibration::{
     CalibrationKey, ProbeReply, ProbeRequest, ProbeWorker, StoredCalibration,
@@ -10,7 +11,7 @@ use lavashell_draw_gpu::{CostTable, PieceRouting, WorkloadTracker};
 use lavashell_draw_shaders::Partition;
 use lavashell_error_chain::message_chain;
 use lavashell_vulkan::{CopiedPipelineCache, MeasuredShaderCalibration, ShaderProbes};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -18,6 +19,7 @@ const FRAMES_BETWEEN_EVALUATIONS: u32 = 120;
 
 pub(crate) struct ShaderRouting {
     partition: Arc<Partition>,
+    compiler: Option<AsyncCompiler>,
     calibration: Option<Calibration>,
 }
 
@@ -39,7 +41,7 @@ enum CalibrationState {
     Calibrated {
         link: Option<ProbeLink>,
         costs: CostTable,
-        awaits_prebuilt: bool,
+        pending_prebuild: Option<HashSet<PipelineKey>>,
     },
 }
 
@@ -90,6 +92,15 @@ impl ShaderRouting {
     pub(crate) const fn fixed(partition: Arc<Partition>) -> Self {
         Self {
             partition,
+            compiler: None,
+            calibration: None,
+        }
+    }
+
+    pub(crate) fn asynchronous(partition: Arc<Partition>) -> Self {
+        Self {
+            partition,
+            compiler: Some(AsyncCompiler::new()),
             calibration: None,
         }
     }
@@ -104,26 +115,34 @@ impl ShaderRouting {
             Partition::specialized,
             |StoredCalibration { costs, members }| costs.partition(*members),
         ));
-        let state = match (restored, probes) {
-            (_, ShaderProbes::Forbidden) => return Self::fixed(partition),
-            (Some(StoredCalibration { costs, .. }), ShaderProbes::Allowed) => {
-                CalibrationState::Calibrated {
+        let calibration = match (restored, probes) {
+            (_, ShaderProbes::Forbidden) => None,
+            (Some(StoredCalibration { costs, .. }), ShaderProbes::Allowed) => Some(Calibration {
+                store,
+                state: CalibrationState::Calibrated {
                     link: None,
                     costs,
-                    awaits_prebuilt: false,
-                }
-            }
-            (None, ShaderProbes::Allowed) => CalibrationState::BeforeAFinishedFrame,
-        };
-        Self {
-            partition,
-            calibration: Some(Calibration {
-                store,
-                state,
+                    pending_prebuild: None,
+                },
                 workloads: HashMap::new(),
                 frames_since_evaluation: 0,
             }),
+            (None, ShaderProbes::Allowed) => Some(Calibration {
+                store,
+                state: CalibrationState::BeforeAFinishedFrame,
+                workloads: HashMap::new(),
+                frames_since_evaluation: 0,
+            }),
+        };
+        Self {
+            partition,
+            compiler: Some(AsyncCompiler::new()),
+            calibration,
         }
+    }
+
+    pub(crate) const fn compiles_asynchronously(&self) -> bool {
+        self.compiler.is_some()
     }
 
     pub(crate) fn route_by(&mut self, partition: Arc<Partition>) {
@@ -140,18 +159,43 @@ impl ShaderRouting {
     }
 
     pub(crate) fn start_frame(&mut self, pipelines: &mut Pipelines) {
+        self.compiler =
+            (self.compiler.take()).and_then(|compiler| compiler.adopt_replies(pipelines));
         self.calibration = (self.calibration.take())
             .and_then(|calibration| calibration.take_replies(pipelines, &mut self.partition));
     }
 
+    pub(crate) fn request_compile(&mut self, pipelines: &Pipelines, keys: Vec<PipelineKey>) {
+        let pending_prebuild = (self.calibration.as_ref()).and_then(Calibration::pending_prebuild);
+        let keys = match pending_prebuild {
+            Some(pending) => keys
+                .into_iter()
+                .filter(|key| !pending.contains(key))
+                .collect(),
+            None => keys,
+        };
+        self.compiler =
+            (self.compiler.take()).and_then(|compiler| compiler.request(pipelines, keys));
+    }
+
     pub(crate) fn frame_submitted(&mut self, pipelines: &Pipelines, finished_a_frame: bool) {
+        let compiler = self.compiler.as_ref();
         self.calibration = (self.calibration.take()).and_then(|calibration| {
-            calibration.request(pipelines, &self.partition, finished_a_frame)
+            calibration.request(pipelines, &self.partition, compiler, finished_a_frame)
         });
     }
 }
 
 impl Calibration {
+    const fn pending_prebuild(&self) -> Option<&HashSet<PipelineKey>> {
+        match &self.state {
+            CalibrationState::Calibrated {
+                pending_prebuild, ..
+            } => pending_prebuild.as_ref(),
+            CalibrationState::BeforeAFinishedFrame | CalibrationState::Probing(_) => None,
+        }
+    }
+
     fn take_replies(
         self,
         pipelines: &mut Pipelines,
@@ -168,6 +212,7 @@ impl Calibration {
         mut self,
         pipelines: &Pipelines,
         partition: &Partition,
+        compiler: Option<&AsyncCompiler>,
         finished_a_frame: bool,
     ) -> Option<Self> {
         self.frames_since_evaluation += 1;
@@ -176,7 +221,8 @@ impl Calibration {
             evaluates,
             finished_a_frame,
         };
-        let state = (self.state).request(pipelines, partition, &self.workloads, progress)?;
+        let state =
+            (self.state).request(pipelines, partition, &self.workloads, compiler, progress)?;
         if evaluates {
             self.frames_since_evaluation = 0;
             for tracker in self.workloads.values_mut() {
@@ -193,16 +239,16 @@ impl CalibrationState {
         pipelines: &mut Pipelines,
         partition: &mut Arc<Partition>,
     ) -> Option<(Self, bool)> {
-        let (mut link, mut costs, mut awaits_prebuilt) = match self {
+        let (mut link, mut costs, mut pending_prebuild) = match self {
             Self::BeforeAFinishedFrame | Self::Calibrated { link: None, .. } => {
                 return Some((self, false));
             }
-            Self::Probing(link) => (link, None, false),
+            Self::Probing(link) => (link, None, None),
             Self::Calibrated {
                 link: Some(link),
                 costs,
-                awaits_prebuilt,
-            } => (link, Some(costs), awaits_prebuilt),
+                pending_prebuild,
+            } => (link, Some(costs), pending_prebuild),
         };
         let Ok(replies) = link.replies.take_arrived() else {
             link.stop();
@@ -222,7 +268,7 @@ impl CalibrationState {
                     link.keep_built_pipelines();
                     pipelines.adopt(prebuilt);
                     *partition = cheaper;
-                    awaits_prebuilt = false;
+                    pending_prebuild = None;
                 }
             }
         }
@@ -230,7 +276,7 @@ impl CalibrationState {
             Some(costs) => Self::Calibrated {
                 link: Some(link),
                 costs,
-                awaits_prebuilt,
+                pending_prebuild,
             },
             None => Self::Probing(link),
         };
@@ -242,17 +288,30 @@ impl CalibrationState {
         pipelines: &Pipelines,
         partition: &Partition,
         workloads: &HashMap<TargetFormat, WorkloadTracker>,
+        compiler: Option<&AsyncCompiler>,
         progress: FrameProgress,
     ) -> Option<Self> {
+        let compiling = compiler.is_some_and(AsyncCompiler::has_in_flight);
         match self {
             Self::BeforeAFinishedFrame if progress.finished_a_frame => {
-                ProbeLink::start(pipelines)?.send(ProbeRequest::Tick, Self::Probing)
+                let link = ProbeLink::start(pipelines)?;
+                if compiling {
+                    Some(Self::Probing(link))
+                } else {
+                    link.send(ProbeRequest::Tick, Self::Probing)
+                }
             }
-            Self::Probing(link) => link.send(ProbeRequest::Tick, Self::Probing),
+            Self::Probing(link) => {
+                if compiling {
+                    Some(Self::Probing(link))
+                } else {
+                    link.send(ProbeRequest::Tick, Self::Probing)
+                }
+            }
             Self::Calibrated {
                 link,
                 costs,
-                awaits_prebuilt: false,
+                pending_prebuild: None,
             } if progress.evaluates => {
                 let mut combined = WorkloadTracker::default();
                 for workload in workloads.values() {
@@ -262,10 +321,11 @@ impl CalibrationState {
                     return Some(Self::Calibrated {
                         link,
                         costs,
-                        awaits_prebuilt: false,
+                        pending_prebuild: None,
                     });
                 };
-                let keys = (workloads.iter())
+                let mut seen = HashSet::new();
+                let keys: Vec<PipelineKey> = (workloads.iter())
                     .flat_map(|(&format, workload)| {
                         let cheaper = &cheaper;
                         workload.drawn().map(move |drawn| {
@@ -273,7 +333,11 @@ impl CalibrationState {
                             PipelineKey::Draw(drawn.brushing, drawn.route, group, format)
                         })
                     })
-                    .filter(|key| !pipelines.is_built(*key))
+                    .filter(|key| {
+                        !pipelines.is_built(*key)
+                            && !compiler.is_some_and(|pending| pending.is_in_flight(*key))
+                            && seen.insert(*key)
+                    })
                     .collect();
                 let prebuild = ProbeRequest::Prebuild {
                     partition: Arc::new(cheaper),
@@ -283,7 +347,7 @@ impl CalibrationState {
                 link.send(prebuild, |link| Self::Calibrated {
                     link: Some(link),
                     costs,
-                    awaits_prebuilt: true,
+                    pending_prebuild: Some(seen),
                 })
             }
             Self::BeforeAFinishedFrame | Self::Calibrated { .. } => Some(self),
@@ -311,7 +375,7 @@ impl ProbeLink {
         let worker_cancelled = Arc::clone(&cancelled);
         let started = spawn("lavashell-shader-probes", inbox, move || {
             let backend = VulkanDrawBackend::probing(shared).map_err(DrawError::from)?;
-            ProbeWorker::start(backend, replies_to, worker_cancelled)
+            Ok(ProbeWorker::start(backend, replies_to, worker_cancelled))
         });
         match started {
             Ok(handle) => Some(Self {
