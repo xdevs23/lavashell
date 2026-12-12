@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::recorder::{BlurDraw, ScratchSlot, StepRecorder};
 use crate::error::{CountedValue, GpuDrawError};
-use crate::pass_constants::{
-    BlurSourceWindow, HalfScaleUpsample, SampledWindow, signed_coordinate,
-};
+use crate::pass_constants::{BlurSourceWindow, SampledWindow, UpsampledLayer, signed_coordinate};
 use crate::pixel_ranges::covers_no_pixels;
 use crate::scratch_size::ScratchShelves;
 use crate::steps::{BlurJob, BlurPass};
@@ -84,14 +82,18 @@ pub(super) fn record_blur_batch<Recorder: StepRecorder>(
         }
     }
     recorder.ready_to_sample(&source)?;
-    let sampled = |index: usize| SampledWindow {
-        offset: first_sources[index].window.offset,
-        source_origin: final_origins[index],
-        valid: windows[index].window.valid,
-        upsample: (jobs[index].0.levels >= 1).then_some(HalfScaleUpsample {
-            edge: jobs[index].0.edge,
-            source_size: windows[index].size,
-        }),
+    let sampled = |index: usize| {
+        let job = jobs[index].0;
+        SampledWindow {
+            offset: first_sources[index].window.offset,
+            source_origin: final_origins[index],
+            valid: windows[index].window.valid,
+            upsample: job.final_upsample_scale().map(|scale| UpsampledLayer {
+                scale,
+                edge: job.edge,
+                source_size: windows[index].size,
+            }),
+        }
     };
     Ok(BlurredBatch {
         view: source,

@@ -338,7 +338,9 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         Ok(BlurJob {
             read: plan.read_region(written, self.extent)?,
             written: written.clone(),
-            levels: usize::try_from(plan.downsample_levels())
+            four_x_levels: usize::try_from(plan.four_x_levels())
+                .map_err(GpuDrawError::range(CountedValue::BlurLevels))?,
+            two_x_levels: usize::try_from(plan.two_x_levels())
                 .map_err(GpuDrawError::range(CountedValue::BlurLevels))?,
             edge: plan.edge_mode(),
             radius: plan.residual_radius(),

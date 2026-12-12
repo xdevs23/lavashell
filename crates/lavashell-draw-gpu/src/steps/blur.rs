@@ -1,33 +1,67 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{BlurJob, BlurPass};
+use crate::pass_constants::BlurScale;
 use crate::pixel_ranges::covers_no_pixels;
 use lavashell_draw::PixelRange;
 use lavashell_draw_shaders::BlurStep;
-use std::iter::successors;
 use std::ops::Range;
 
 const DOWNSAMPLE_BILINEAR_TAPS: u64 = 4;
+const DOWNSAMPLE4_BILINEAR_TAPS: u64 = 16;
+
+impl BlurScale {
+    const fn downsample_step(self) -> BlurStep {
+        match self {
+            Self::Half => BlurStep::Downsample,
+            Self::Quarter => BlurStep::Downsample4,
+        }
+    }
+
+    const fn upsample_step(self) -> BlurStep {
+        match self {
+            Self::Half => BlurStep::Upsample,
+            Self::Quarter => BlurStep::Upsample4,
+        }
+    }
+
+    const fn downsample_taps(self) -> u64 {
+        match self {
+            Self::Half => DOWNSAMPLE_BILINEAR_TAPS,
+            Self::Quarter => DOWNSAMPLE4_BILINEAR_TAPS,
+        }
+    }
+
+    fn upsample_source_axis(self, needed: &Range<u32>, coarse_size: u32) -> Range<u32> {
+        if needed.start >= needed.end || coarse_size == 0 {
+            return 0..0;
+        }
+        let (start, end) = match self {
+            Self::Half => (
+                needed.start.saturating_sub(1) / 2,
+                (needed.end / 2).saturating_add(1),
+            ),
+            Self::Quarter => (
+                needed.start.saturating_sub(2) / 4,
+                (needed.end.saturating_add(1) / 4).saturating_add(1),
+            ),
+        };
+        let start = start.min(coarse_size);
+        start..end.min(coarse_size).max(start)
+    }
+
+    fn upsample_source_range(self, needed: &PixelRange, coarse_size: [u32; 2]) -> PixelRange {
+        PixelRange {
+            columns: self.upsample_source_axis(&needed.columns, coarse_size[0]),
+            rows: self.upsample_source_axis(&needed.rows, coarse_size[1]),
+        }
+    }
+}
 
 struct PyramidPlan {
+    scales: Vec<BlurScale>,
     sizes: Vec<[u32; 2]>,
     needed: Vec<PixelRange>,
     convolve_2d: bool,
-}
-
-fn upsample_source_axis(needed: &Range<u32>, coarse_size: u32) -> Range<u32> {
-    if needed.start >= needed.end || coarse_size == 0 {
-        return 0..0;
-    }
-    let start = (needed.start.saturating_sub(1) / 2).min(coarse_size);
-    let end = ((needed.end / 2).saturating_add(1)).min(coarse_size);
-    start..end.max(start)
-}
-
-fn upsample_source_range(needed: &PixelRange, coarse_size: [u32; 2]) -> PixelRange {
-    PixelRange {
-        columns: upsample_source_axis(&needed.columns, coarse_size[0]),
-        rows: upsample_source_axis(&needed.rows, coarse_size[1]),
-    }
 }
 
 fn convolve_rows_written(need: &PixelRange, height: u32, radius: u32) -> PixelRange {
@@ -55,12 +89,13 @@ fn bilinear_taps_1d(radius: u32) -> u64 {
 }
 
 fn prefers_convolve_2d(
-    levels: usize,
+    scales: &[BlurScale],
     sizes: &[[u32; 2]],
     needed: &[PixelRange],
     radius: u32,
 ) -> bool {
-    if levels == 0 {
+    let steps = scales.len();
+    if steps == 0 {
         return false;
     }
     let taps = bilinear_taps_1d(radius);
@@ -71,14 +106,15 @@ fn prefers_convolve_2d(
     if extra_taps == 0 {
         return true;
     }
-    let Some(extra_fetches) = range_area(&needed[levels]).checked_mul(extra_taps) else {
+    let Some(extra_fetches) = range_area(&needed[steps]).checked_mul(extra_taps) else {
         return false;
     };
-    let downsample_fetches: u64 = sizes[1..]
+    let downsample_fetches: u64 = scales
         .iter()
-        .map(|&size| extent_area(size).saturating_mul(DOWNSAMPLE_BILINEAR_TAPS))
+        .zip(&sizes[1..])
+        .map(|(&scale, &size)| extent_area(size).saturating_mul(scale.downsample_taps()))
         .fold(0, u64::saturating_add);
-    let upsample_fetches: u64 = needed[1..levels]
+    let upsample_fetches: u64 = needed[1..steps]
         .iter()
         .map(range_area)
         .fold(0, u64::saturating_add);
@@ -86,6 +122,11 @@ fn prefers_convolve_2d(
 }
 
 impl BlurJob {
+    fn step_scales(&self) -> impl Iterator<Item = BlurScale> {
+        std::iter::repeat_n(BlurScale::Quarter, self.four_x_levels)
+            .chain(std::iter::repeat_n(BlurScale::Half, self.two_x_levels))
+    }
+
     #[must_use]
     pub const fn read_size(&self) -> [u32; 2] {
         [
@@ -98,13 +139,15 @@ impl BlurJob {
     }
 
     #[must_use]
-    pub const fn scratch_size(&self) -> [u32; 2] {
-        let [width, height] = self.read_size();
-        if self.levels == 0 {
-            [width, height]
-        } else {
-            [width.div_ceil(2), height.div_ceil(2)]
-        }
+    pub fn final_upsample_scale(&self) -> Option<BlurScale> {
+        self.step_scales().next()
+    }
+
+    #[must_use]
+    pub fn scratch_size(&self) -> [u32; 2] {
+        let read = self.read_size();
+        self.final_upsample_scale()
+            .map_or(read, |scale| scale.scaled_extent(read))
     }
 
     fn local_written(&self) -> PixelRange {
@@ -120,19 +163,25 @@ impl BlurJob {
     }
 
     fn pyramid_plan(&self) -> PyramidPlan {
-        let halved = |[width, height]: [u32; 2]| [width.div_ceil(2), height.div_ceil(2)];
-        let sizes: Vec<[u32; 2]> = successors(Some(self.read_size()), |&size| Some(halved(size)))
-            .take(self.levels + 1)
-            .collect();
-        let mut needed = Vec::with_capacity(self.levels + 1);
-        let mut current = self.local_written();
-        needed.push(current.clone());
-        for &size in &sizes[1..] {
-            current = upsample_source_range(&current, size);
-            needed.push(current.clone());
+        let scales: Vec<BlurScale> = self.step_scales().collect();
+        let step_count = scales.len();
+        let mut sizes = Vec::with_capacity(step_count + 1);
+        let mut current_size = self.read_size();
+        sizes.push(current_size);
+        for &scale in &scales {
+            current_size = scale.scaled_extent(current_size);
+            sizes.push(current_size);
         }
-        let convolve_2d = prefers_convolve_2d(self.levels, &sizes, &needed, self.radius);
+        let mut needed = Vec::with_capacity(step_count + 1);
+        let mut current_need = self.local_written();
+        needed.push(current_need.clone());
+        for (&scale, &size) in scales.iter().zip(&sizes[1..]) {
+            current_need = scale.upsample_source_range(&current_need, size);
+            needed.push(current_need.clone());
+        }
+        let convolve_2d = prefers_convolve_2d(&scales, &sizes, &needed, self.radius);
         PyramidPlan {
+            scales,
             sizes,
             needed,
             convolve_2d,
@@ -147,20 +196,25 @@ impl BlurJob {
     #[must_use]
     pub fn pass_sequence(&self) -> Vec<BlurPass> {
         let PyramidPlan {
+            scales,
             sizes,
             needed,
             convolve_2d,
         } = self.pyramid_plan();
-        let coarsest = sizes[self.levels];
-        let coarsest_need = &needed[self.levels];
-        let downsamples = sizes[1..].iter().map(|&size| BlurPass {
-            step: BlurStep::Downsample,
-            size,
-            written: PixelRange {
-                columns: 0..size[0],
-                rows: 0..size[1],
-            },
-        });
+        let steps = scales.len();
+        let coarsest = sizes[steps];
+        let coarsest_need = &needed[steps];
+        let downsamples = scales
+            .iter()
+            .zip(&sizes[1..])
+            .map(|(&scale, &size)| BlurPass {
+                step: scale.downsample_step(),
+                size,
+                written: PixelRange {
+                    columns: 0..size[0],
+                    rows: 0..size[1],
+                },
+            });
         let convolutions = if convolve_2d {
             vec![BlurPass {
                 step: BlurStep::Convolve2d,
@@ -181,8 +235,8 @@ impl BlurJob {
                 },
             ]
         };
-        let upsamples = (1..self.levels).rev().map(|level| BlurPass {
-            step: BlurStep::Upsample,
+        let upsamples = (1..steps).rev().map(|level| BlurPass {
+            step: scales[level].upsample_step(),
             size: sizes[level],
             written: needed[level].clone(),
         });

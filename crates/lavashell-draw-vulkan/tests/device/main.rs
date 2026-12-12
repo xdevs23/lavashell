@@ -3,6 +3,7 @@
 
 mod axis_band_split;
 mod axis_rrect;
+mod blur_pyramid;
 mod clipped_program_edges;
 mod coalesced_brushing;
 mod color_glyphs;

@@ -16,7 +16,8 @@ fn job(levels: usize) -> BlurJob {
     BlurJob {
         written: read.clone(),
         read,
-        levels,
+        four_x_levels: 0,
+        two_x_levels: levels,
         edge: BlurEdgeMode::Clamp,
         radius: 3,
         kernel_at: 0,
@@ -77,7 +78,8 @@ fn a_blur_clips_convolution_and_upsample_passes_to_written_grown_by_upsample_rea
             columns: 40..60,
             rows: 40..60,
         },
-        levels: 2,
+        four_x_levels: 0,
+        two_x_levels: 2,
         edge: BlurEdgeMode::Clamp,
         radius: 2,
         kernel_at: 0,
@@ -115,7 +117,8 @@ fn a_blur_clips_convolution_and_upsample_passes_to_written_grown_by_upsample_rea
             columns: 20..80,
             rows: 20..80,
         },
-        levels: 1,
+        four_x_levels: 0,
+        two_x_levels: 1,
         edge: BlurEdgeMode::Clamp,
         radius: 3,
         kernel_at: 0,
@@ -138,6 +141,78 @@ fn a_blur_clips_convolution_and_upsample_passes_to_written_grown_by_upsample_rea
                 written: PixelRange {
                     columns: 9..41,
                     rows: 9..41,
+                },
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_four_x_pyramid_uses_quarter_scratch_and_six_passes_for_sigma_56_header() {
+    let header = PixelRange {
+        columns: 0..1440,
+        rows: 0..413,
+    };
+    let blur = BlurJob {
+        read: header.clone(),
+        written: header,
+        four_x_levels: 2,
+        two_x_levels: 1,
+        edge: BlurEdgeMode::Clamp,
+        radius: 6,
+        kernel_at: 0,
+    };
+    assert_eq!(blur.scratch_size(), [360, 104]);
+    assert_eq!(
+        blur.pass_sequence(),
+        [
+            full_pass(BlurStep::Downsample4, [360, 104]),
+            full_pass(BlurStep::Downsample4, [90, 26]),
+            full_pass(BlurStep::Downsample, [45, 13]),
+            full_pass(BlurStep::Convolve2d, [45, 13]),
+            full_pass(BlurStep::Upsample, [90, 26]),
+            full_pass(BlurStep::Upsample4, [360, 104]),
+        ]
+    );
+}
+
+#[test]
+fn a_four_x_pyramid_clips_convolution_and_upsample_passes_with_exact_four_x_source_reach() {
+    let blur = BlurJob {
+        read: PixelRange {
+            columns: 0..160,
+            rows: 0..160,
+        },
+        written: PixelRange {
+            columns: 64..96,
+            rows: 64..96,
+        },
+        four_x_levels: 2,
+        two_x_levels: 0,
+        edge: BlurEdgeMode::Clamp,
+        radius: 2,
+        kernel_at: 0,
+    };
+    assert_eq!(blur.scratch_size(), [40, 40]);
+    assert_eq!(
+        blur.pass_sequence(),
+        [
+            full_pass(BlurStep::Downsample4, [40, 40]),
+            full_pass(BlurStep::Downsample4, [10, 10]),
+            BlurPass {
+                step: BlurStep::Convolve2d,
+                size: [10, 10],
+                written: PixelRange {
+                    columns: 3..7,
+                    rows: 3..7,
+                },
+            },
+            BlurPass {
+                step: BlurStep::Upsample4,
+                size: [40, 40],
+                written: PixelRange {
+                    columns: 15..25,
+                    rows: 15..25,
                 },
             },
         ]

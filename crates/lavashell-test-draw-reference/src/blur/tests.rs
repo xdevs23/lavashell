@@ -11,15 +11,17 @@ fn largest_difference(a: WorkingPixel, b: WorkingPixel) -> f64 {
         .fold(0.0_f64, |largest, (a, b)| largest.max((a - b).abs()))
 }
 
-fn variance_at_which_level_is_taken(level: u32) -> f64 {
-    (0..=level + 1)
-        .map(|added| 1.5 * libm::pow(4.0, f64::from(added)))
-        .sum()
-}
-
 fn sigmas_around_level_switches() -> impl Iterator<Item = (f64, f64)> {
-    (0..=3).map(|level| {
-        let switch = libm::sqrt(variance_at_which_level_is_taken(level));
+    [
+        1.5 + 6.0,
+        1.5 + 6.0 + 24.0,
+        5.5 + 88.0,
+        5.5 + 24.0 + 96.0,
+        5.5 + 24.0 + 96.0 + 384.0,
+    ]
+    .into_iter()
+    .map(|variance| {
+        let switch = libm::sqrt(variance);
         (switch * (1.0 - 1e-9), switch * (1.0 + 1e-9))
     })
 }
@@ -77,7 +79,7 @@ fn difference_from_the_separable_gaussian_on_a_square(sigma: f64) -> Result<f64,
 fn blur_pyramid_differs_from_the_separable_gaussian_by_less_than_0_004() -> Result<(), DrawError> {
     let sigmas = sigmas_around_level_switches()
         .map(|(_below, above)| above)
-        .chain([6.0, 48.0]);
+        .chain([6.0, 24.0, 48.0, 56.0, 84.0]);
     for sigma in sigmas {
         let error = difference_from_the_separable_gaussian_on_a_square(sigma)?;
         assert!(error < 0.004, "sigma {sigma}: blur pyramid error {error}");
@@ -101,27 +103,33 @@ fn blur_pyramid_impulse_response_has_the_variance_sigma_squared_within_0_1_perce
         .flat_map(<[f64; 2]>::from)
         .chain([1.0, 3.0, 7.0, 12.0]);
     for sigma in sigmas {
-        let mut image = WorkingImage::transparent(extent);
-        *image.pixel_mut(128, 128) = WorkingPixel::new([1.0; 4])?;
         let plan = BlurPyramidPlan::plan(PositiveScalar::new(sigma)?, BlurEdgeMode::Decal, extent)?;
-        let blurred = blur_pyramid(&image, plan)?;
-        let weights =
-            || (0..256).map(|x| (0..256).map(|y| blurred.pixel(x, y).alpha()).sum::<f64>());
-        let total: f64 = weights().sum();
-        let mean = (0_u32..)
-            .zip(weights())
-            .map(|(x, weight)| f64::from(x) * weight)
-            .sum::<f64>()
-            / total;
-        let variance = (0_u32..)
-            .zip(weights())
-            .map(|(x, weight)| (f64::from(x) - mean).powi(2) * weight)
-            .sum::<f64>()
-            / total;
-        let relative = (variance / (sigma * sigma) - 1.0).abs();
+        let phases = 4_u32.pow(plan.four_x_levels());
+        let mut variance_sum = 0.0;
+        for phase in 0..phases {
+            let mut image = WorkingImage::transparent(extent);
+            *image.pixel_mut(128 + phase, 128) = WorkingPixel::new([1.0; 4])?;
+            let blurred = blur_pyramid(&image, plan)?;
+            let weights =
+                || (0..256).map(|x| (0..256).map(|y| blurred.pixel(x, y).alpha()).sum::<f64>());
+            let total: f64 = weights().sum();
+            let mean = (0_u32..)
+                .zip(weights())
+                .map(|(x, weight)| f64::from(x) * weight)
+                .sum::<f64>()
+                / total;
+            let variance = (0_u32..)
+                .zip(weights())
+                .map(|(x, weight)| (f64::from(x) - mean).powi(2) * weight)
+                .sum::<f64>()
+                / total;
+            variance_sum += variance;
+        }
+        let average_variance = variance_sum / f64::from(phases);
+        let relative = (average_variance / (sigma * sigma) - 1.0).abs();
         assert!(
             relative < 1e-3,
-            "sigma {sigma}: variance {variance}, relative error {relative}"
+            "sigma {sigma}: variance {average_variance}, relative error {relative}"
         );
     }
     Ok(())

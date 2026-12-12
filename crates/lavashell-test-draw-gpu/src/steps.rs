@@ -64,7 +64,8 @@ fn blur_job() -> BlurJob {
     BlurJob {
         read: range(),
         written: range(),
-        levels: 0,
+        four_x_levels: 0,
+        two_x_levels: 0,
         edge: BlurEdgeMode::Clamp,
         radius: 1,
         kernel_at: 0,

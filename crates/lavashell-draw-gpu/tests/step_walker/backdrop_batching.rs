@@ -23,7 +23,8 @@ fn backdrop_draw(
         blur: BlurJob {
             read: area.clone(),
             written: area.clone(),
-            levels,
+            four_x_levels: 0,
+            two_x_levels: levels,
             edge: BlurEdgeMode::Clamp,
             radius: 2,
             kernel_at: 0,
@@ -35,7 +36,8 @@ fn backdrop_draw(
     }
 }
 
-fn half_clamp_window(
+fn upsampled_clamp_window(
+    scale: BlurScale,
     offset: [i32; 2],
     source_origin: [i32; 2],
     valid: [i32; 4],
@@ -45,7 +47,8 @@ fn half_clamp_window(
         offset,
         source_origin,
         valid,
-        upsample: Some(HalfScaleUpsample {
+        upsample: Some(UpsampledLayer {
+            scale,
             edge: BlurEdgeMode::Clamp,
             source_size,
         }),
@@ -144,7 +147,13 @@ fn two_disjoint_five_level_backdrops_and_following_emit_shared_blur_and_disjoint
             layered(
                 1..2,
                 View::Scratch(1),
-                half_clamp_window([0, 0], [0, 0], [0, 0, 720, 207], [720, 207]),
+                upsampled_clamp_window(
+                    BlurScale::Half,
+                    [0, 0],
+                    [0, 0],
+                    [0, 0, 720, 207],
+                    [720, 207],
+                ),
             ),
             drawn(3..4),
         ]
@@ -158,7 +167,13 @@ fn two_disjoint_five_level_backdrops_and_following_emit_shared_blur_and_disjoint
             layered(
                 2..3,
                 View::Scratch(1),
-                half_clamp_window([42, 2714], [0, 207], [0, 207, 678, 389], [678, 182]),
+                upsampled_clamp_window(
+                    BlurScale::Half,
+                    [42, 2714],
+                    [0, 207],
+                    [0, 207, 678, 389],
+                    [678, 182],
+                ),
             ),
             drawn(4..5),
         ]
@@ -218,7 +233,8 @@ fn side_by_side_disjoint_backdrops_pack_horizontally_in_scratch() -> Result<(), 
                 offset: [0, 0],
                 source_origin: [0, 0],
                 valid: [0, 0, 150, 200],
-                upsample: Some(HalfScaleUpsample {
+                upsample: Some(UpsampledLayer {
+                    scale: BlurScale::Half,
                     edge: BlurEdgeMode::Clamp,
                     source_size: [150, 200],
                 }),
@@ -235,7 +251,8 @@ fn side_by_side_disjoint_backdrops_pack_horizontally_in_scratch() -> Result<(), 
                 offset: [700, 0],
                 source_origin: [150, 0],
                 valid: [150, 0, 300, 200],
-                upsample: Some(HalfScaleUpsample {
+                upsample: Some(UpsampledLayer {
+                    scale: BlurScale::Half,
                     edge: BlurEdgeMode::Clamp,
                     source_size: [150, 200],
                 }),

@@ -42,7 +42,8 @@ pub struct DrawRun<Sampling> {
 pub struct BlurJob {
     pub read: PixelRange,
     pub written: PixelRange,
-    pub levels: usize,
+    pub four_x_levels: usize,
+    pub two_x_levels: usize,
     pub edge: BlurEdgeMode,
     pub radius: u32,
     pub kernel_at: u32,

@@ -51,6 +51,8 @@ enum_with_values! {
         None,
         Decal,
         Clamp,
+        QuarterDecal,
+        QuarterClamp,
     }
 
     const ALL;
@@ -293,6 +295,8 @@ impl ShaderCode for LayerUpsample {
             Self::None => 0,
             Self::Decal => 1,
             Self::Clamp => 2,
+            Self::QuarterDecal => 3,
+            Self::QuarterClamp => 4,
         }
     }
 }

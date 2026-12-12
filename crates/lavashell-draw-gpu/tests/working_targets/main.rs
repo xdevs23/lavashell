@@ -79,7 +79,8 @@ fn blurring_columns_and_rows(columns: u32, rows: u32) -> TestStep {
             blur: BlurJob {
                 written: read.clone(),
                 read,
-                levels: 0,
+                four_x_levels: 0,
+                two_x_levels: 0,
                 edge: BlurEdgeMode::Clamp,
                 radius: 1,
                 kernel_at: 0,
@@ -232,7 +233,8 @@ fn batched_multilevel_backdrops_size_scratch_from_their_packed_half_scale_envelo
                 blur: BlurJob {
                     read: header.clone(),
                     written: header,
-                    levels: 5,
+                    four_x_levels: 0,
+                    two_x_levels: 5,
                     edge: BlurEdgeMode::Clamp,
                     radius: 2,
                     kernel_at: 0,
@@ -244,7 +246,8 @@ fn batched_multilevel_backdrops_size_scratch_from_their_packed_half_scale_envelo
                 blur: BlurJob {
                     read: dock.clone(),
                     written: dock,
-                    levels: 5,
+                    four_x_levels: 0,
+                    two_x_levels: 5,
                     edge: BlurEdgeMode::Clamp,
                     radius: 2,
                     kernel_at: 0,

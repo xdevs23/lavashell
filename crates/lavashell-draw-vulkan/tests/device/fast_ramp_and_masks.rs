@@ -14,7 +14,7 @@ use lavashell_draw_gpu::{
     FrameData, FrameShading, InstanceSpace, PathTileCache, PieceRouting, RootInputs, RootStart,
     Step, SurfacePacking, WorkingSpace,
 };
-use lavashell_draw_shaders::{DualSource, Partition};
+use lavashell_draw_shaders::{BlurStep, DualSource, Partition};
 use lavashell_draw_vulkan::VulkanDrawError;
 use lavashell_test_draw_gpu::StandInSampling;
 use lavashell_test_draw_reference::ReferencePrecision;
@@ -266,15 +266,30 @@ fn folded_half_scale_upsample_blurs_emit_fewer_passes_and_match_reference()
         .map_err(VulkanDrawError::from)?;
 
     let blurs: Vec<_> = frame.steps.iter().flat_map(Step::blurs).collect();
-    assert_eq!(blurs.len(), 3);
-    for job in blurs {
-        assert!(job.levels >= 1, "expected multi-level blur job");
-        assert_eq!(
-            job.pass_sequence().len(),
-            2 * job.levels + 1,
-            "expected folded final upsample to drop 1 pass"
-        );
-    }
+    let blur_steps: Vec<Vec<BlurStep>> = blurs
+        .iter()
+        .map(|job| {
+            job.pass_sequence()
+                .into_iter()
+                .map(|pass| pass.step)
+                .collect()
+        })
+        .collect();
+    let two_level_2d = vec![
+        BlurStep::Downsample,
+        BlurStep::Downsample,
+        BlurStep::Convolve2d,
+        BlurStep::Upsample,
+    ];
+    let one_level_separable = vec![
+        BlurStep::Downsample,
+        BlurStep::ConvolveRows,
+        BlurStep::ConvolveColumns,
+    ];
+    assert_eq!(
+        blur_steps,
+        [two_level_2d.clone(), two_level_2d, one_level_separable]
+    );
 
     parity_with_reference(scene)?.assert_within_bounds("folded half-scale backdrop and group blur");
     Ok(())

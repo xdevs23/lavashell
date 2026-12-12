@@ -150,7 +150,7 @@ fn local_position(position: vec4<f32>, offset: vec2<f32>) -> vec2<f32> {
     return position.xy - offset;
 }
 
-fn layer_half_sample(at: vec2<i32>, edge: u32) -> vec4<f32> {
+fn layer_coarse_sample(at: vec2<i32>, edge: u32) -> vec4<f32> {
     var local = at;
     if (edge == EDGE_DECAL) {
         if (any(local < vec2<i32>(0)) || any(local >= constants.layer_source_size)) {
@@ -174,8 +174,11 @@ fn layer_texel(pixel: vec2<i32>) -> vec4<f32> {
         {
             return vec4<f32>(0.0);
         }
+        let quarter = constants.layer_upsample == LAYER_UPSAMPLE_QUARTER_DECAL
+            || constants.layer_upsample == LAYER_UPSAMPLE_QUARTER_CLAMP;
+        let scale = select(0.5, 0.25, quarter);
         let origin = constants.layer_source_origin;
-        let coord = (vec2<f32>(at) + vec2<f32>(0.5)) * 0.5 + vec2<f32>(origin);
+        let coord = (vec2<f32>(at) + vec2<f32>(0.5)) * scale + vec2<f32>(origin);
         let safe_min = vec2<f32>(max(origin, constants.layer_valid_min)) + vec2<f32>(0.5);
         let safe_max = vec2<f32>(min(origin + constants.layer_source_size, constants.layer_valid_max))
             - vec2<f32>(0.5);
@@ -183,14 +186,28 @@ fn layer_texel(pixel: vec2<i32>) -> vec4<f32> {
             let uv = coord / vec2<f32>(textureDimensions(layer_image));
             return textureSampleLevel(layer_image, linear_sampler, uv, 0.0);
         }
-        let edge = select(EDGE_DECAL, EDGE_CLAMP, constants.layer_upsample == LAYER_UPSAMPLE_CLAMP);
-        let first = (at - vec2<i32>(1)) >> vec2<u32>(1u);
-        let tx = select(1.0 - UPSAMPLE_NEAR_WEIGHT, UPSAMPLE_NEAR_WEIGHT, (at.x & 1) == 0);
-        let ty = select(1.0 - UPSAMPLE_NEAR_WEIGHT, UPSAMPLE_NEAR_WEIGHT, (at.y & 1) == 0);
-        return layer_half_sample(first, edge) * ((1.0 - tx) * (1.0 - ty))
-            + layer_half_sample(first + vec2<i32>(1, 0), edge) * (tx * (1.0 - ty))
-            + layer_half_sample(first + vec2<i32>(0, 1), edge) * ((1.0 - tx) * ty)
-            + layer_half_sample(first + vec2<i32>(1, 1), edge) * (tx * ty);
+        let clamp_edge = constants.layer_upsample == LAYER_UPSAMPLE_CLAMP
+            || constants.layer_upsample == LAYER_UPSAMPLE_QUARTER_CLAMP;
+        let edge = select(EDGE_DECAL, EDGE_CLAMP, clamp_edge);
+        var first: vec2<i32>;
+        var t: vec2<f32>;
+        if (quarter) {
+            first = (at - vec2<i32>(2)) >> vec2<u32>(2u);
+            t = vec2<f32>(
+                UPSAMPLE4_WEIGHTS_AFTER[u32(at.x & 3)],
+                UPSAMPLE4_WEIGHTS_AFTER[u32(at.y & 3)],
+            );
+        } else {
+            first = (at - vec2<i32>(1)) >> vec2<u32>(1u);
+            t = vec2<f32>(
+                select(1.0 - UPSAMPLE_NEAR_WEIGHT, UPSAMPLE_NEAR_WEIGHT, (at.x & 1) == 0),
+                select(1.0 - UPSAMPLE_NEAR_WEIGHT, UPSAMPLE_NEAR_WEIGHT, (at.y & 1) == 0),
+            );
+        }
+        return layer_coarse_sample(first, edge) * ((1.0 - t.x) * (1.0 - t.y))
+            + layer_coarse_sample(first + vec2<i32>(1, 0), edge) * (t.x * (1.0 - t.y))
+            + layer_coarse_sample(first + vec2<i32>(0, 1), edge) * ((1.0 - t.x) * t.y)
+            + layer_coarse_sample(first + vec2<i32>(1, 1), edge) * (t.x * t.y);
     }
     let texel = at + constants.layer_source_origin;
     if (all(texel >= constants.layer_valid_min) && all(texel < constants.layer_valid_max)) {

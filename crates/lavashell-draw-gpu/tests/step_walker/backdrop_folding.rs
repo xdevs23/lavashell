@@ -65,7 +65,8 @@ fn backdrop_step(
             blur: BlurJob {
                 read: blur_area.clone(),
                 written: blur_area,
-                levels: 0,
+                four_x_levels: 0,
+                two_x_levels: 0,
                 edge: BlurEdgeMode::Clamp,
                 radius: 1,
                 kernel_at: 0,

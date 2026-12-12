@@ -31,16 +31,35 @@ pub(crate) fn blur_region(
     })
 }
 
+#[derive(Clone, Copy)]
+enum PyramidFactor {
+    Two,
+    Four,
+}
+
+impl PyramidFactor {
+    const fn divisor(self) -> u32 {
+        match self {
+            Self::Two => 2,
+            Self::Four => 4,
+        }
+    }
+}
+
 fn blur_pyramid(image: &WorkingImage, plan: BlurPyramidPlan) -> Result<WorkingImage, DrawError> {
-    let mut finer_extents = Vec::new();
+    let mut steps = Vec::new();
     let mut coarsest = image.clone();
-    for _level in 0..plan.downsample_levels() {
-        finer_extents.push(coarsest.extent());
-        coarsest = downsample(&coarsest, plan.edge_mode())?;
+    for _ in 0..plan.four_x_levels() {
+        steps.push((coarsest.extent(), PyramidFactor::Four));
+        coarsest = downsample(&coarsest, PyramidFactor::Four, plan.edge_mode())?;
+    }
+    for _ in 0..plan.two_x_levels() {
+        steps.push((coarsest.extent(), PyramidFactor::Two));
+        coarsest = downsample(&coarsest, PyramidFactor::Two, plan.edge_mode())?;
     }
     let mut blurred = convolve_separable(&coarsest, plan);
-    for &finer in finer_extents.iter().rev() {
-        blurred = upsample(&blurred, finer, plan.edge_mode());
+    for &(finer, factor) in steps.iter().rev() {
+        blurred = upsample(&blurred, finer, factor, plan.edge_mode());
     }
     Ok(blurred)
 }
@@ -68,15 +87,33 @@ fn pixels_of(extent: PixelExtent) -> impl Iterator<Item = (u32, u32)> {
     (0..extent.height()).flat_map(move |y| (0..extent.width()).map(move |x| (x, y)))
 }
 
-fn downsample(image: &WorkingImage, edge_mode: BlurEdgeMode) -> Result<WorkingImage, DrawError> {
+fn downsample(
+    image: &WorkingImage,
+    factor: PyramidFactor,
+    edge_mode: BlurEdgeMode,
+) -> Result<WorkingImage, DrawError> {
+    let divisor = factor.divisor();
+    let stride = i64::from(divisor);
+    let taps_2 = BlurPyramidPlan::downsample_taps();
+    let taps_4 = BlurPyramidPlan::downsample4_taps();
+    let taps: &[(i8, f64)] = match factor {
+        PyramidFactor::Two => &taps_2,
+        PyramidFactor::Four => &taps_4,
+    };
     let extent = image.extent();
-    let halved = PixelExtent::new(extent.width().div_ceil(2), extent.height().div_ceil(2))?;
+    let scaled = PixelExtent::new(
+        extent.width().div_ceil(divisor),
+        extent.height().div_ceil(divisor),
+    )?;
     let along = |source: &WorkingImage, result_extent: PixelExtent, step: (i64, i64)| {
         let mut result = WorkingImage::transparent(result_extent);
         for (x, y) in pixels_of(result_extent) {
             let (xi, yi) = (i64::from(x), i64::from(y));
-            let base = (xi * (1 + step.0), yi * (1 + step.1));
-            *result.pixel_mut(x, y) = (BlurPyramidPlan::downsample_taps().iter())
+            let base = (
+                if step.0 == 0 { xi } else { xi * stride },
+                if step.1 == 0 { yi } else { yi * stride },
+            );
+            *result.pixel_mut(x, y) = (taps.iter())
                 .map(|&(offset, weight)| {
                     let offset = i64::from(offset);
                     sample_at_edge(
@@ -90,22 +127,42 @@ fn downsample(image: &WorkingImage, edge_mode: BlurEdgeMode) -> Result<WorkingIm
         }
         result
     };
-    let across = PixelExtent::new(halved.width(), extent.height())?;
-    Ok(along(&along(image, across, (1, 0)), halved, (0, 1)))
+    let across = PixelExtent::new(scaled.width(), extent.height())?;
+    Ok(along(&along(image, across, (1, 0)), scaled, (0, 1)))
 }
 
-fn upsample(image: &WorkingImage, finer: PixelExtent, edge_mode: BlurEdgeMode) -> WorkingImage {
+fn upsample(
+    image: &WorkingImage,
+    finer: PixelExtent,
+    factor: PyramidFactor,
+    edge_mode: BlurEdgeMode,
+) -> WorkingImage {
     let near_weight = BlurPyramidPlan::upsample_near_weight();
+    let [w0, w1, w2, w3] = BlurPyramidPlan::upsample4_weights_after();
     let source_and_weight = |destination: u32| {
         let index = i64::from(destination);
-        let near_is_after = destination.is_multiple_of(2);
-        let first = (index - 1).div_euclid(2);
-        let weight_after = if near_is_after {
-            near_weight
-        } else {
-            1.0 - near_weight
-        };
-        (first, weight_after)
+        match factor {
+            PyramidFactor::Two => {
+                let near_is_after = destination.is_multiple_of(2);
+                let first = (index - 1).div_euclid(2);
+                let weight_after = if near_is_after {
+                    near_weight
+                } else {
+                    1.0 - near_weight
+                };
+                (first, weight_after)
+            }
+            PyramidFactor::Four => {
+                let first = (index - 2).div_euclid(4);
+                let weight_after = match destination % 4 {
+                    0 => w0,
+                    1 => w1,
+                    2 => w2,
+                    _ => w3,
+                };
+                (first, weight_after)
+            }
+        }
     };
     let mut result = WorkingImage::transparent(finer);
     for (x, y) in pixels_of(finer) {

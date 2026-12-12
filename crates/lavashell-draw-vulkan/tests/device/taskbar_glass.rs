@@ -370,14 +370,23 @@ fn batched_dual_glass_backdrops_reduce_render_passes_and_match_reference_without
         let scene = draft.finish_borrowed();
         with_test_device(|test_device| {
             let (plan, frame) = draw_planned(test_device, scene, OutputColorSpace::SrgbRgba8)?;
-            let levels = (plan.passes().iter())
+            let (four_x, two_x) = (plan.passes().iter())
                 .find_map(|pass| match pass {
-                    PassKind::BackdropBlur(backdrop) => Some(backdrop.plan().downsample_levels()),
+                    PassKind::BackdropBlur(backdrop) => Some((
+                        backdrop.plan().four_x_levels(),
+                        backdrop.plan().two_x_levels(),
+                    )),
                     PassKind::Geometry(_) | PassKind::CompositeTarget(_) => None,
                 })
                 .ok_or(VulkanTestFailure::NoFrames)?;
-            let blur_passes = if levels == 0 { 2 } else { 2 * levels + 1 };
-            let expected_passes = 1 + blur_passes + 1 + 1;
+            assert_eq!((four_x, two_x), (1, 2));
+            let steps = four_x + two_x;
+            let blur_passes = if steps == 0 { 2 } else { 2 * steps };
+            let background_passes = 1;
+            let disjoint_glass_passes = 2;
+            let encode_passes = 1;
+            let expected_passes =
+                background_passes + blur_passes + disjoint_glass_passes + encode_passes;
             assert_eq!(
                 u64::try_from(frame.completed.metrics.pass_count),
                 Ok(u64::from(expected_passes))

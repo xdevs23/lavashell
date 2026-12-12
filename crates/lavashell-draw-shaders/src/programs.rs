@@ -90,10 +90,12 @@ enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub enum BlurStep {
         Downsample,
+        Downsample4,
         ConvolveRows,
         ConvolveColumns,
         Convolve2d,
         Upsample,
+        Upsample4,
     }
 
     pub const ALL;
@@ -243,10 +245,12 @@ impl BlurStep {
     pub const fn fragment_entry(self) -> &'static str {
         match self {
             Self::Downsample => "fs_downsample",
+            Self::Downsample4 => "fs_downsample_4",
             Self::ConvolveRows => "fs_convolve_rows",
             Self::ConvolveColumns => "fs_convolve_columns",
             Self::Convolve2d => "fs_convolve_2d",
             Self::Upsample => "fs_upsample",
+            Self::Upsample4 => "fs_upsample_4",
         }
     }
 }

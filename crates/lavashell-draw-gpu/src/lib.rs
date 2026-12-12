@@ -40,7 +40,7 @@ pub use packing::{
     FrameData, FrameShading, PathTileCache, PieceRouting, SurfacePacking, TimedSpan, WorkingSpace,
 };
 pub use pass_constants::{
-    BlurSourceWindow, HalfScaleUpsample, SampledWindow, draw_constants, signed_coordinate,
+    BlurScale, BlurSourceWindow, SampledWindow, UpsampledLayer, draw_constants, signed_coordinate,
 };
 pub use pixel_ranges::covering;
 pub use staged_bytes::{

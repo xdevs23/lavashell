@@ -3,10 +3,10 @@
 
 use lavashell_draw::{BlurEdgeMode, PixelExtent, PixelRange};
 use lavashell_draw_gpu::{
-    BackdropBatch, BackdropDraw, BlurDraw, BlurJob, BlurSourceWindow, CopyOutside, DrawInputs,
-    DrawRun, GeometryRun, GpuDrawError, HalfScaleUpsample, PassClear, PassLoad, PassStart,
-    ProgramSight, RenderedPass, SampledWindow, ScratchSlot, SightBlur, Step, StepRecorder,
-    StepWalker, WorkingImages,
+    BackdropBatch, BackdropDraw, BlurDraw, BlurJob, BlurScale, BlurSourceWindow, CopyOutside,
+    DrawInputs, DrawRun, GeometryRun, GpuDrawError, PassClear, PassLoad, PassStart, ProgramSight,
+    RenderedPass, SampledWindow, ScratchSlot, SightBlur, Step, StepRecorder, StepWalker,
+    UpsampledLayer, WorkingImages,
 };
 use lavashell_draw_shaders::BlurStep;
 use lavashell_test_draw_gpu::StandInSampling;
@@ -242,7 +242,8 @@ fn blurred(read: PixelRange) -> TestStep {
             blur: BlurJob {
                 written: read.clone(),
                 read,
-                levels: 0,
+                four_x_levels: 0,
+                two_x_levels: 0,
                 edge: BlurEdgeMode::Clamp,
                 radius: 1,
                 kernel_at: 0,

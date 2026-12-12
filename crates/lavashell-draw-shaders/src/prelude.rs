@@ -176,6 +176,15 @@ pub(crate) fn wgsl_prelude(target: ShaderTarget) -> Result<String, DrawShaderErr
     let ordered_dither = ordered_dither_offsets();
     let downsample_taps =
         BlurPyramidPlan::downsample_taps().map(|(offset, weight)| [f64::from(offset), weight]);
+    let quarter_taps_raw = BlurPyramidPlan::downsample4_taps();
+    let quarter_taps = quarter_taps_raw.map(|(offset, weight)| [f64::from(offset), weight]);
+    let quarter_paired_taps: [[f64; 2]; 4] = std::array::from_fn(|pair| {
+        let (offset0, weight0) = quarter_taps_raw[2 * pair];
+        let weight1 = quarter_taps_raw[2 * pair + 1].1;
+        let weight = weight0 + weight1;
+        let coord = f64::from(offset0) + 0.5 + weight1 / weight;
+        [coord, weight]
+    });
     let rec2020_from_srgb = ColorPrimaries::Srgb.to_primaries(ColorPrimaries::Rec2020);
     let srgb_from_rec2020 = ColorPrimaries::Rec2020.to_primaries(ColorPrimaries::Srgb);
     let linear_rec2020_from_oklab_lms = rec2020_from_srgb
@@ -239,10 +248,21 @@ pub(crate) fn wgsl_prelude(target: ShaderTarget) -> Result<String, DrawShaderErr
                 "UPSAMPLE_NEAR_WEIGHT",
                 BlurPyramidPlan::upsample_near_weight(),
             )?,
+            WgslConstant {
+                name: "UPSAMPLE4_WEIGHTS_AFTER".to_owned(),
+                value: ConstantValue::Vector(narrowed(
+                    "UPSAMPLE4_WEIGHTS_AFTER",
+                    &BlurPyramidPlan::upsample4_weights_after(),
+                )?),
+            },
             counted("DOWNSAMPLE_TAP_COUNT", downsample_taps.len())?,
+            counted("DOWNSAMPLE4_TAP_COUNT", quarter_taps.len())?,
+            counted("DOWNSAMPLE4_PAIRED_COUNT", quarter_paired_taps.len())?,
             counted("TEXEL_TABLE_WORDS_PER_TEXEL", TEXEL_TABLE_WORDS_PER_TEXEL)?,
             float("CLIP_Y_OF_ROW_ZERO", target.clip_y.of_row_zero())?,
             rows("DOWNSAMPLE_TAPS", &downsample_taps)?,
+            rows("DOWNSAMPLE4_TAPS", &quarter_taps)?,
+            rows("DOWNSAMPLE4_PAIRED_TAPS", &quarter_paired_taps)?,
             rows("REC2020_FROM_SRGB", &rec2020_from_srgb.rows())?,
             rows("SRGB_FROM_REC2020", &srgb_from_rec2020.rows())?,
             rows("OKLAB_LMS_ROOTS_FROM_OKLAB", &OKLAB_LMS_ROOTS_FROM_OKLAB)?,

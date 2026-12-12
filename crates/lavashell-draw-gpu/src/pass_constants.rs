@@ -6,7 +6,28 @@ use lavashell_draw_shaders::records::{BlurConstants, DrawConstants};
 use lavashell_draw_shaders::shader_codes::{LayerUpsample, ShaderCode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HalfScaleUpsample {
+pub enum BlurScale {
+    Half,
+    Quarter,
+}
+
+impl BlurScale {
+    pub(crate) const fn divisor(self) -> u32 {
+        match self {
+            Self::Half => 2,
+            Self::Quarter => 4,
+        }
+    }
+
+    pub(crate) const fn scaled_extent(self, [width, height]: [u32; 2]) -> [u32; 2] {
+        let divisor = self.divisor();
+        [width.div_ceil(divisor), height.div_ceil(divisor)]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UpsampledLayer {
+    pub scale: BlurScale,
     pub edge: BlurEdgeMode,
     pub source_size: [u32; 2],
 }
@@ -16,7 +37,7 @@ pub struct SampledWindow {
     pub offset: [i32; 2],
     pub source_origin: [i32; 2],
     pub valid: [i32; 4],
-    pub upsample: Option<HalfScaleUpsample>,
+    pub upsample: Option<UpsampledLayer>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,10 +80,16 @@ pub fn draw_constants(
     } = layer.unwrap_or_default();
     let (layer_upsample, layer_source_size) = match upsample {
         None => (LayerUpsample::None, [0, 0]),
-        Some(HalfScaleUpsample { edge, source_size }) => {
-            let mode = match edge {
-                BlurEdgeMode::Decal => LayerUpsample::Decal,
-                BlurEdgeMode::Clamp => LayerUpsample::Clamp,
+        Some(UpsampledLayer {
+            scale,
+            edge,
+            source_size,
+        }) => {
+            let mode = match (scale, edge) {
+                (BlurScale::Half, BlurEdgeMode::Decal) => LayerUpsample::Decal,
+                (BlurScale::Half, BlurEdgeMode::Clamp) => LayerUpsample::Clamp,
+                (BlurScale::Quarter, BlurEdgeMode::Decal) => LayerUpsample::QuarterDecal,
+                (BlurScale::Quarter, BlurEdgeMode::Clamp) => LayerUpsample::QuarterClamp,
             };
             (
                 mode,

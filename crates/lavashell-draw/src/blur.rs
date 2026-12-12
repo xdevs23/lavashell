@@ -8,9 +8,21 @@ use std::collections::hash_map::Entry;
 
 const DOWNSAMPLE_TAPS: [(i8, f64); 4] = [(-1, 0.125), (0, 0.375), (1, 0.375), (2, 0.125)];
 const DOWNSAMPLE_CENTER: f64 = 0.5;
+const DOWNSAMPLE4_TAPS: [(i8, f64); 8] = [
+    (-2, 0.03125),
+    (-1, 0.09375),
+    (0, 0.15625),
+    (1, 0.21875),
+    (2, 0.21875),
+    (3, 0.15625),
+    (4, 0.09375),
+    (5, 0.03125),
+];
+const DOWNSAMPLE4_CENTER: f64 = 1.5;
 const UPSAMPLE_NEAR_WEIGHT: f64 = 0.75;
 const UPSAMPLE_NEAR_DISTANCE: f64 = 0.5;
 const UPSAMPLE_FAR_DISTANCE: f64 = 1.5;
+const UPSAMPLE4_WEIGHTS_AFTER: [f64; 4] = [0.625, 0.875, 0.125, 0.375];
 const KERNEL_REACH_SIGMAS: f64 = 3.5;
 
 enum_with_values! {
@@ -29,17 +41,38 @@ fn downsample_variance() -> f64 {
         .sum()
 }
 
+fn downsample4_variance() -> f64 {
+    (DOWNSAMPLE4_TAPS.iter())
+        .map(|&(offset, weight)| weight * (f64::from(offset) - DOWNSAMPLE4_CENTER).powi(2))
+        .sum()
+}
+
 fn upsample_variance() -> f64 {
     UPSAMPLE_NEAR_WEIGHT * UPSAMPLE_NEAR_DISTANCE.powi(2)
         + (1.0 - UPSAMPLE_NEAR_WEIGHT) * UPSAMPLE_FAR_DISTANCE.powi(2)
+}
+
+fn upsample4_variance() -> f64 {
+    let phase_variance = |phase: u8, weight_after: f64| {
+        let fine_center = f64::from(phase) + 0.5;
+        let first = if phase < 2 { -1.0 } else { 0.0 };
+        let first_distance = (first + 0.5) * 4.0 - fine_center;
+        let second_distance = (first + 1.5) * 4.0 - fine_center;
+        (1.0 - weight_after) * first_distance.powi(2) + weight_after * second_distance.powi(2)
+    };
+    (0..4_u8)
+        .zip(UPSAMPLE4_WEIGHTS_AFTER)
+        .map(|(phase, weight_after)| phase_variance(phase, weight_after))
+        .sum::<f64>()
+        / 4.0
 }
 
 fn variance_added_by_level(level: u32) -> f64 {
     (downsample_variance() + upsample_variance()) * libm::pow(4.0, f64::from(level))
 }
 
-fn smallest_residual_variance(levels: u32) -> f64 {
-    variance_added_by_level(levels)
+fn variance_added_by_4x_level(level: u32) -> f64 {
+    (downsample4_variance() + upsample4_variance()) * libm::pow(4.0, f64::from(level))
 }
 
 fn halvings_to_one_pixel(extent: PixelExtent) -> u32 {
@@ -55,7 +88,8 @@ fn halvings_to_one_pixel(extent: PixelExtent) -> u32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BlurPyramidPlan {
     sigma: PositiveScalar,
-    downsample_levels: u32,
+    four_x_levels: u32,
+    two_x_levels: u32,
     residual_sigma: f64,
     residual_radius: u32,
     edge_mode: BlurEdgeMode,
@@ -68,15 +102,29 @@ impl BlurPyramidPlan {
         extent: PixelExtent,
     ) -> Result<Self, DrawError> {
         let variance = sigma.get() * sigma.get();
+        let max_halvings = halvings_to_one_pixel(extent);
+        let mut four_x_levels = 0;
+        let mut two_x_levels = 0;
         let mut downsample_levels = 0;
         let mut pyramid_variance = 0.0;
-        while downsample_levels < halvings_to_one_pixel(extent)
+        while downsample_levels + 2 <= max_halvings
+            && pyramid_variance
+                + variance_added_by_4x_level(downsample_levels)
+                + variance_added_by_4x_level(downsample_levels + 2)
+                <= variance
+        {
+            pyramid_variance += variance_added_by_4x_level(downsample_levels);
+            four_x_levels += 1;
+            downsample_levels += 2;
+        }
+        while downsample_levels < max_halvings
             && pyramid_variance
                 + variance_added_by_level(downsample_levels)
-                + smallest_residual_variance(downsample_levels + 1)
+                + variance_added_by_level(downsample_levels + 1)
                 <= variance
         {
             pyramid_variance += variance_added_by_level(downsample_levels);
+            two_x_levels += 1;
             downsample_levels += 1;
         }
         let residual_variance =
@@ -88,7 +136,8 @@ impl BlurPyramidPlan {
         .ok_or(DrawError::BlurTooWide { sigma: sigma.get() })?;
         Ok(Self {
             sigma,
-            downsample_levels,
+            four_x_levels,
+            two_x_levels,
             residual_sigma: gaussian_parameter_with_variance(residual_variance, residual_radius),
             residual_radius,
             edge_mode,
@@ -105,13 +154,32 @@ impl BlurPyramidPlan {
     }
 
     #[must_use]
+    pub const fn downsample4_taps() -> [(i8, f64); 8] {
+        DOWNSAMPLE4_TAPS
+    }
+
+    #[must_use]
     pub const fn upsample_near_weight() -> f64 {
         UPSAMPLE_NEAR_WEIGHT
     }
 
     #[must_use]
-    pub const fn downsample_levels(self) -> u32 {
-        self.downsample_levels
+    pub const fn upsample4_weights_after() -> [f64; 4] {
+        UPSAMPLE4_WEIGHTS_AFTER
+    }
+
+    #[must_use]
+    pub const fn four_x_levels(self) -> u32 {
+        self.four_x_levels
+    }
+
+    #[must_use]
+    pub const fn two_x_levels(self) -> u32 {
+        self.two_x_levels
+    }
+
+    const fn downsample_levels(self) -> u32 {
+        2 * self.four_x_levels + self.two_x_levels
     }
 
     #[must_use]
@@ -130,7 +198,7 @@ impl BlurPyramidPlan {
     }
 
     fn coarsest_pixel(self) -> f64 {
-        libm::pow(2.0, f64::from(self.downsample_levels))
+        libm::pow(2.0, f64::from(self.downsample_levels()))
     }
 
     #[must_use]

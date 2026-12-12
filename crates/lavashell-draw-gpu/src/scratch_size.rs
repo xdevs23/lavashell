@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::pass_constants::BlurScale;
 use crate::steps::{BlurJob, Step};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,11 +22,10 @@ pub(crate) struct ScratchShelves {
 }
 
 #[must_use]
-pub(crate) const fn scratch_capacity(surface: [u32; 2], levels: usize) -> [u32; 2] {
-    if levels == 0 {
-        surface
-    } else {
-        [surface[0].div_ceil(2), surface[1].div_ceil(2)]
+pub(crate) const fn scratch_capacity(surface: [u32; 2], scale: Option<BlurScale>) -> [u32; 2] {
+    match scale {
+        None => surface,
+        Some(scale) => scale.scaled_extent(surface),
     }
 }
 
@@ -148,14 +148,18 @@ impl ScratchShelves {
 pub(crate) fn plan_blur_batch(jobs: &[&BlurJob], surface: [u32; 2]) -> Option<ScratchShelves> {
     let first = jobs.first()?;
     let first_convolve_2d = first.uses_convolve_2d();
-    if jobs
-        .iter()
-        .any(|job| job.levels != first.levels || job.uses_convolve_2d() != first_convolve_2d)
-    {
+    if jobs.iter().any(|job| {
+        job.four_x_levels != first.four_x_levels
+            || job.two_x_levels != first.two_x_levels
+            || job.uses_convolve_2d() != first_convolve_2d
+    }) {
         return None;
     }
     let sizes: Vec<[u32; 2]> = jobs.iter().map(|job| job.scratch_size()).collect();
-    ScratchShelves::pack(&sizes, scratch_capacity(surface, first.levels))
+    ScratchShelves::pack(
+        &sizes,
+        scratch_capacity(surface, first.final_upsample_scale()),
+    )
 }
 
 fn max_extent(a: [u32; 2], b: [u32; 2]) -> [u32; 2] {
