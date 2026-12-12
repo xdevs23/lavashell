@@ -60,7 +60,8 @@ type Inputs<'layer, 'frame> = DrawInputs<'layer, SampledView<'frame>>;
 
 pub(crate) struct PreparedDraw {
     pipeline: Arc<GraphicsPipeline>,
-    sets: Vec<Arc<DescriptorSet>>,
+    frame_set: Arc<DescriptorSet>,
+    texture_set: Option<Arc<DescriptorSet>>,
     constants: DrawConstants,
     instances: std::ops::Range<u32>,
     scissor: vk::Rect2D,
@@ -215,15 +216,14 @@ impl<'frame> StepRecorder for Recorder<'frame> {
         inputs: Inputs<'_, 'frame>,
     ) -> Result<PreparedDraw, VulkanDrawError> {
         let constants = draw_constants(self.extent, run.mode, inputs.window)?;
-        let sets = std::iter::once(Arc::clone(&self.bindings.frame_set))
-            .chain(self.texture_set(run, &inputs)?)
-            .collect();
+        let texture_set = self.texture_set(run, &inputs)?;
         Ok(PreparedDraw {
             pipeline: Arc::clone(
                 self.pipelines
                     .run(run.shading, run.route, self.target_format)?,
             ),
-            sets,
+            frame_set: Arc::clone(&self.bindings.frame_set),
+            texture_set,
             constants,
             instances: run.instances.clone(),
             scissor: rect_of(&run.scissor)?,
@@ -258,8 +258,14 @@ impl<'frame> StepRecorder for Recorder<'frame> {
             for draw in &draws {
                 pass.set_scissor(draw.scissor)?;
                 pass.bind_pipeline(&draw.pipeline)?;
-                let sets: Vec<&Arc<DescriptorSet>> = draw.sets.iter().collect();
-                pass.bind_descriptor_sets(&sets)?;
+                match &draw.texture_set {
+                    Some(texture_set) => {
+                        pass.bind_descriptor_sets(&[&draw.frame_set, texture_set])?;
+                    }
+                    None => {
+                        pass.bind_descriptor_sets(&[&draw.frame_set])?;
+                    }
+                }
                 pass.push_constants(ShaderStage::Vertex, bytemuck::bytes_of(&draw.constants))?;
                 let count = draw.instances.end - draw.instances.start;
                 pass.draw(INSTANCE_QUAD_VERTICES, count, draw.instances.start)?;
