@@ -155,23 +155,24 @@ impl<Sampling: ExternalSamplingKey> FrameData<Sampling> {
     }
 
     pub fn try_place_prepared_ramps(&mut self, atlas: &mut GlyphAtlas) -> bool {
-        if self.prepared_ramps.existing.is_empty() && self.prepared_ramps.missing.is_empty() {
+        if self.prepared_ramps.is_empty() {
             return true;
         }
-        let masks = (self.prepared_ramps.missing.iter())
+        let masks = (self.prepared_ramps.missing().iter())
             .map(|(key, mask)| (AtlasMaskKey::Ramp(key.clone()), mask));
-        let Some(placed) = atlas.try_place_all_optional(&self.prepared_ramps.existing, masks)
+        let Some(placed) = atlas.try_place_all_optional(self.prepared_ramps.existing(), masks)
         else {
             self.prepared_ramps.clear();
             return false;
         };
-        self.prepared_ramps.uploaded = placed
+        let uploaded = placed
             .into_iter()
             .filter_map(|(key, placement)| match (key, placement) {
                 (AtlasMaskKey::Ramp(key), AtlasPlacement::Uploaded(slot)) => Some((key, slot)),
                 _ => None,
             })
             .collect();
+        self.prepared_ramps.set_uploaded(uploaded);
         true
     }
 
@@ -231,8 +232,7 @@ impl<Sampling: ExternalSamplingKey> FrameData<Sampling> {
         self.timed_spans.clear();
         self.rejected_ramps.start_frame();
         if working_space == WorkingSpace::LinearSrgb {
-            let uploaded = std::mem::take(&mut self.prepared_ramps.uploaded);
-            for (key, slot) in uploaded {
+            for (key, slot) in self.prepared_ramps.take_uploaded() {
                 let mask = self
                     .prepared_ramps
                     .take_missing(&key)

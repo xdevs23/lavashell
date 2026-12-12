@@ -221,11 +221,18 @@ impl GlyphRun {
 
 impl PartialEq for GlyphRun {
     fn eq(&self, other: &Self) -> bool {
+        let Self {
+            glyphs,
+            bounds,
+            positioning,
+            kind,
+            masks: _masks_compared_by_face_id,
+        } = self;
         std::ptr::eq(self, other)
-            || ((self.bounds == other.bounds)
-                && (self.positioning == other.positioning)
-                && (self.kind == other.kind)
-                && (self.glyphs == other.glyphs))
+            || ((*bounds == other.bounds)
+                && (*positioning == other.positioning)
+                && (*kind == other.kind)
+                && (*glyphs == other.glyphs))
     }
 }
 
@@ -249,9 +256,12 @@ pub struct GlyphsShape {
 
 impl PartialEq for GlyphsShape {
     fn eq(&self, other: &Self) -> bool {
-        self.transform == other.transform
-            && self.bounds == other.bounds
-            && (Arc::ptr_eq(&self.run, &other.run) || self.run == other.run)
+        let Self {
+            run,
+            transform,
+            bounds,
+        } = self;
+        *transform == other.transform && *bounds == other.bounds && *run == other.run
     }
 }
 

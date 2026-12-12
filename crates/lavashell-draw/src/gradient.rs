@@ -78,21 +78,20 @@ impl GradientStop {
     }
 }
 
-const GAMUT_CACHE_SLOTS: usize = 5;
-
-const fn gamut_cache_slot(interpolation: InterpolationSpace) -> Option<usize> {
+const fn interpolation_cache_slot(interpolation: InterpolationSpace) -> usize {
     match interpolation {
-        InterpolationSpace::LinearRec2020 | InterpolationSpace::Srgb => None,
-        InterpolationSpace::Oklab => Some(0),
-        InterpolationSpace::Oklch(HuePath::Shorter) => Some(1),
-        InterpolationSpace::Oklch(HuePath::Longer) => Some(2),
-        InterpolationSpace::Oklch(HuePath::Increasing) => Some(3),
-        InterpolationSpace::Oklch(HuePath::Decreasing) => Some(4),
+        InterpolationSpace::LinearRec2020 => 0,
+        InterpolationSpace::Srgb => 1,
+        InterpolationSpace::Oklab => 2,
+        InterpolationSpace::Oklch(HuePath::Shorter) => 3,
+        InterpolationSpace::Oklch(HuePath::Longer) => 4,
+        InterpolationSpace::Oklch(HuePath::Increasing) => 5,
+        InterpolationSpace::Oklch(HuePath::Decreasing) => 6,
     }
 }
 
 #[derive(Debug, Default)]
-struct SrgbGamutCache([OnceLock<bool>; GAMUT_CACHE_SLOTS]);
+struct SrgbGamutCache([OnceLock<bool>; InterpolationSpace::ALL.len()]);
 
 impl Clone for SrgbGamutCache {
     fn clone(&self) -> Self {
@@ -116,7 +115,14 @@ pub struct GradientStops {
 
 impl PartialEq for GradientStops {
     fn eq(&self, other: &Self) -> bool {
-        self.first == other.first && self.rest == other.rest
+        let Self {
+            first,
+            rest,
+            all_in_srgb_gamut: _derived_from_stops_gamut,
+            all_opaque: _derived_from_stops_alpha,
+            srgb_gamut: _derived_gamut_cache,
+        } = self;
+        *first == other.first && *rest == other.rest
     }
 }
 
@@ -133,36 +139,39 @@ impl<'stops> ValidatedSrgbStops<'stops> {
 
     #[must_use]
     pub fn stays_in_srgb_gamut(self, interpolation: InterpolationSpace) -> bool {
-        let Some(slot) = gamut_cache_slot(interpolation) else {
-            return true;
-        };
+        let slot = interpolation_cache_slot(interpolation);
         *self.stops.srgb_gamut.0[slot]
             .get_or_init(|| self.compute_stays_in_srgb_gamut(interpolation))
     }
 
     fn compute_stays_in_srgb_gamut(self, interpolation: InterpolationSpace) -> bool {
         const INTERVAL_SAMPLES: u32 = 32;
-        let mut previous = self.stops.first;
-        for next in &self.stops.rest {
-            let start = previous.position.get();
-            let span = next.position.get() - start;
-            if span > 0.0 {
-                for step in 1..INTERVAL_SAMPLES {
-                    let fraction = f64::from(step) / f64::from(INTERVAL_SAMPLES);
-                    let t = start + span * fraction;
-                    if self
-                        .stops
-                        .color_at(t, interpolation)
-                        .to_clamped_srgb_channels()
-                        .is_none()
-                    {
-                        return false;
+        match interpolation {
+            InterpolationSpace::LinearRec2020 | InterpolationSpace::Srgb => true,
+            InterpolationSpace::Oklab | InterpolationSpace::Oklch(_) => {
+                let mut previous = self.stops.first;
+                for next in &self.stops.rest {
+                    let start = previous.position.get();
+                    let span = next.position.get() - start;
+                    if span > 0.0 {
+                        for step in 1..INTERVAL_SAMPLES {
+                            let fraction = f64::from(step) / f64::from(INTERVAL_SAMPLES);
+                            let t = start + span * fraction;
+                            if self
+                                .stops
+                                .color_at(t, interpolation)
+                                .to_clamped_srgb_channels()
+                                .is_none()
+                            {
+                                return false;
+                            }
+                        }
                     }
+                    previous = *next;
                 }
+                true
             }
-            previous = *next;
         }
-        true
     }
 }
 

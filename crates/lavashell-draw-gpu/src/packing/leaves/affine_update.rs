@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{LeafHeader, PackedLeaf, leaf_placement_summary};
+use super::{LeafHeader, PackedLeaf, PackedLeafParts};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::packing::Packing;
@@ -8,7 +8,7 @@ use crate::packing::path_mask::{PathMaskClipSupport, affine_mask_record};
 use crate::packing::range::HEADER_RECORDS;
 use crate::word_space::{RecordWrite, narrow_to_f32, rect_edges, word_index};
 use lavashell_draw::{
-    PathMaskSpec, PixelRect, Placement, PlannedLeaf, PrimitiveOp, PrimitiveShape,
+    ExecutionPlan, PathMaskSpec, PixelRect, Placement, PlannedLeaf, PrimitiveOp, PrimitiveShape,
 };
 use lavashell_draw_shaders::records::{AffineMaskRecord, PlacementRecord, words_of};
 use lavashell_draw_shaders::shader_codes::{MaskSampling, ShaderCode, ShapeKind};
@@ -26,9 +26,10 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
     pub(super) fn try_update_affine_path_leaf(
         &mut self,
         packed: &PackedLeaf<Sampling>,
+        plan: &ExecutionPlan,
         leaf: &PlannedLeaf,
-        ops: &[PrimitiveOp],
     ) -> Result<Option<(PackedLeaf<Sampling>, LeafHeader)>, GpuDrawError> {
+        let ops = &plan.ops()[leaf.ops()];
         if packed.working_space != self.working_space
             || ops.is_empty()
             || packed.ops.len() != ops.len()
@@ -85,21 +86,17 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             range.instances[update.instance_index].quad = update.quad_f32;
             pieces[update.op_index][0].drawn = DrawnQuads::One(update.quad);
         }
-        let (has_placement_dependence, uniform_placement) =
-            leaf_placement_summary(ops, &pieces, &range);
         Ok(Some((
-            PackedLeaf {
+            PackedLeaf::new(PackedLeafParts {
                 working_space: packed.working_space,
-                lowering: leaf.lowering(),
-                has_placement_dependence,
-                uniform_placement,
+                lowering: leaf.lowering().cloned(),
                 ops: ops.to_vec(),
                 shapes: packed.shapes.clone(),
                 path_mask_support: packed.path_mask_support.clone(),
                 inputs: packed.inputs.clone(),
                 pieces,
                 range,
-            },
+            }),
             header,
         )))
     }

@@ -10,7 +10,9 @@ use lavashell_draw::{
     PositiveScalar, PrimitiveOp, PrimitivePaint, PrimitiveShape, RampEncoding, RampMaskKey,
     TargetStart, UnitInterval, WorkingColor, WorkingTargetId,
 };
+use std::borrow::Borrow;
 use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Weak};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -77,28 +79,68 @@ struct PreparedRampLookup {
     largest_page_side: u32,
 }
 
+struct PreparedRampKey {
+    lookup: PreparedRampLookup,
+    pin: Weak<GradientSpec>,
+}
+
+impl PartialEq for PreparedRampKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.lookup == other.lookup && std::ptr::eq(self.pin.as_ptr(), other.pin.as_ptr())
+    }
+}
+
+impl Eq for PreparedRampKey {}
+
+impl Hash for PreparedRampKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.lookup.hash(state);
+    }
+}
+
+impl Borrow<PreparedRampLookup> for PreparedRampKey {
+    fn borrow(&self) -> &PreparedRampLookup {
+        &self.lookup
+    }
+}
+
 #[derive(Clone)]
 enum CachedRampOutcome {
     Ineligible,
     Key(AtlasMaskKey),
 }
 
-struct CachedPreparedRamp {
-    spec: Weak<GradientSpec>,
-    outcome: CachedRampOutcome,
-}
-
 #[derive(Default)]
 pub(super) struct PreparedSrgbRamps {
-    pub(super) existing: Vec<AtlasMaskKey>,
-    pub(super) missing: Vec<(RampMaskKey, GlyphMask)>,
-    pub(super) uploaded: Vec<(RampMaskKey, AtlasSlot)>,
+    existing: Vec<AtlasMaskKey>,
+    missing: Vec<(RampMaskKey, GlyphMask)>,
+    uploaded: Vec<(RampMaskKey, AtlasSlot)>,
     existing_keys: HashSet<AtlasMaskKey>,
     missing_keys: HashSet<RampMaskKey>,
-    cached_ramps: FrameCache<PreparedRampLookup, CachedPreparedRamp>,
+    cached_ramps: FrameCache<PreparedRampKey, CachedRampOutcome>,
 }
 
 impl PreparedSrgbRamps {
+    pub(super) fn is_empty(&self) -> bool {
+        self.existing.is_empty() && self.missing.is_empty()
+    }
+
+    pub(super) fn existing(&self) -> &[AtlasMaskKey] {
+        &self.existing
+    }
+
+    pub(super) fn missing(&self) -> &[(RampMaskKey, GlyphMask)] {
+        &self.missing
+    }
+
+    pub(super) fn set_uploaded(&mut self, uploaded: Vec<(RampMaskKey, AtlasSlot)>) {
+        self.uploaded = uploaded;
+    }
+
+    pub(super) fn take_uploaded(&mut self) -> Vec<(RampMaskKey, AtlasSlot)> {
+        std::mem::take(&mut self.uploaded)
+    }
+
     pub(super) fn clear(&mut self) {
         self.existing.clear();
         self.missing.clear();
@@ -140,14 +182,8 @@ impl PreparedSrgbRamps {
         }
     }
 
-    fn cached_ramp(
-        &mut self,
-        lookup: &PreparedRampLookup,
-        spec: &Arc<GradientSpec>,
-    ) -> Option<CachedRampOutcome> {
-        let cached = self.cached_ramps.get(lookup)?;
-        (cached.spec.strong_count() > 0 && std::ptr::eq(cached.spec.as_ptr(), Arc::as_ptr(spec)))
-            .then(|| cached.outcome.clone())
+    fn cached_ramp(&mut self, lookup: &PreparedRampLookup) -> Option<CachedRampOutcome> {
+        self.cached_ramps.get(lookup).cloned()
     }
 
     fn cache_ramp(
@@ -157,11 +193,11 @@ impl PreparedSrgbRamps {
         outcome: CachedRampOutcome,
     ) {
         self.cached_ramps.insert(
-            lookup,
-            CachedPreparedRamp {
-                spec: Arc::downgrade(spec),
-                outcome,
+            PreparedRampKey {
+                lookup,
+                pin: Arc::downgrade(spec),
             },
+            outcome,
         );
     }
 }
@@ -322,7 +358,7 @@ impl SrgbEligibility<'_> {
             paint_from_local: op.paint_from_local().matrix().map(f64::to_bits),
             largest_page_side,
         };
-        if let Some(cached) = self.prepared_ramps.cached_ramp(&lookup, spec) {
+        if let Some(cached) = self.prepared_ramps.cached_ramp(&lookup) {
             match cached {
                 CachedRampOutcome::Ineligible => return Ok(SrgbSupport::Eligible),
                 CachedRampOutcome::Key(atlas_key) => {

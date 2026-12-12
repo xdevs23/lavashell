@@ -9,7 +9,7 @@ use super::axis_rrect::{
 };
 use super::drawn_quads::DrawnQuads;
 use super::layers::BackdropFold;
-use super::leaves::LeafPiecesCursor;
+use super::leaves::{LeafPiecesCursor, OpPieces};
 use super::needs::PieceNeeds;
 use super::outlines::{ClipRegion, PackedClip};
 use super::runs::{PieceSource, RunPiece};
@@ -17,12 +17,12 @@ use super::{Packing, RangeId, premultiplied_in};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::glyph_pages::AtlasPage;
-use crate::steps::{GeometryRun, ImageTexture, PassClear, PassStart, Step};
+use crate::steps::{ImageTexture, PassClear, PassStart, Step};
 use crate::word_space::{narrow_to_f32, rect_edges};
 use clustered::PassPieceCollector;
 use lavashell_draw::{
-    BlendMode, DeviceProgramRead, ExecutionPlan, GeometryPass, PixelRange, PixelRect, PrimitiveOp,
-    PrimitivePaint, PrimitiveShape, ShapeId, TargetStart, TimingLabel,
+    DeviceProgramRead, ExecutionPlan, GeometryPass, PixelRect, PrimitiveOp, PrimitivePaint,
+    PrimitiveShape, ShapeId, TargetStart, TimingLabel,
 };
 use lavashell_draw_shaders::records::{InstanceRecord, Words};
 use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
@@ -61,23 +61,6 @@ impl<Sampling> OpPiece<Sampling> {
             | AxisPlacementDependence::BlockedByCurvedPlacementClip(region)
             | AxisPlacementDependence::PromotedPlacementClip(region) => region.axis_shape,
             AxisPlacementDependence::None => None,
-        }
-    }
-}
-
-enum OpPieces<'pieces, Sampling> {
-    Leaf {
-        range: RangeId,
-        pieces: &'pieces [OpPiece<Sampling>],
-    },
-    Frame(Vec<OpPiece<Sampling>>),
-}
-
-impl<Sampling> OpPieces<'_, Sampling> {
-    const fn is_empty(&self) -> bool {
-        match self {
-            Self::Leaf { pieces, .. } => pieces.is_empty(),
-            Self::Frame(pieces) => pieces.is_empty(),
         }
     }
 }
@@ -134,46 +117,47 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 (batch.bounds().intersect(scissor)).and_then(|read| read.pixel_range(self.extent));
             let mut sink = collector.start_batch(batch.blend(), reads);
             for (index, op) in batch.ops().zip(plan.ops_of(batch)) {
+                let op_pieces =
+                    match LeafPiecesCursor::select(&mut current_leaf, self.data, plan, index) {
+                        Some(op_pieces) => op_pieces,
+                        None => OpPieces::Frame(self.op_pieces(op)?),
+                    };
                 if let PrimitivePaint::Program(call) = op.paint()
                     && let DeviceProgramRead::Destination { reach, blur } = call.read()
                 {
-                    let op_pieces = match self.data.leaf_pieces(plan, index) {
-                        Some(op_pieces) => op_pieces,
-                        None => self.op_pieces(op)?,
-                    };
-                    let sight = self.sight_run(op, call, reach, blur, geometry, op_pieces)?;
+                    let sight = self.sight_run(
+                        op,
+                        call,
+                        reach,
+                        blur,
+                        geometry,
+                        op_pieces.into_owned_pieces(),
+                    )?;
                     if let Some(sight) = sight {
                         overwrite_clear = None;
                         sink.add_closed(self, &written, sight)?;
                     }
                     continue;
                 }
-                let op_pieces =
-                    match LeafPiecesCursor::pieces_for(&mut current_leaf, self.data, plan, index) {
-                        Some((range, pieces)) => OpPieces::Leaf { range, pieces },
-                        None => OpPieces::Frame(self.op_pieces(op)?),
-                    };
                 if op_pieces.is_empty() {
                     continue;
                 }
                 if let Some(clear_range) = overwrite_clear.take()
-                    && let Some(run) = self.try_overwrite_clear_op_pieces(
-                        op,
-                        batch.blend(),
-                        &clear_range,
-                        &written,
-                        &op_pieces,
-                    )?
+                    && let Some(run) = op_pieces.with_patched_slice(|slice| {
+                        self.try_overwrite_clear_run(
+                            op,
+                            batch.blend(),
+                            &clear_range,
+                            &written,
+                            slice,
+                        )
+                    })?
                 {
                     sink.add_closed(self, &written, run)?;
                     continue;
                 }
                 let local_shape = self.op_axis_shape(op);
-                let (pieces, leaf_range) = match &op_pieces {
-                    OpPieces::Leaf { range, pieces } => (*pieces, Some(*range)),
-                    OpPieces::Frame(pieces) => (pieces.as_slice(), None),
-                };
-                for piece in pieces {
+                for (range, piece) in op_pieces.iter() {
                     let drawn = piece.drawn.placed_by(op.placement());
                     let placement_needs =
                         self.piece_placement_needs(op, piece, &drawn, local_shape)?;
@@ -182,7 +166,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                             coverage: piece.coverage,
                             source: piece_source(op.paint(), piece.mask, piece.image.clone()),
                             drawn,
-                            range: leaf_range.unwrap_or(piece.range),
+                            range,
                             instances: piece.instances.clone(),
                             needs: piece.needs.and(placement_needs).shader_features(),
                         },
@@ -207,32 +191,6 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             runs,
         });
         Ok(())
-    }
-
-    fn try_overwrite_clear_op_pieces(
-        &mut self,
-        op: &PrimitiveOp,
-        blend: BlendMode,
-        clear_range: &PixelRange,
-        written: &PixelRange,
-        op_pieces: &OpPieces<'_, Sampling>,
-    ) -> Result<Option<GeometryRun<Sampling>>, GpuDrawError> {
-        let single_leaf_piece;
-        let slice = match op_pieces {
-            OpPieces::Frame(pieces) => pieces.as_slice(),
-            OpPieces::Leaf {
-                range,
-                pieces: [piece],
-            } => {
-                single_leaf_piece = [OpPiece {
-                    range: *range,
-                    ..piece.clone()
-                }];
-                &single_leaf_piece
-            }
-            OpPieces::Leaf { .. } => return Ok(None),
-        };
-        self.try_overwrite_clear_run(op, blend, clear_range, written, slice)
     }
 
     fn piece_placement_needs(

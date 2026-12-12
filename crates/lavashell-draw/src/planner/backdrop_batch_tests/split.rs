@@ -491,5 +491,6 @@ fn tail_straddling_leaf_trims_to_longer_contiguous_half_when_blocking_pass_reord
     assert_eq!(plan.leaves().len(), 1);
     assert_eq!(plan.leaves()[0].id(), heavy_prefix_leaf.id());
     assert_eq!(plan.leaves()[0].ops(), 1..3);
+    assert_eq!(plan.leaves()[0].lowering(), None);
     Ok(())
 }

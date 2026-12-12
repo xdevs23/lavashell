@@ -4,7 +4,7 @@ use crate::bridge::LeafPlacement;
 use lavashell_core::frame::RenderStats;
 use lavashell_core::scene::tree::{ContentGeneration, InnerCommands, NodeKey, OuterRigidTransform};
 use lavashell_core::surface::SurfaceId;
-use lavashell_draw::{LeafId, RetainedLeaf};
+use lavashell_draw::{ResidentLeafId, RetainedLeaf};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,7 +137,7 @@ impl SurfacePacketCache<'_> {
         }
     }
 
-    pub fn resident_id(&self, key: NodeKey) -> Option<LeafId> {
+    pub fn resident_id(&self, key: NodeKey) -> Option<ResidentLeafId> {
         self.leaves
             .get(&key)
             .map(|cached| cached.leaf.resident_id().clone())

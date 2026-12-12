@@ -114,8 +114,8 @@ pub use scalar::{
 };
 pub use scene::{
     BackdropBlur, CommandKind, DrawnArea, FrameDraft, FrameSceneRef, FrameSession, Group,
-    GroupLayer, LeafDraft, LeafId, PrimitiveCommand, RetainedLeaf, SceneCommands, SceneItem,
-    SceneItems, SceneScope,
+    GroupLayer, LeafDraft, LeafId, PrimitiveCommand, ResidentLeafId, RetainedLeaf, SceneCommands,
+    SceneItem, SceneItems, SceneScope,
 };
 pub use shadow::{RoundedShadow, SHADOW_REACH_SIGMAS, ShadowInterior, ShadowParameters};
 pub use shape::{

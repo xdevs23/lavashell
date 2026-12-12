@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{CountedValue, GpuDrawError};
 use crate::packing::{HEADER_RECORDS, PackedLeaf};
-use lavashell_draw::{LeafId, PlannedLeaf};
+use lavashell_draw::{PlannedLeaf, ResidentLeafId};
 use lavashell_draw_shaders::records::PlacementRecord;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -50,7 +50,7 @@ impl PartialEq for LeafHeaderRecords {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct LeafKey {
-    pub(crate) id: LeafId,
+    pub(crate) resident_id: ResidentLeafId,
     pub(crate) occurrence: usize,
 }
 
@@ -81,7 +81,7 @@ pub struct InstanceSpace<Sampling, Buffer> {
     end: usize,
     undo_leaves: Vec<LeafUndo<Sampling>>,
     saved_layout: Option<(Vec<Range<usize>>, usize)>,
-    occurrences: HashMap<LeafId, usize>,
+    occurrences: HashMap<ResidentLeafId, usize>,
     released_scratch: Vec<Range<usize>>,
     keys_scratch: Vec<LeafKey>,
     in_frame: bool,
@@ -223,7 +223,7 @@ impl<Sampling, Buffer: Clone> InstanceSpace<Sampling, Buffer> {
                 0
             };
             keys.push(LeafKey {
-                id: resident_id.clone(),
+                resident_id: resident_id.clone(),
                 occurrence,
             });
         }
@@ -232,7 +232,7 @@ impl<Sampling, Buffer: Clone> InstanceSpace<Sampling, Buffer> {
         let in_frame = self.in_frame;
         for (key, leaf) in self.leaves.extract_if(|key, _| {
             occurrences
-                .get(&key.id)
+                .get(&key.resident_id)
                 .is_none_or(|&count| key.occurrence >= count)
         }) {
             self.released_scratch.push(leaf.blocks.clone());

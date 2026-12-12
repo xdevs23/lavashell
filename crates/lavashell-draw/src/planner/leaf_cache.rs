@@ -69,7 +69,7 @@ enum SimilarityLeafState {
         paths: Vec<CachedSimilarityPath>,
         last_transform: [u64; 6],
         last_ops: Vec<PrimitiveOp>,
-        last_lowering: Option<LoweringIdentity>,
+        last_lowering: LoweringIdentity,
     },
     Ineligible,
 }
@@ -82,7 +82,7 @@ struct CachedSimilarityLeaf {
 
 #[derive(Debug)]
 pub(super) struct CachedLoweredLeaf {
-    lowering: Option<LoweringIdentity>,
+    lowering: LoweringIdentity,
     ops: Vec<PrimitiveOp>,
     shapes: LocalShapeArena,
     culled_count: usize,
@@ -159,16 +159,17 @@ impl LeafLoweringCache {
                 };
                 *last_transform = transform_bits;
                 *last_ops = ops;
-                *last_lowering = LoweringIdentity::next();
+                *last_lowering = LoweringIdentity::new();
             }
-            let ops_before = plan.ops.len();
-            for op in last_ops.iter() {
-                plan.push_op(op.rebased(0, 0, placement), pass);
-            }
-            let all_emitted = plan.ops.len() - ops_before == last_ops.len();
-            return Ok(SimilarityReuse::Reused(
-                all_emitted.then_some(*last_lowering).flatten(),
-            ));
+            return Ok(SimilarityReuse::Reused(emit_ops_with_lowering(
+                last_ops,
+                0,
+                0,
+                placement,
+                last_lowering,
+                plan,
+                pass,
+            )));
         }
         let state = build_similarity_leaf(leaf.commands(), inside.transform, paths)?;
         let reuse = match &state {
@@ -176,14 +177,15 @@ impl LeafLoweringCache {
                 last_ops,
                 last_lowering,
                 ..
-            } => {
-                let ops_before = plan.ops.len();
-                for op in last_ops {
-                    plan.push_op(op.rebased(0, 0, placement), pass);
-                }
-                let all_emitted = plan.ops.len() - ops_before == last_ops.len();
-                SimilarityReuse::Reused(all_emitted.then_some(*last_lowering).flatten())
-            }
+            } => SimilarityReuse::Reused(emit_ops_with_lowering(
+                last_ops,
+                0,
+                0,
+                placement,
+                last_lowering,
+                plan,
+                pass,
+            )),
             SimilarityLeafState::Ineligible => SimilarityReuse::Fallback,
         };
         self.similarity
@@ -226,7 +228,7 @@ impl LeafLoweringCache {
                     Ok((ops, culled_count))
                 })?;
                 Ok(vacant.insert(CachedLoweredLeaf {
-                    lowering: LoweringIdentity::next(),
+                    lowering: LoweringIdentity::new(),
                     ops,
                     shapes,
                     culled_count,
@@ -244,6 +246,22 @@ impl LeafLoweringCache {
     }
 }
 
+fn emit_ops_with_lowering(
+    ops: &[PrimitiveOp],
+    shape_base: usize,
+    outline_base: usize,
+    placement: Placement,
+    lowering: &LoweringIdentity,
+    plan: &mut ExecutionPlan,
+    pass: &OpenPass,
+) -> Option<LoweringIdentity> {
+    let ops_before = plan.ops.len();
+    for op in ops {
+        plan.push_op(op.rebased(shape_base, outline_base, placement), pass);
+    }
+    (plan.ops.len() - ops_before == ops.len()).then(|| lowering.clone())
+}
+
 fn emit_lowered_leaf(
     cached: &CachedLoweredLeaf,
     placement: Placement,
@@ -252,12 +270,15 @@ fn emit_lowered_leaf(
 ) -> Option<LoweringIdentity> {
     let (shape_base, outline_base) = plan.shapes.append(&cached.shapes);
     plan.culled_count += cached.culled_count;
-    let ops_before = plan.ops.len();
-    for op in &cached.ops {
-        plan.push_op(op.rebased(shape_base, outline_base, placement), pass);
-    }
-    let all_emitted = plan.ops.len() - ops_before == cached.ops.len();
-    all_emitted.then_some(cached.lowering).flatten()
+    emit_ops_with_lowering(
+        &cached.ops,
+        shape_base,
+        outline_base,
+        placement,
+        &cached.lowering,
+        plan,
+        pass,
+    )
 }
 
 pub(super) fn is_cacheable_leaf(commands: SceneCommands<'_>) -> bool {
@@ -326,7 +347,7 @@ fn build_similarity_leaf(
             paths: collected,
             last_transform: normalized_matrix_bits(leaf_transform),
             last_ops: ops,
-            last_lowering: LoweringIdentity::next(),
+            last_lowering: LoweringIdentity::new(),
         }),
         UniformPathStep::Incompatible => Ok(SimilarityLeafState::Ineligible),
     }

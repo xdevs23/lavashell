@@ -47,6 +47,9 @@ enum_with_values! {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LeafId(UniqueId);
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ResidentLeafId(UniqueId);
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PrimitiveCommand {
     FillRoundedRect {
@@ -496,27 +499,18 @@ impl SceneItem<'_> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RetainedLeaf {
     id: LeafId,
-    resident_id: LeafId,
+    resident_id: ResidentLeafId,
     drawn_area: DrawnArea,
     entries: Arc<[SceneEntry]>,
 }
 
 impl RetainedLeaf {
     pub fn record(build: impl FnOnce(&mut LeafDraft)) -> Result<Self, DrawError> {
-        let id = LeafId(UniqueId::new());
-        Self::record_with_ids(id.clone(), id, build)
+        Self::record_with_resident_id(ResidentLeafId(UniqueId::new()), build)
     }
 
     pub fn record_with_resident_id(
-        resident_id: LeafId,
-        build: impl FnOnce(&mut LeafDraft),
-    ) -> Result<Self, DrawError> {
-        Self::record_with_ids(LeafId(UniqueId::new()), resident_id, build)
-    }
-
-    fn record_with_ids(
-        id: LeafId,
-        resident_id: LeafId,
+        resident_id: ResidentLeafId,
         build: impl FnOnce(&mut LeafDraft),
     ) -> Result<Self, DrawError> {
         let mut draft = LeafDraft::default();
@@ -526,7 +520,7 @@ impl RetainedLeaf {
         };
         let drawn_area = commands.drawn_area(AffineTransform::IDENTITY)?;
         Ok(Self {
-            id,
+            id: LeafId(UniqueId::new()),
             resident_id,
             drawn_area,
             entries: draft.entries.into(),
@@ -539,7 +533,7 @@ impl RetainedLeaf {
     }
 
     #[must_use]
-    pub const fn resident_id(&self) -> &LeafId {
+    pub const fn resident_id(&self) -> &ResidentLeafId {
         &self.resident_id
     }
 

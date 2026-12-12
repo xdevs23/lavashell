@@ -184,7 +184,7 @@ fn prepared_srgb_ramps_keep_order_and_roll_back_cleanly_when_atlas_lacks_space()
         &atlas,
     )?;
     assert_eq!(space, WorkingSpace::LinearSrgb);
-    assert_eq!(frame.prepared_ramps.missing.len(), 2);
+    assert_eq!(frame.prepared_ramps.missing().len(), 2);
 
     assert!(!frame.try_place_prepared_ramps(&mut atlas));
     assert_eq!(atlas.page_count(AtlasFormat::Rgba8Srgb), 1);
@@ -299,8 +299,8 @@ fn cached_prepared_srgb_ramps_match_fresh_frame_data_and_recover_after_atlas_res
         )?,
         WorkingSpace::LinearSrgb
     );
-    assert_eq!(cached.prepared_ramps.missing.len(), 2);
-    assert_eq!(cached.prepared_ramps.existing, Vec::new());
+    assert_eq!(cached.prepared_ramps.missing().len(), 2);
+    assert_eq!(cached.prepared_ramps.existing(), &[]);
     assert!(cached.try_place_prepared_ramps(&mut atlas));
     atlas.commit_frame();
 
@@ -323,12 +323,12 @@ fn cached_prepared_srgb_ramps_match_fresh_frame_data_and_recover_after_atlas_res
         )?,
         WorkingSpace::LinearSrgb
     );
-    assert_eq!(cached.prepared_ramps.missing, Vec::new());
+    assert_eq!(cached.prepared_ramps.missing(), &[]);
     assert_eq!(
-        cached.prepared_ramps.existing,
-        fresh.prepared_ramps.existing
+        cached.prepared_ramps.existing(),
+        fresh.prepared_ramps.existing()
     );
-    assert_eq!(cached.prepared_ramps.existing.len(), 2);
+    assert_eq!(cached.prepared_ramps.existing().len(), 2);
 
     let reset_atlas = GlyphAtlas::new(&host);
     assert_eq!(
@@ -340,7 +340,7 @@ fn cached_prepared_srgb_ramps_match_fresh_frame_data_and_recover_after_atlas_res
         )?,
         WorkingSpace::LinearSrgb
     );
-    assert_eq!(cached.prepared_ramps.existing, Vec::new());
-    assert_eq!(cached.prepared_ramps.missing.len(), 2);
+    assert_eq!(cached.prepared_ramps.existing(), &[]);
+    assert_eq!(cached.prepared_ramps.missing().len(), 2);
     Ok(())
 }

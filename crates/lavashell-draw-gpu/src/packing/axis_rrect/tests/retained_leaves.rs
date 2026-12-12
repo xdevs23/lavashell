@@ -43,7 +43,7 @@ fn pack_retained_leaf(
     let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
     packer.pack_plan(&plan, &NoExternalImages, OutputHeadroom::Unbounded, true)?;
     let key = LeafKey {
-        id: leaf.id().clone(),
+        resident_id: leaf.resident_id().clone(),
         occurrence: 0,
     };
     Ok(packer
@@ -338,7 +338,7 @@ fn retained_leaf_promoted_from_placement_clip_reuses_on_rigid_shift_and_repacks_
     let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
     packer.pack_plan(&plan, &NoExternalImages, OutputHeadroom::Unbounded, true)?;
     let key = LeafKey {
-        id: leaf.id().clone(),
+        resident_id: leaf.resident_id().clone(),
         occurrence: 0,
     };
     let with_outline_clip = packer

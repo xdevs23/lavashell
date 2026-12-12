@@ -267,16 +267,29 @@ fn stays_in_srgb_gamut_caches_results_across_interpolations_and_clones() -> Resu
     )?;
     let vivid_unprimed = vivid.clone();
 
+    let longer = InterpolationSpace::Oklch(HuePath::Longer);
+    let longer_slot = super::interpolation_cache_slot(longer);
+    let oklab_slot = super::interpolation_cache_slot(InterpolationSpace::Oklab);
+    assert_eq!(vivid.srgb_gamut.0[longer_slot].get(), None);
+    assert_eq!(vivid.srgb_gamut.0[oklab_slot].get(), None);
+
     assert!(vivid.all_in_srgb_gamut());
     assert!(!vivid.all_opaque());
-    assert!(!vivid.stays_in_srgb_gamut(InterpolationSpace::Oklch(HuePath::Longer)));
-    assert!(!vivid.stays_in_srgb_gamut(InterpolationSpace::Oklch(HuePath::Longer)));
+    assert!(!vivid.stays_in_srgb_gamut(longer));
+    assert_eq!(vivid.srgb_gamut.0[longer_slot].get(), Some(&false));
+    assert_eq!(vivid.srgb_gamut.0[oklab_slot].get(), None);
+    assert!(!vivid.stays_in_srgb_gamut(longer));
     assert!(vivid.stays_in_srgb_gamut(InterpolationSpace::Srgb));
     assert!(vivid.stays_in_srgb_gamut(InterpolationSpace::LinearRec2020));
     assert_eq!(vivid, vivid_unprimed);
 
     let vivid_cloned = vivid.clone();
-    for space in InterpolationSpace::ALL {
+    assert_eq!(vivid_cloned.srgb_gamut.0[longer_slot].get(), Some(&false));
+    assert_eq!(vivid_cloned.srgb_gamut.0[oklab_slot].get(), None);
+    assert_eq!(vivid_unprimed.srgb_gamut.0[longer_slot].get(), None);
+
+    for (expected_slot, space) in InterpolationSpace::ALL.into_iter().enumerate() {
+        assert_eq!(super::interpolation_cache_slot(space), expected_slot);
         assert_eq!(
             vivid.stays_in_srgb_gamut(space),
             vivid_cloned.stays_in_srgb_gamut(space),
@@ -285,6 +298,11 @@ fn stays_in_srgb_gamut_caches_results_across_interpolations_and_clones() -> Resu
         assert_eq!(
             vivid.stays_in_srgb_gamut(space),
             vivid_unprimed.stays_in_srgb_gamut(space),
+            "{space:?}"
+        );
+        assert_eq!(
+            vivid.srgb_gamut.0[expected_slot].get(),
+            Some(&vivid.stays_in_srgb_gamut(space)),
             "{space:?}"
         );
         assert!(neutral.stays_in_srgb_gamut(space), "{space:?}");

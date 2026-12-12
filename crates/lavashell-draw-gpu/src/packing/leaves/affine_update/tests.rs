@@ -121,7 +121,7 @@ fn resident_packed(
     leaf: &RetainedLeaf,
 ) -> Result<Arc<PackedLeaf<StandInSampling>>, AffineLeafTestFailure> {
     let key = LeafKey {
-        id: leaf.id().clone(),
+        resident_id: leaf.resident_id().clone(),
         occurrence: 0,
     };
     packer
@@ -137,7 +137,6 @@ fn try_direct_affine_update(
     plan: &ExecutionPlan,
 ) -> Result<Option<(PackedLeaf<StandInSampling>, LeafHeader)>, GpuDrawError> {
     let partition = Partition::full();
-    let ops = &plan.ops()[plan.leaves()[0].ops()];
     let mut packing = Packing {
         data: &mut surface.frame,
         target: RangeId::Frame,
@@ -159,7 +158,7 @@ fn try_direct_affine_update(
         working_space: WorkingSpace::LinearRec2020,
         inputs: Vec::new(),
     };
-    packing.try_update_affine_path_leaf(previous, &plan.leaves()[0], ops)
+    packing.try_update_affine_path_leaf(previous, plan, &plan.leaves()[0])
 }
 
 #[test]
@@ -247,7 +246,7 @@ fn rotating_retained_path_leaf_keeps_blocks_and_matches_fresh_pack()
     let mut planner = FramePlanner::default();
     let mut session = FrameSession::default();
     let key = LeafKey {
-        id: leaf.id().clone(),
+        resident_id: leaf.resident_id().clone(),
         occurrence: 0,
     };
 
@@ -314,7 +313,7 @@ fn rotating_retained_path_leaf_rolls_back_uncommitted_updates_and_handles_curved
     let mut planner = FramePlanner::default();
     let mut session = FrameSession::default();
     let key = LeafKey {
-        id: leaf.id().clone(),
+        resident_id: leaf.resident_id().clone(),
         occurrence: 0,
     };
 
