@@ -21,9 +21,11 @@ mod tooltip;
 
 use super::hover_effects::HoverEffectStates;
 use super::interaction::StyledAppearance;
-use super::output::{Canvas, GroupId, GroupSlots, Shown};
+use super::output::{Canvas, ComponentSlots, GroupId, GroupSlots, Shown};
 use super::parents::ROOT;
+use super::retained::ComponentCapture;
 use super::scroll::ScrollGeometry;
+use super::sweep::Sweep;
 use super::{Hit, HitArea, HitClip, PaintedHit, TextMeasurer, View, accessibility};
 use crate::geometry::{Point, Rect};
 use crate::scene::Transform;
@@ -38,7 +40,7 @@ pub(super) use detached::Detached;
 pub(super) use group::{Playback, Unwind};
 use kind::KindInput;
 use modifiers::{ModifierInput, PaintedModifiers};
-pub(super) use outer_layers::{OuterLayers, Presented, PresentedLook};
+pub(super) use outer_layers::{Presented, PresentedLook};
 use scroll::Scrolled;
 use shared::ComputedVisual;
 pub(super) use shared::{PaintingMove, Reprojected, SharedPresence};
@@ -65,6 +67,11 @@ pub(super) struct PaintOutput {
     pub scroll_geometry: BTreeMap<NodeId, ScrollGeometry>,
     pub culled: bool,
     pub graft_showing: graft::GraftShowing,
+    pub component_slots: ComponentSlots,
+    pub captures: Vec<ComponentCapture>,
+    pub scroll_cullings: Vec<(GroupId, Option<Sweep>)>,
+    pub inline_depth: usize,
+    pub capturing_slot: Option<NodeId>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -229,7 +236,10 @@ impl View {
             let unwind = &mut opened.unwind;
             self.clip_scope(viewport, Corners::default(), transform, clips, unwind);
         }
-        let outer = (!groups.is_empty()).then(|| self.painting.open_items());
+        let outer = (!groups.is_empty()).then(|| {
+            self.painting.inline_depth += 1;
+            self.painting.open_items()
+        });
         let painted = self.painted_rect(index, rect, opened.text_blend, text);
         self.layout[index].shown_bounds = Some(ShownBounds {
             rect: self.layout[index].rect,
@@ -277,6 +287,7 @@ impl View {
         }
         if let Some(outer) = outer {
             let content = self.painting.close_items(outer);
+            self.painting.inline_depth -= 1;
             self.paint_groups(index, groups, transform, content);
         }
         let overlay = interaction.and_then(|state| state.overlay.as_ref());
@@ -351,10 +362,10 @@ struct Opened<'a> {
 
 impl View {
     fn register_hit(&mut self, index: usize, clips: &[HitClip]) {
-        let node = &self.nodes[index];
-        if node.modal {
-            self.routing.shut_off_hits_below_modal();
+        if self.nodes[index].modal {
+            self.shut_off_hits_below_modal();
         }
+        let node = &self.nodes[index];
         let rect = self.layout[index].rect;
         let takes_input = node.handles_input() || node.modal;
         if node.enabled && takes_input {

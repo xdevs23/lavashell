@@ -207,6 +207,11 @@ impl View {
             self.painting.holds_leaving_shared = false;
             self.painting.computed_shared.clear();
             self.painting.presented.clear();
+            self.painting.component_slots.clear();
+            self.painting.captures.clear();
+            self.painting.scroll_cullings.clear();
+            self.painting.inline_depth = 0;
+            self.painting.capturing_slot = None;
             self.painting.graft_showing = paint::graft::GraftShowing::of(self);
             let scope = self.scope.clone();
             scope.track(Phase::Paint, || {
@@ -246,7 +251,10 @@ impl View {
         let items = std::mem::take(&mut self.painting.canvas).finish();
         let slots = self.followers.slots();
         let presented = &self.painting.presented;
-        self.painting.shown.update(&items, slots, presented, sink)?;
+        let component_slots = &self.painting.component_slots;
+        self.painting
+            .shown
+            .update(&items, slots, presented, component_slots, sink)?;
         Ok(self.failures.take())
     }
 

@@ -38,6 +38,7 @@ pub(super) struct OpenDetached {
 
 impl View {
     pub(super) fn open_detached(&mut self, parent: Transform) -> OpenDetached {
+        self.painting.inline_depth += 1;
         OpenDetached {
             resting_parent: self.routing.moving.at_rest(parent),
             around: self.painting.open_items(),
@@ -45,6 +46,7 @@ impl View {
     }
 
     pub(super) fn close_detached(&mut self, open: OpenDetached) -> Detached {
+        self.painting.inline_depth -= 1;
         Detached {
             resting_parent: open.resting_parent,
             items: self.painting.close_items(open.around).into(),

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    DynamicPaintKey, InteractionKey, PaintingPlace, PointerKey, SubtreeCacheData, SubtreeLayoutKey,
-    SubtreePaintPlan,
+    ChildSlot, DynamicPaintKey, InteractionKey, Painting, PaintingPlace, PointerKey,
+    SubtreeCacheData, SubtreeLayoutKey, SubtreePaintPlan,
 };
-use crate::ui::NodeId;
+use crate::ui::{Identity, NodeId};
 use crate::view::View;
 use crate::view::component::collect_descendants_vec;
 use crate::view::layout::Visibility;
@@ -32,18 +32,14 @@ impl View {
             })
         });
         if current_subtree && let Some(old) = self.retained.paintings.get(&id) {
-            let subtree_dirty = old
-                .component_descendants
-                .iter()
-                .any(|&i| self.nodes[i].component_is_dirty());
-            let indices: Vec<usize> = old.geometry.iter().map(|entry| entry.index).collect();
-            let dynamic =
-                self.dynamic_paint_key(index, &indices, &old.descendant_ids, presented, inherited);
-            if !fast_matches && !subtree_dirty {
+            let own_dirty = self.inline_components_dirty(old);
+            let dynamic = self.dynamic_paint_key(index, &old.descendant_ids, presented, inherited);
+            if !fast_matches && !own_dirty {
                 let editing = (dynamic.interaction.focused)
                     .is_some_and(|focused| self.editing.edits.contains_key(&focused.node));
                 let current = old.key.dynamic == dynamic
-                    && (old.culled_outside).is_none_or(|painted| painted.covers(culling));
+                    && (old.culled_outside).is_none_or(|painted| painted.covers(culling))
+                    && self.slots_still_capturable(old);
                 if !editing
                     && current
                     && let Some(reprojected) = self.reproject_painting(id, place)
@@ -54,9 +50,7 @@ impl View {
             if let Some(old) = self.retained.paintings.remove(&id) {
                 return SubtreePaintPlan::Repaint {
                     subtree: SubtreeCacheData {
-                        indices,
                         descendant_ids: old.descendant_ids,
-                        component_descendants: old.component_descendants,
                         layout: old.key.layout,
                     },
                     dynamic: Box::new(dynamic),
@@ -69,23 +63,15 @@ impl View {
         let mut descendant_ids: Vec<NodeId> = indices.iter().map(|&i| self.nodes[i].id).collect();
         descendant_ids.sort_unstable();
         let layout = self.subtree_layout_key(&indices);
-        let dynamic =
-            self.dynamic_paint_key(index, &indices, &descendant_ids, presented, inherited);
-        let component_descendants: Vec<usize> = indices
-            .iter()
-            .copied()
-            .filter(|&i| self.nodes[i].component.is_some())
-            .collect();
+        let dynamic = self.dynamic_paint_key(index, &descendant_ids, presented, inherited);
         if !fast_matches {
             let editing = (dynamic.interaction.focused)
                 .is_some_and(|focused| self.editing.edits.contains_key(&focused.node));
-            let subtree_dirty = component_descendants
-                .iter()
-                .any(|&i| self.nodes[i].component_is_dirty());
             if !editing
-                && !subtree_dirty
                 && (self.retained.paintings.get(&id)).is_some_and(|painting| {
-                    painting.key.dynamic == dynamic
+                    !self.inline_components_dirty(painting)
+                        && self.slots_still_capturable(painting)
+                        && painting.key.dynamic == dynamic
                         && painting.key.layout == layout
                         && (painting.culled_outside).is_none_or(|painted| painted.covers(culling))
                 })
@@ -96,9 +82,7 @@ impl View {
         }
         SubtreePaintPlan::Repaint {
             subtree: SubtreeCacheData {
-                indices,
                 descendant_ids,
-                component_descendants,
                 layout,
             },
             dynamic: Box::new(dynamic),
@@ -134,7 +118,6 @@ impl View {
     fn dynamic_paint_key(
         &self,
         root: usize,
-        indices: &[usize],
         sorted_ids: &[NodeId],
         presented: &Presented,
         inherited: &Inherited,
@@ -167,17 +150,19 @@ impl View {
         let crossed = if self.crossings.is_empty() {
             Vec::new()
         } else {
-            (indices.iter())
-                .filter(|i| **i != root)
-                .filter_map(|i| Some((self.nodes[*i].id, self.crossings.crossed(*i)?.clone())))
+            self.crossings
+                .iter()
+                .filter(|&(i, _)| i != root && contains_id(self.nodes[i].id))
+                .map(|(i, crossed)| (self.nodes[i].id, crossed.clone()))
                 .collect()
         };
         let shown_grafts = if self.tree_index.grafts().is_empty() {
             Vec::new()
         } else {
-            (indices.iter())
+            (self.tree_index.grafts().iter().copied())
+                .filter(|&i| contains_id(self.nodes[i].id))
                 .filter_map(|i| {
-                    let node = &self.nodes[*i];
+                    let node = &self.nodes[i];
                     let namespace = paint::graft::grafted_namespace(node)?;
                     Some((
                         node.id,
@@ -267,9 +252,43 @@ impl View {
                 return false;
             }
         }
-        !painting
-            .component_descendants
+        !self.inline_components_dirty(painting) && self.slots_still_capturable(painting)
+    }
+
+    fn inline_components_dirty(&self, painting: &Painting) -> bool {
+        painting.inline_components.iter().any(|&(index, id)| {
+            let resolved = self
+                .nodes
+                .get(index)
+                .is_some_and(|node| node.id == id)
+                .then_some(index)
+                .or_else(|| self.tree_index.index_of(id));
+            resolved.is_none_or(|i| self.nodes[i].component_is_dirty())
+        })
+    }
+
+    fn slots_still_capturable(&self, painting: &Painting) -> bool {
+        painting
+            .child_slots
             .iter()
-            .any(|&i| self.nodes[i].component_is_dirty())
+            .all(|slot| self.slot_still_capturable(slot))
+    }
+
+    fn slot_still_capturable(&self, slot: &ChildSlot) -> bool {
+        let Some(index) = self
+            .nodes
+            .get(slot.index)
+            .is_some_and(|node| node.id == slot.id)
+            .then_some(slot.index)
+            .or_else(|| self.tree_index.index_of(slot.id))
+        else {
+            return false;
+        };
+        let node = &self.nodes[index];
+        node.component.is_some()
+            && self.crossings.crossed(index).is_none()
+            && !self.transitions.paints_above(slot.id)
+            && node.transition.is_none()
+            && matches!(node.identity, Identity::InParent)
     }
 }

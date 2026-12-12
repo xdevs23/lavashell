@@ -108,6 +108,7 @@ pub(in crate::view) struct Reprojected {
     pub shared: Vec<SharedPresence>,
     pub presented: Vec<(GroupId, GroupSlots)>,
     pub moved: Transform,
+    pub shift: Point,
     moved_at_rest: Transform,
     frames: Vec<SharedFrame>,
 }
@@ -119,18 +120,20 @@ impl Reprojected {
             shared,
             presented: Vec::new(),
             moved: Transform::IDENTITY,
+            shift: Point::default(),
             moved_at_rest: Transform::IDENTITY,
             frames: Vec::new(),
         }
     }
 
-    pub fn simple(moving: Moving, moved: Transform, moved_at_rest: Transform) -> Self {
+    pub fn simple(moving: Moving, painting_move: &PaintingMove) -> Self {
         Self {
             moving,
             shared: Vec::new(),
             presented: Vec::new(),
-            moved,
-            moved_at_rest,
+            moved: painting_move.moved,
+            shift: painting_move.shift,
+            moved_at_rest: painting_move.moved_at_rest,
             frames: Vec::new(),
         }
     }
@@ -254,6 +257,7 @@ impl View {
             shared: Vec::with_capacity(records.len()),
             presented: Vec::new(),
             moved: painting_move.moved,
+            shift: painting_move.shift,
             moved_at_rest: painting_move.moved_at_rest,
             frames: Vec::new(),
         };

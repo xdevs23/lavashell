@@ -68,6 +68,12 @@ impl Crossings {
         self.crossed.get(&index)
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = (usize, &Crossed)> {
+        self.crossed
+            .iter()
+            .map(|(&index, crossed)| (index, crossed))
+    }
+
     pub fn appearance(&self, index: usize) -> Option<&VisualAppearance> {
         match self.crossed(index)? {
             Crossed::Flown(appearance) | Crossed::Blended(appearance) => Some(appearance),

@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod key;
+mod layout;
 mod placement;
+mod slots;
 #[cfg(test)]
 mod tests;
+
+use layout::Measured;
+pub(in crate::view) use slots::ComponentCapture;
+use slots::{ChildSlot, HitSegment, RetainedHits, SlotCulling, collect_own_nodes};
 
 use super::collected::Collected;
 use super::crossing::Crossed;
@@ -12,17 +18,14 @@ use super::paint::{
     Above, Culling, Detached, Inherited, PaintingMove, PresentedLook, Reprojected, SharedPresence,
 };
 use super::scroll::ScrollGeometry;
-use super::{PaintedHit, TextMeasurer, View, accessibility, paint, scroll_followers};
-use crate::geometry::{Constraints, Point, Rect, Scale, Size};
-use crate::reactive::Phase;
+use super::{HitClip, TextMeasurer, View, accessibility, paint, scroll_followers};
+use crate::geometry::{Point, Rect, Scale, Size};
+use crate::reactive::{Phase, Scope};
 use crate::scene::Transform;
 use crate::style::ContentColors;
-use crate::ui::{NodeId, Part};
-use crate::units::Dp;
-use crate::view::component::{collect_descendants, index_of};
+use crate::ui::NodeId;
 use crate::view::focus::{FocusSource, FocusedNode};
-use crate::view::layout::{Layout, Measuring, ShownBounds, Visibility};
-use lavashell_enum_values::FlagSet;
+use crate::view::layout::{ShownBounds, Visibility};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::sync::Arc;
@@ -31,20 +34,6 @@ use std::sync::Arc;
 pub(super) struct Retained {
     paintings: BTreeMap<NodeId, Painting>,
     layouts: BTreeMap<NodeId, Measured>,
-}
-
-#[derive(Clone)]
-struct Measured {
-    constraints: Constraints,
-    reads: Vec<OutsideRead>,
-    result: Size,
-    nodes: Vec<(NodeId, Layout)>,
-}
-
-#[derive(Clone, Copy)]
-enum OutsideRead {
-    Size(NodeId, Size),
-    NaturalWidth(NodeId, Dp),
 }
 
 #[derive(Clone, Copy)]
@@ -61,11 +50,12 @@ struct Painting {
     composition_revision: u64,
     layout_revision: u64,
     descendant_ids: Vec<NodeId>,
-    component_descendants: Vec<usize>,
+    inline_components: Vec<(usize, NodeId)>,
+    child_slots: Vec<ChildSlot>,
     key: PaintKey,
     items: Arc<[Painted]>,
     place: PaintingPlace,
-    hits: Vec<PaintedHit>,
+    hits: RetainedHits,
     moving: Vec<MovingGroup>,
     followers: Vec<scroll_followers::ScrollFollower>,
     above: Vec<Above>,
@@ -76,7 +66,6 @@ struct Painting {
     scroll_geometry: Vec<(NodeId, ScrollGeometry)>,
     shared: Vec<SharedPresence>,
     holds_leaving_shared: bool,
-    modal: bool,
     culled_outside: Option<Culling>,
 }
 
@@ -128,9 +117,7 @@ struct PaintKey {
 }
 
 struct SubtreeCacheData {
-    indices: Vec<usize>,
     descendant_ids: Vec<NodeId>,
-    component_descendants: Vec<usize>,
     layout: SubtreeLayoutKey,
 }
 
@@ -214,91 +201,7 @@ impl Retained {
     }
 }
 
-impl<T: TextMeasurer> Measuring<'_, T> {
-    pub(super) fn reuse_layout(
-        &mut self,
-        cache: &Retained,
-        index: usize,
-        constraints: Constraints,
-    ) -> Option<Size> {
-        let nodes = self.nodes;
-        let mut indices = BTreeSet::new();
-        collect_descendants(nodes, index, &mut indices);
-        let layout_dirty = indices.iter().any(|i| {
-            nodes[*i].component.as_ref().is_some_and(|c| {
-                c.scope.dirty().contains(Phase::Layout)
-                    || c.scope.dirty().contains(Phase::Composition)
-            })
-        });
-        if layout_dirty {
-            return None;
-        }
-        let id = nodes[index].id;
-        let cached = (cache.layouts.get(&id)).filter(|c| c.constraints == constraints)?;
-        if !cached.reads.iter().all(|&read| self.reads_the_same(read)) {
-            return None;
-        }
-        for (id, layout) in &cached.nodes {
-            if let Some(i) = index_of(nodes, *id) {
-                self.layout[i] = layout.clone();
-                self.filled[i] = true;
-            }
-        }
-        self.reused += 1;
-        Some(cached.result)
-    }
-
-    fn reads_the_same(&mut self, read: OutsideRead) -> bool {
-        match read {
-            OutsideRead::Size(id, size) => {
-                index_of(self.nodes, id).is_some_and(|i| self.layout[i].size == size)
-            }
-            OutsideRead::NaturalWidth(id, width) => {
-                let graph = self.graph;
-                index_of(self.nodes, id).is_some_and(|i| {
-                    graph.read_by_probe(i).all(|read| self.filled[read])
-                        && self.natural_width_at(i) == width
-                })
-            }
-        }
-    }
-}
-
 impl View {
-    pub(super) fn record_layouts(&mut self, components: Vec<(usize, Constraints)>) {
-        for (index, constraints) in components {
-            let mut indices = BTreeSet::new();
-            collect_descendants(&self.nodes, index, &mut indices);
-            let nodes = indices
-                .iter()
-                .map(|i| (self.nodes[*i].id, self.layout[*i].clone()))
-                .collect();
-            let reads = (self.graph.read_into(&indices))
-                .filter_map(|(source, part)| self.outside_read(source, part))
-                .collect();
-            let _layout_of_the_previous_frame = self.retained.layouts.insert(
-                self.nodes[index].id,
-                Measured {
-                    constraints,
-                    reads,
-                    result: self.layout[index].size,
-                    nodes,
-                },
-            );
-            self.stats.measured_components += 1;
-        }
-    }
-
-    fn outside_read(&self, source: usize, part: Part) -> Option<OutsideRead> {
-        let (id, layout) = (self.nodes[source].id, &self.layout[source]);
-        match part {
-            Part::NaturalWidth => {
-                (layout.natural_width).map(|width| OutsideRead::NaturalWidth(id, width))
-            }
-            _ => Some(OutsideRead::Size(id, layout.size)),
-        }
-    }
-
     pub(super) fn release_hidden_components(&mut self) {
         for (node, layout) in self.nodes.iter().zip(&self.layout) {
             if layout.visibility == Visibility::Hidden
@@ -328,11 +231,20 @@ impl View {
             self.paint_inner(index, position, origin, transform, inherited, text);
             return;
         };
+        let id = self.nodes[index].id;
+        let target_slot = self.painting.capturing_slot.take() == Some(id);
+        if !target_slot && self.can_capture_child_slot(index, id, inherited.source) {
+            self.capture_child_slot(index, id, position, origin, transform, inherited);
+            return;
+        }
+        let inlined_in_parent = !target_slot && !self.painting.captures.is_empty();
+        if inlined_in_parent {
+            self.painting.inline_depth += 1;
+        }
         let (outer, presented) =
             self.open_outer_layers(index, position, origin, transform, inherited);
         let presented = presented.placed_at(position);
         let placed = presented.transform;
-        let id = self.nodes[index].id;
         let culling = presented.culling.in_frame(placed);
         let laid_out = inherited.laid_out.offset(position.x, position.y);
         let place = PaintingPlace {
@@ -344,11 +256,64 @@ impl View {
         let (subtree, dynamic) =
             match self.plan_component_paint(index, id, &presented, &inherited, culling, &place) {
                 SubtreePaintPlan::Reuse(reprojected) => {
-                    self.reuse_painting(id, position, inherited.clips, reprojected, outer);
+                    self.stats.reused_components += 1;
+                    self.restore_painting(id, &reprojected);
+                    let target = PlacementInput {
+                        id,
+                        position,
+                        clips: inherited.clips,
+                        culling: presented.culling,
+                        target_slot,
+                    };
+                    self.place_painting(target, reprojected, text);
+                    self.close_outer_layers(outer);
+                    if inlined_in_parent {
+                        self.painting.inline_depth -= 1;
+                    }
                     return;
                 }
                 SubtreePaintPlan::Repaint { subtree, dynamic } => (subtree, *dynamic),
             };
+        let target = PlacementInput {
+            id,
+            position,
+            clips: inherited.clips,
+            culling: presented.culling,
+            target_slot,
+        };
+        self.repaint_component(
+            RepaintInput {
+                index,
+                scope: component.scope.clone(),
+                presented,
+                inherited,
+                culling,
+                place,
+                subtree,
+                dynamic,
+                target,
+            },
+            text,
+        );
+        self.close_outer_layers(outer);
+        if inlined_in_parent {
+            self.painting.inline_depth -= 1;
+        }
+    }
+
+    fn repaint_component(&mut self, input: RepaintInput<'_>, text: &mut impl TextMeasurer) {
+        let RepaintInput {
+            index,
+            scope,
+            presented,
+            inherited,
+            culling,
+            place,
+            subtree,
+            dynamic,
+            target,
+        } = input;
+        let id = target.id;
         let key = PaintKey {
             layout: subtree.layout,
             dynamic,
@@ -356,22 +321,36 @@ impl View {
         let canvas = self.painting.open_items();
         let isolated = self.isolate();
         let culled_around = std::mem::take(&mut self.painting.culled);
+        let scroll_cullings_around = std::mem::take(&mut self.painting.scroll_cullings);
+        self.painting.captures.push(ComponentCapture::default());
         let inside = Inherited {
             clips: &[],
-            laid_out,
+            laid_out: place.laid_out,
             ..inherited
         };
-        component.scope.track(Phase::Paint, || {
+        scope.track(Phase::Paint, || {
             self.paint_presented(index, Point::default(), &presented, inside, text);
         });
+        let capture = self.painting.captures.pop().unwrap_or_default();
+        self.painting.scroll_cullings = scroll_cullings_around;
         let collected = self.restore(isolated);
         let culled = std::mem::replace(&mut self.painting.culled, culled_around);
         let items = self.painting.close_items(canvas).into();
+        let mut own_indices = Vec::new();
+        let mut inline_components = Vec::new();
+        collect_own_nodes(
+            &self.nodes,
+            index,
+            &capture.child_slots,
+            &mut own_indices,
+            &mut inline_components,
+        );
         let painting = self.build_painting(PaintedSubtree {
             id,
-            indices: &subtree.indices,
+            own_indices: &own_indices,
             descendant_ids: subtree.descendant_ids,
-            component_descendants: subtree.component_descendants,
+            inline_components,
+            capture,
             key,
             items,
             place,
@@ -380,7 +359,7 @@ impl View {
         });
         let around_moving = self.routing.moving.current;
         let around_follower = self.routing.moving.current_follower;
-        for &i in &subtree.indices {
+        for &i in &own_indices {
             self.layout[i].painted_group = self.layout[i].painted_group.or(around_follower);
             if let Some(shown) = &mut self.layout[i].shown_bounds {
                 shown.group = shown.group.or(around_moving);
@@ -391,40 +370,34 @@ impl View {
         let unmoved = Reprojected::unmoved(moving, painting.shared.clone());
         let _painting_of_the_previous_frame = self.retained.paintings.insert(id, painting);
         self.stats.painted_components += 1;
-        self.place_painting(id, position, inherited.clips, unmoved);
-        self.close_outer_layers(outer);
-    }
-
-    fn reuse_painting(
-        &mut self,
-        id: NodeId,
-        position: Point,
-        clips: &[super::HitClip],
-        reprojected: Reprojected,
-        outer: paint::OuterLayers,
-    ) {
-        self.stats.reused_components += 1;
-        self.restore_painting(id, &reprojected);
-        self.place_painting(id, position, clips, reprojected);
-        self.close_outer_layers(outer);
+        self.place_painting(target, unmoved, text);
     }
 
     fn build_painting(&self, painted: PaintedSubtree<'_>) -> Painting {
         let PaintedSubtree {
             id,
-            indices,
+            own_indices,
             descendant_ids,
-            component_descendants,
+            inline_components,
+            mut capture,
             key,
             items,
             place,
             collected,
             culled_outside,
         } = painted;
+        let hits = if capture.hit_segments.is_empty() {
+            RetainedHits::Flat(collected.hits)
+        } else {
+            if !collected.hits.is_empty() {
+                capture.hit_segments.push(HitSegment::Hits(collected.hits));
+            }
+            RetainedHits::Segmented(capture.hit_segments)
+        };
         let fields = if self.editing.positions.is_empty() {
             Vec::new()
         } else {
-            (indices.iter())
+            (own_indices.iter())
                 .filter_map(|i| {
                     let id = self.nodes[*i].id;
                     self.editing
@@ -434,10 +407,8 @@ impl View {
                 })
                 .collect()
         };
-        let modal =
-            !self.tree_index.modals().is_empty() && indices.iter().any(|&i| self.is_modal(i));
-        let mut geometry = Vec::with_capacity(indices.len());
-        geometry.extend(indices.iter().map(|&i| RetainedGeometry {
+        let mut geometry = Vec::with_capacity(own_indices.len());
+        geometry.extend(own_indices.iter().map(|&i| RetainedGeometry {
             index: i,
             node: self.nodes[i].id,
             rect: self.layout[i].rect,
@@ -449,11 +420,12 @@ impl View {
             composition_revision: self.composition_revision(),
             layout_revision: self.stats.layouts,
             descendant_ids,
-            component_descendants,
+            inline_components,
+            child_slots: capture.child_slots,
             key,
             items,
             place,
-            hits: collected.hits,
+            hits,
             moving: collected.moving.into_groups(),
             followers: (collected.followers.into_iter())
                 .map(|follower| follower.in_component(id))
@@ -466,17 +438,38 @@ impl View {
             scroll_geometry: collected.scroll_geometry.into_iter().collect(),
             shared: collected.shared,
             holds_leaving_shared: collected.holds_leaving_shared,
-            modal,
             culled_outside,
         }
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct PlacementInput<'a> {
+    pub id: NodeId,
+    pub position: Point,
+    pub clips: &'a [HitClip],
+    pub culling: Culling,
+    pub target_slot: bool,
+}
+
+struct RepaintInput<'a> {
+    index: usize,
+    scope: Scope,
+    presented: paint::Presented,
+    inherited: Inherited<'a>,
+    culling: Culling,
+    place: PaintingPlace,
+    subtree: SubtreeCacheData,
+    dynamic: DynamicPaintKey,
+    target: PlacementInput<'a>,
+}
+
 struct PaintedSubtree<'a> {
     id: NodeId,
-    indices: &'a [usize],
+    own_indices: &'a [usize],
     descendant_ids: Vec<NodeId>,
-    component_descendants: Vec<usize>,
+    inline_components: Vec<(usize, NodeId)>,
+    capture: ComponentCapture,
     key: PaintKey,
     items: Arc<[Painted]>,
     place: PaintingPlace,

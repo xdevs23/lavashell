@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::super::{GroupId, PaintedLeaf};
+use crate::retained::UnbalancedRestore;
+use crate::scene::Affine;
+use crate::scene::tree::{
+    Content, Group, NamespaceId, NodeKey, Packet, SceneNodeId, SceneTree, SharedScope, Slot,
+    SlotChange, TranslationAlignment,
+};
+use crate::shape::RoundedRect;
+use crate::ui::NodeId;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum NodeIdentity {
+    Group(GroupId),
+    Graft(NamespaceId),
+    Canvas {
+        enclosing: Option<GroupId>,
+        node: NodeId,
+    },
+    Leaf {
+        enclosing: Option<GroupId>,
+        index: usize,
+    },
+    Scope {
+        enclosing: Option<GroupId>,
+        index: usize,
+    },
+}
+
+#[derive(Default)]
+pub(super) struct Counters {
+    enclosing: Option<GroupId>,
+    leaves: usize,
+    scopes: usize,
+}
+
+impl Counters {
+    pub fn within(enclosing: GroupId) -> Self {
+        Self {
+            enclosing: Some(enclosing),
+            ..Self::default()
+        }
+    }
+
+    pub fn leaf_identity(&mut self, painted: &PaintedLeaf) -> NodeIdentity {
+        match painted {
+            PaintedLeaf::Graft(namespace) => NodeIdentity::Graft(*namespace),
+            PaintedLeaf::Canvas { node, .. } => NodeIdentity::Canvas {
+                enclosing: self.enclosing,
+                node: *node,
+            },
+            PaintedLeaf::Commands(_) | PaintedLeaf::Image(_) | PaintedLeaf::Stream(_) => {
+                let index = self.leaves;
+                self.leaves += 1;
+                NodeIdentity::Leaf {
+                    enclosing: self.enclosing,
+                    index,
+                }
+            }
+        }
+    }
+
+    pub fn scope_identity(&mut self) -> NodeIdentity {
+        let index = self.scopes;
+        self.scopes += 1;
+        NodeIdentity::Scope {
+            enclosing: self.enclosing,
+            index,
+        }
+    }
+}
+
+pub(super) fn replacement(
+    painted: &PaintedLeaf,
+    shown: Option<&Content>,
+) -> Result<Option<Content>, UnbalancedRestore> {
+    let unchanged = match (painted, shown) {
+        (
+            PaintedLeaf::Commands(commands) | PaintedLeaf::Canvas { commands, .. },
+            Some(Content::Packet(shown)),
+        ) => Arc::ptr_eq(shown.commands(), commands) || shown.commands()[..] == commands[..],
+        (PaintedLeaf::Image(image), Some(Content::Image(shown))) => shown.shows_same(image),
+        (PaintedLeaf::Stream(stream), Some(Content::Stream(shown))) => shown.shows_same(stream),
+        (PaintedLeaf::Graft(namespace), Some(Content::Graft(shown))) => namespace == shown,
+        _ => false,
+    };
+    if unchanged {
+        return Ok(None);
+    }
+    let content = match painted {
+        PaintedLeaf::Commands(commands) | PaintedLeaf::Canvas { commands, .. } => {
+            Content::Packet(Packet::new(commands.clone())?)
+        }
+        PaintedLeaf::Image(image) => Content::Image(image.clone()),
+        PaintedLeaf::Stream(stream) => Content::Stream(stream.clone()),
+        PaintedLeaf::Graft(namespace) => Content::Graft(*namespace),
+    };
+    Ok(Some(content))
+}
+
+pub(super) fn diff_group_slots(
+    shown: &Group,
+    transform: &Slot<Affine>,
+    opacity: &Slot<f64>,
+    clip: Option<&Slot<RoundedRect>>,
+    scope: Option<&SharedScope>,
+    translation_alignment: TranslationAlignment,
+) -> Vec<SlotChange> {
+    let mut slots = Vec::new();
+    if shown.transform != *transform {
+        slots.push(SlotChange::Transform(transform.clone()));
+    }
+    if shown.opacity != *opacity {
+        slots.push(SlotChange::Opacity(opacity.clone()));
+    }
+    if shown.clip.as_ref() != clip {
+        slots.push(SlotChange::Clip(clip.cloned()));
+    }
+    if shown.scope.as_ref() != scope {
+        slots.push(SlotChange::Scope(scope.cloned()));
+    }
+    if shown.translation_alignment != translation_alignment {
+        slots.push(SlotChange::TranslationAlignment(translation_alignment));
+    }
+    slots
+}
+
+pub(super) fn mirrored_key(id: SceneNodeId) -> NodeKey {
+    NodeKey::new(SceneTree::ROOT, id)
+}

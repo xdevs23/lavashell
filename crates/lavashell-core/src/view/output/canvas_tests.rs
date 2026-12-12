@@ -31,6 +31,7 @@ fn items(painted: &[Painted]) -> Vec<Item> {
                 items: inner,
             } => Item::Scope(values.clone(), items(inner)),
             Painted::Group { id, .. } => Item::Group(*id),
+            Painted::ComponentSlot(id) => Item::Group(GroupId::Component(*id)),
         })
         .collect()
 }

@@ -175,12 +175,14 @@ impl View {
         covers: Option<Sweep>,
         text: &mut impl TextMeasurer,
     ) {
+        let group = GroupId::Content(self.nodes[index].id);
         let outside = std::mem::take(&mut self.painting.culled);
+        self.painting.scroll_cullings.push((group, covers));
         self.paint_children(index, start, inner, inherited, text);
+        let _closed_scroll_culling = self.painting.scroll_cullings.pop();
         let culled = std::mem::replace(&mut self.painting.culled, outside);
         self.painting.culled |= culled;
         if culled && let Some(covers) = covers {
-            let group = GroupId::Content(self.nodes[index].id);
             self.followers.record_culling(group, covers);
         }
     }

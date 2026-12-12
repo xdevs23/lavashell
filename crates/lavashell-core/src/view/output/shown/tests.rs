@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::super::placed_at;
+use super::super::{PaintedLeaf, placed_at};
 use super::*;
 use crate::geometry::{Color, Point, Rect, Size};
 use crate::image::{Image, ImageFit};
 use crate::scene::DrawCommand;
 use crate::scene::test_sink::{Received, TestSink, TestSinkError};
 use crate::scene::tree::{
-    ApplyError, GroupValues, ImageLeaf, LeafContent, NamespaceId, NamespaceIds, PaintVisitor,
-    PlacedLeaf,
+    ApplyError, GroupValues, ImageLeaf, LeafContent, NamespaceId, NamespaceIds, NodeKey,
+    PaintVisitor, PlacedLeaf,
 };
 use crate::test_error::TestResult;
 use crate::ui::NodeId;
@@ -82,6 +82,7 @@ fn expected(items: &[Painted], shapes: &mut Vec<Shape>) {
             }
             Painted::Scope { values, items } => (values.clone(), items),
             Painted::Group { group, items, .. } => (group.at(Duration::ZERO), items),
+            Painted::ComponentSlot(_) => continue,
         };
         shapes.push(Shape::Group(values));
         expected(inner, shapes);
@@ -98,8 +99,13 @@ struct Consumer {
 impl Consumer {
     fn show(&mut self, items: &[Painted]) -> Result<Vec<Received>, FrameError<TestSinkError>> {
         self.shown.retarget(Some(self.sink.id()));
-        self.shown
-            .update(items, &BTreeMap::new(), &[], &mut self.sink)?;
+        self.shown.update(
+            items,
+            &BTreeMap::new(),
+            &[],
+            &ComponentSlots::default(),
+            &mut self.sink,
+        )?;
         let mut received = std::mem::take(&mut self.sink.received);
         assert_eq!(received.pop(), Some(Received::End));
         let mut shown = Shapes(Vec::new());
@@ -294,9 +300,13 @@ fn a_failed_change_forgets_the_scene_and_the_next_update_inserts_all_of_it() -> 
         node: Node::Group(Group::default()),
     };
     consumer.shown.tree.apply_change(SceneTree::ROOT, planted)?;
-    let failed = consumer
-        .shown
-        .update(&items, &BTreeMap::new(), &[], &mut consumer.sink);
+    let failed = consumer.shown.update(
+        &items,
+        &BTreeMap::new(),
+        &[],
+        &ComponentSlots::default(),
+        &mut consumer.sink,
+    );
     assert_eq!(
         failed.err(),
         Some(FrameError::Mirror(ApplyError::DuplicateNode(SceneNodeId(

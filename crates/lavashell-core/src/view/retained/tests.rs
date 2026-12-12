@@ -78,11 +78,11 @@ fn dirty_paint_child_reuses_ancestor_subtree_metadata_and_clean_sibling() -> Tes
     assert_eq!(view.composition_revision(), initial_comp);
     assert_eq!(
         after_paint.painted_components - initial_stats.painted_components,
-        2
+        1
     );
     assert_eq!(
         after_paint.reused_components - initial_stats.reused_components,
-        1
+        2
     );
 
     grow.set(true);
