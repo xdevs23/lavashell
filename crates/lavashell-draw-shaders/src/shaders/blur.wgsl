@@ -114,6 +114,18 @@ fn convolve_row_exact(x: i32, y: i32) -> vec4<f32> {
     return sum;
 }
 
+fn sample_bilinear_quad(lo_xy: vec2<f32>, hi_xy: vec2<f32>) -> vec4<f32> {
+    let inv_size = source_inv_size();
+    let p0 = lo_xy * inv_size;
+    let p1 = hi_xy * inv_size;
+    return 0.25 * (
+        textureSampleLevel(source_image, source_sampler, vec2<f32>(p0.x, p0.y), 0.0)
+            + textureSampleLevel(source_image, source_sampler, vec2<f32>(p1.x, p0.y), 0.0)
+            + textureSampleLevel(source_image, source_sampler, vec2<f32>(p0.x, p1.y), 0.0)
+            + textureSampleLevel(source_image, source_sampler, vec2<f32>(p1.x, p1.y), 0.0)
+    );
+}
+
 @fragment
 fn fs_downsample(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let at = destination(position);
@@ -121,15 +133,7 @@ fn fs_downsample(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f3
     let lo_xy = base + vec2<f32>(0.25);
     let hi_xy = base + vec2<f32>(1.75);
     if (all(lo_xy >= safe_bilinear_min()) && all(hi_xy <= safe_bilinear_max())) {
-        let inv_size = source_inv_size();
-        let p0 = lo_xy * inv_size;
-        let p1 = hi_xy * inv_size;
-        return finish_blur(0.25 * (
-            textureSampleLevel(source_image, source_sampler, vec2<f32>(p0.x, p0.y), 0.0)
-                + textureSampleLevel(source_image, source_sampler, vec2<f32>(p1.x, p0.y), 0.0)
-                + textureSampleLevel(source_image, source_sampler, vec2<f32>(p0.x, p1.y), 0.0)
-                + textureSampleLevel(source_image, source_sampler, vec2<f32>(p1.x, p1.y), 0.0)
-        ));
+        return finish_blur(sample_bilinear_quad(lo_xy, hi_xy));
     }
     var sum = vec4<f32>(0.0);
     for (var y_tap = 0u; y_tap < DOWNSAMPLE_TAP_COUNT; y_tap++) {
@@ -148,22 +152,10 @@ fn fs_downsample(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f3
 fn fs_downsample_4(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let at = destination(position);
     let base = vec2<f32>(4 * at + blur.source_offset);
-    let lo_xy = base + vec2<f32>(DOWNSAMPLE4_PAIRED_TAPS[0].x);
-    let hi_xy = base + vec2<f32>(DOWNSAMPLE4_PAIRED_TAPS[DOWNSAMPLE4_PAIRED_COUNT - 1u].x);
+    let lo_xy = base + vec2<f32>(1.0);
+    let hi_xy = base + vec2<f32>(3.0);
     if (all(lo_xy >= safe_bilinear_min()) && all(hi_xy <= safe_bilinear_max())) {
-        let inv_size = source_inv_size();
-        var sum = vec4<f32>(0.0);
-        for (var y_tap = 0u; y_tap < DOWNSAMPLE4_PAIRED_COUNT; y_tap++) {
-            let py = (base.y + DOWNSAMPLE4_PAIRED_TAPS[y_tap].x) * inv_size.y;
-            var row = vec4<f32>(0.0);
-            for (var x_tap = 0u; x_tap < DOWNSAMPLE4_PAIRED_COUNT; x_tap++) {
-                let px = (base.x + DOWNSAMPLE4_PAIRED_TAPS[x_tap].x) * inv_size.x;
-                row += textureSampleLevel(source_image, source_sampler, vec2<f32>(px, py), 0.0)
-                    * DOWNSAMPLE4_PAIRED_TAPS[x_tap].y;
-            }
-            sum += row * DOWNSAMPLE4_PAIRED_TAPS[y_tap].y;
-        }
-        return finish_blur(sum);
+        return finish_blur(sample_bilinear_quad(lo_xy, hi_xy));
     }
     var sum = vec4<f32>(0.0);
     for (var y_tap = 0u; y_tap < DOWNSAMPLE4_TAP_COUNT; y_tap++) {

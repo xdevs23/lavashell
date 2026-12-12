@@ -8,16 +8,7 @@ use std::collections::hash_map::Entry;
 
 const DOWNSAMPLE_TAPS: [(i8, f64); 4] = [(-1, 0.125), (0, 0.375), (1, 0.375), (2, 0.125)];
 const DOWNSAMPLE_CENTER: f64 = 0.5;
-const DOWNSAMPLE4_TAPS: [(i8, f64); 8] = [
-    (-2, 0.03125),
-    (-1, 0.09375),
-    (0, 0.15625),
-    (1, 0.21875),
-    (2, 0.21875),
-    (3, 0.15625),
-    (4, 0.09375),
-    (5, 0.03125),
-];
+const DOWNSAMPLE4_TAPS: [(i8, f64); 4] = [(0, 0.25), (1, 0.25), (2, 0.25), (3, 0.25)];
 const DOWNSAMPLE4_CENTER: f64 = 1.5;
 const UPSAMPLE_NEAR_WEIGHT: f64 = 0.75;
 const UPSAMPLE_NEAR_DISTANCE: f64 = 0.5;
@@ -75,6 +66,12 @@ fn variance_added_by_4x_level(level: u32) -> f64 {
     (downsample4_variance() + upsample4_variance()) * libm::pow(4.0, f64::from(level))
 }
 
+fn minimum_variance_for_4x_level(level: u32) -> f64 {
+    let coarse_pixel = libm::pow(2.0, f64::from(level + 2));
+    let minimum_sigma = KERNEL_REACH_SIGMAS * coarse_pixel;
+    minimum_sigma * minimum_sigma
+}
+
 fn halvings_to_one_pixel(extent: PixelExtent) -> u32 {
     let mut size = extent.width().max(extent.height());
     let mut halvings = 0;
@@ -108,10 +105,7 @@ impl BlurPyramidPlan {
         let mut downsample_levels = 0;
         let mut pyramid_variance = 0.0;
         while downsample_levels + 2 <= max_halvings
-            && pyramid_variance
-                + variance_added_by_4x_level(downsample_levels)
-                + variance_added_by_4x_level(downsample_levels + 2)
-                <= variance
+            && minimum_variance_for_4x_level(downsample_levels) <= variance
         {
             pyramid_variance += variance_added_by_4x_level(downsample_levels);
             four_x_levels += 1;
@@ -154,7 +148,7 @@ impl BlurPyramidPlan {
     }
 
     #[must_use]
-    pub const fn downsample4_taps() -> [(i8, f64); 8] {
+    pub const fn downsample4_taps() -> [(i8, f64); 4] {
         DOWNSAMPLE4_TAPS
     }
 

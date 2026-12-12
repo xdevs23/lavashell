@@ -7,7 +7,6 @@ use lavashell_draw_shaders::BlurStep;
 use std::ops::Range;
 
 const DOWNSAMPLE_BILINEAR_TAPS: u64 = 4;
-const DOWNSAMPLE4_BILINEAR_TAPS: u64 = 16;
 
 impl BlurScale {
     const fn downsample_step(self) -> BlurStep {
@@ -21,13 +20,6 @@ impl BlurScale {
         match self {
             Self::Half => BlurStep::Upsample,
             Self::Quarter => BlurStep::Upsample4,
-        }
-    }
-
-    const fn downsample_taps(self) -> u64 {
-        match self {
-            Self::Half => DOWNSAMPLE_BILINEAR_TAPS,
-            Self::Quarter => DOWNSAMPLE4_BILINEAR_TAPS,
         }
     }
 
@@ -88,13 +80,8 @@ fn bilinear_taps_1d(radius: u32) -> u64 {
     1 + 2 * u64::from(radius.div_ceil(2))
 }
 
-fn prefers_convolve_2d(
-    scales: &[BlurScale],
-    sizes: &[[u32; 2]],
-    needed: &[PixelRange],
-    radius: u32,
-) -> bool {
-    let steps = scales.len();
+fn prefers_convolve_2d(sizes: &[[u32; 2]], needed: &[PixelRange], radius: u32) -> bool {
+    let steps = sizes.len().saturating_sub(1);
     if steps == 0 {
         return false;
     }
@@ -109,10 +96,9 @@ fn prefers_convolve_2d(
     let Some(extra_fetches) = range_area(&needed[steps]).checked_mul(extra_taps) else {
         return false;
     };
-    let downsample_fetches: u64 = scales
+    let downsample_fetches: u64 = sizes[1..]
         .iter()
-        .zip(&sizes[1..])
-        .map(|(&scale, &size)| extent_area(size).saturating_mul(scale.downsample_taps()))
+        .map(|&size| extent_area(size).saturating_mul(DOWNSAMPLE_BILINEAR_TAPS))
         .fold(0, u64::saturating_add);
     let upsample_fetches: u64 = needed[1..steps]
         .iter()
@@ -179,7 +165,7 @@ impl BlurJob {
             current_need = scale.upsample_source_range(&current_need, size);
             needed.push(current_need.clone());
         }
-        let convolve_2d = prefers_convolve_2d(&scales, &sizes, &needed, self.radius);
+        let convolve_2d = prefers_convolve_2d(&sizes, &needed, self.radius);
         PyramidPlan {
             scales,
             sizes,

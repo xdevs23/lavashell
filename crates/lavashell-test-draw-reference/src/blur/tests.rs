@@ -15,9 +15,9 @@ fn sigmas_around_level_switches() -> impl Iterator<Item = (f64, f64)> {
     [
         1.5 + 6.0,
         1.5 + 6.0 + 24.0,
-        5.5 + 88.0,
-        5.5 + 24.0 + 96.0,
-        5.5 + 24.0 + 96.0 + 384.0,
+        1.5 + 6.0 + 24.0 + 96.0,
+        14.0 * 14.0,
+        4.0 + 24.0 + 96.0 + 384.0,
     ]
     .into_iter()
     .map(|variance| {
@@ -105,26 +105,35 @@ fn blur_pyramid_impulse_response_has_the_variance_sigma_squared_within_0_1_perce
     for sigma in sigmas {
         let plan = BlurPyramidPlan::plan(PositiveScalar::new(sigma)?, BlurEdgeMode::Decal, extent)?;
         let phases = 4_u32.pow(plan.four_x_levels());
+        let mut mean_offset_sum = 0.0;
         let mut variance_sum = 0.0;
         for phase in 0..phases {
             let mut image = WorkingImage::transparent(extent);
-            *image.pixel_mut(128 + phase, 128) = WorkingPixel::new([1.0; 4])?;
+            let origin = 128 + phase;
+            *image.pixel_mut(origin, 128) = WorkingPixel::new([1.0; 4])?;
             let blurred = blur_pyramid(&image, plan)?;
             let weights =
                 || (0..256).map(|x| (0..256).map(|y| blurred.pixel(x, y).alpha()).sum::<f64>());
             let total: f64 = weights().sum();
-            let mean = (0_u32..)
+            let origin = f64::from(origin);
+            let mean_offset = (0_u32..)
                 .zip(weights())
-                .map(|(x, weight)| f64::from(x) * weight)
+                .map(|(x, weight)| (f64::from(x) - origin) * weight)
                 .sum::<f64>()
                 / total;
-            let variance = (0_u32..)
+            let second_moment = (0_u32..)
                 .zip(weights())
-                .map(|(x, weight)| (f64::from(x) - mean).powi(2) * weight)
+                .map(|(x, weight)| (f64::from(x) - origin).powi(2) * weight)
                 .sum::<f64>()
                 / total;
-            variance_sum += variance;
+            mean_offset_sum += mean_offset;
+            variance_sum += second_moment;
         }
+        let average_mean_offset = mean_offset_sum / f64::from(phases);
+        assert!(
+            average_mean_offset.abs() < 1e-12,
+            "sigma {sigma}: average mean offset {average_mean_offset}"
+        );
         let average_variance = variance_sum / f64::from(phases);
         let relative = (average_variance / (sigma * sigma) - 1.0).abs();
         assert!(
