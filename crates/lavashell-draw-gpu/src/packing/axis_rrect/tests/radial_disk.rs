@@ -393,3 +393,146 @@ fn elliptical_corners_and_box_or_placement_clips_preserve_exact_routing() -> Res
     assert_eq!(placement_groups, [MenuGroup::PartialRects.group()]);
     Ok(())
 }
+
+fn pack_plan_groups_in_space(
+    extent: PixelExtent,
+    working_space: WorkingSpace,
+    draw: impl FnOnce(&mut lavashell_draw::LeafDraft),
+) -> Result<Vec<(lavashell_draw_shaders::ShaderGroup, Vec<InstanceRecord>)>, GpuDrawError> {
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(extent);
+    draft.draw(draw);
+    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+    let mut packer = SurfacePacker::with_partition(512, Partition::specialized())?;
+    packer.pack_plan_in_space(
+        &plan,
+        &NoExternalImages,
+        OutputColorSpace::SrgbRgba8.headroom(),
+        working_space,
+        true,
+    )?;
+    let mut runs = Vec::new();
+    for run in packer.frame.steps.iter().flat_map(crate::Step::runs) {
+        let crate::Shading::Built(.., group) = run.shading else {
+            continue;
+        };
+        let start =
+            usize::try_from(run.instances.start).map_err(|_range| DrawError::GeometryOverflow)?;
+        let end =
+            usize::try_from(run.instances.end).map_err(|_range| DrawError::GeometryOverflow)?;
+        let instances = packer.frame.instance_order[start..end]
+            .iter()
+            .filter_map(|&index| {
+                usize::try_from(index)
+                    .ok()
+                    .and_then(|at| packer.frame.range.instances.get(at).copied())
+            })
+            .collect();
+        runs.push((group, instances));
+    }
+    Ok(runs)
+}
+
+#[test]
+fn offscreen_scaled_and_straight_clipped_radial_orbs_use_full_cover_rects()
+-> Result<(), GpuDrawError> {
+    let viewport = PixelExtent::new(1440, 3120)?;
+    let orb = circle_rect([345.0, 600.0], 770.0)?;
+    let paint = radial_paint(
+        [345.0, 600.0],
+        770.0,
+        fade_stops([90, 140, 255, 102])?,
+        GradientExtend::Clamp,
+    )?;
+    let box_clip = RoundedRect::sharp(PixelRect::from_edges(0.0, 0.0, 1440.0, 3120.0)?);
+    let assert_full_cover_rects =
+        |runs: &[(lavashell_draw_shaders::ShaderGroup, Vec<InstanceRecord>)]| {
+            assert_eq!(runs.len(), 1);
+            assert_eq!(runs[0].0, MenuGroup::Rects.group());
+            assert_ne!(runs[0].1.len(), 0);
+            assert!(runs[0].1.iter().all(|instance| {
+                instance.shape[0] == ShapeKind::Rect.code()
+                    && instance.shape[2] == 1
+                    && instance.paint[0] == BrushKind::Ramp.code()
+            }));
+        };
+    let clipped_runs = pack_plan_groups_in_space(viewport, WorkingSpace::LinearSrgb, |leaf| {
+        leaf.clipped(box_clip, |clipped| {
+            clipped.fill_rounded_rect(orb, paint.clone());
+        });
+    })?;
+    assert_full_cover_rects(&clipped_runs);
+
+    let dpi_scale = AffineTransform::scale(3.0, 3.0)?;
+    let scaled_orb = circle_rect([115.0, 200.0], 256.0)?;
+    let scaled_paint = radial_paint(
+        [115.0, 200.0],
+        256.0,
+        fade_stops([120, 90, 255, 102])?,
+        GradientExtend::Clamp,
+    )?;
+    let scaled_runs = pack_plan_groups_in_space(viewport, WorkingSpace::LinearSrgb, |leaf| {
+        leaf.transformed(dpi_scale, |scaled| {
+            scaled.fill_rounded_rect(scaled_orb, scaled_paint);
+        });
+    })?;
+    assert_full_cover_rects(&scaled_runs);
+
+    let fractional_orb = circle_rect([345.3, 600.7], 770.2)?;
+    let fractional_paint = radial_paint(
+        [345.3, 600.7],
+        770.2,
+        fade_stops([90, 180, 255, 96])?,
+        GradientExtend::Clamp,
+    )?;
+    let fractional_runs = pack_plan_groups_in_space(viewport, WorkingSpace::LinearSrgb, |leaf| {
+        leaf.fill_rounded_rect(fractional_orb, fractional_paint);
+    })?;
+    assert_full_cover_rects(&fractional_runs);
+
+    let promoted_runs = pack_plan_groups_in_space(viewport, WorkingSpace::LinearSrgb, |leaf| {
+        leaf.clipped(orb, |clipped| {
+            clipped.fill_rounded_rect(box_clip, paint.clone());
+        });
+    })?;
+    assert_full_cover_rects(&promoted_runs);
+
+    let straight_edge = |left: f64| -> Result<RoundedRect, DrawError> {
+        Ok(RoundedRect::new(
+            PixelRect::from_edges(left, -170.0, 1115.0, 1370.0)?,
+            CornerRadii::new(
+                CornerRadius::ZERO,
+                CornerRadius::circular(770.0)?,
+                CornerRadius::circular(770.0)?,
+                CornerRadius::ZERO,
+            ),
+        ))
+    };
+    let integer_straight_shape = straight_edge(0.0)?;
+    let integer_straight = pack_plan_groups_in_space(viewport, WorkingSpace::LinearSrgb, |leaf| {
+        leaf.fill_rounded_rect(integer_straight_shape, paint.clone());
+    })?;
+    assert_full_cover_rects(&integer_straight);
+    let fractional_straight_shape = straight_edge(0.5)?;
+    let fractional_straight =
+        pack_plan_groups_in_space(viewport, WorkingSpace::LinearSrgb, |leaf| {
+            leaf.fill_rounded_rect(fractional_straight_shape, paint.clone());
+        })?;
+    assert_eq!(fractional_straight.len(), 1);
+    assert_eq!(fractional_straight[0].0, MenuGroup::PartialRects.group());
+
+    let rounded_placement = RoundedRect::new(
+        PixelRect::from_edges(100.0, 100.0, 900.0, 900.0)?,
+        CornerRadii::uniform(64.0)?,
+    );
+    let leaf = RetainedLeaf::record(|retained| retained.fill_rounded_rect(orb, paint))?;
+    let placement_runs = pack_plan_groups_in_space(viewport, WorkingSpace::LinearSrgb, |root| {
+        root.clipped(rounded_placement, |clipped| clipped.place_retained(&leaf));
+    })?;
+    assert!(
+        placement_runs
+            .iter()
+            .any(|(group, _instances)| *group != MenuGroup::Rects.group())
+    );
+    Ok(())
+}

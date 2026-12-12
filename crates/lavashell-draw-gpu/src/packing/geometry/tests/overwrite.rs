@@ -326,3 +326,91 @@ fn clipped_partial_fractional_rounded_host_pixel_and_later_backgrounds_do_not_ov
     );
     Ok(())
 }
+
+#[test]
+fn opaque_ramp_rect_interiors_after_op_zero_route_as_overwrite_while_translucent_blends()
+-> Result<(), GpuDrawError> {
+    let extent = PixelExtent::new(256, 256)?;
+    let background = RoundedRect::sharp(PixelRect::from_edges(0.0, 0.0, 256.0, 256.0)?);
+    let opaque_card = RoundedRect::new(
+        PixelRect::from_edges(16.0, 16.0, 140.0, 140.0)?,
+        CornerRadii::uniform(16.0)?,
+    );
+    let translucent_card = RoundedRect::new(
+        PixelRect::from_edges(120.0, 120.0, 240.0, 240.0)?,
+        CornerRadii::uniform(16.0)?,
+    );
+    let opaque_ramp = gradient_paint(
+        GradientKind::Linear {
+            start: VectorPoint::new(16.0, 16.0)?,
+            end: VectorPoint::new(140.0, 140.0)?,
+        },
+        GradientExtend::Clamp,
+        255,
+    )?;
+    let translucent_ramp = gradient_paint(
+        GradientKind::Linear {
+            start: VectorPoint::new(120.0, 120.0)?,
+            end: VectorPoint::new(240.0, 240.0)?,
+        },
+        GradientExtend::Clamp,
+        220,
+    )?;
+
+    let runs = pack_with_root_start(extent, RootStart::Planned, |draft| {
+        draft.draw(|leaf| {
+            leaf.fill_rounded_rect(
+                background,
+                Paint::solid(WorkingColor::from_srgb_u8(20, 24, 32, 255)),
+            );
+            leaf.fill_rounded_rect(opaque_card, opaque_ramp.clone());
+            leaf.fill_rounded_rect(translucent_card, translucent_ramp);
+        });
+    })?;
+    let ramp_routes: Vec<_> = runs
+        .iter()
+        .filter_map(draw_run)
+        .filter_map(|run| match run.shading {
+            Shading::Built(Brushing::Ramp, group) => Some((group, run.route)),
+            Shading::Built(..) | Shading::Program(..) | Shading::External(..) => None,
+        })
+        .collect();
+    assert!(
+        ramp_routes.contains(&(MenuGroup::Rects.group(), BlendRoute::Overwrite)),
+        "expected opaque Ramp+Rects interior to use Overwrite, got {ramp_routes:?}"
+    );
+    assert!(
+        ramp_routes.contains(&(
+            MenuGroup::Rects.group(),
+            BlendRoute::SingleSource(BlendMode::SrcOver),
+        )),
+        "expected translucent Ramp+Rects interior to keep SingleSource(SrcOver), got {ramp_routes:?}"
+    );
+    assert!(
+        ramp_routes.contains(&(
+            MenuGroup::AxisRounded.group(),
+            BlendRoute::SingleSource(BlendMode::SrcOver),
+        )),
+        "expected Ramp+AxisRounded rims to keep SingleSource(SrcOver), got {ramp_routes:?}"
+    );
+
+    let full_corner_card = RoundedRect::new(
+        PixelRect::from_edges(0.0, 0.0, 256.0, 256.0)?,
+        CornerRadii::new(
+            CornerRadius::circular(16.0)?,
+            CornerRadius::ZERO,
+            CornerRadius::ZERO,
+            CornerRadius::ZERO,
+        ),
+    );
+    let corner_runs = pack_with_root_start(extent, RootStart::Planned, |draft| {
+        draft.draw(|leaf| {
+            leaf.fill_rounded_rect(full_corner_card, opaque_ramp);
+        });
+    })?;
+    assert!(matches!(
+        corner_runs.first().and_then(draw_run),
+        Some(run) if run.route == BlendRoute::SingleSource(BlendMode::SrcOver)
+    ));
+    Ok(())
+}

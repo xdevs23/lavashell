@@ -200,22 +200,51 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         }
         let clip = domain.clip.without_redundant_box_clip(record.bounds);
         let dependence = AxisPlacementDependence::RequiresBoxPlacementClip(region);
-        let narrowed = AxisRrectGeometry::from_record(record);
-        if let Some(disk) =
-            radial_disk::zero_edge_radial_disk(op, &geometry, &narrowed, self.working_space)
-        {
-            let cover = radial_disk::cover_disk_with_rects(disk, &quads)?;
-            if cover.is_empty() {
-                return Ok(AxisPackOutcome::Packed(Vec::new()));
-            }
-            let shape = [ShapeKind::Rect.code(), packed.at, 1, 0];
-            let pieces =
-                self.pack_axis_quads(op, shape, &cover, clip, PieceNeeds::default(), dependence)?;
+        let promoted = PromotedAxisShape {
+            packed,
+            geometry,
+            record,
+        };
+        if let Some(pieces) = self.try_radial_disk_pieces(op, promoted, &quads, clip, dependence)? {
             return Ok(AxisPackOutcome::Packed(pieces));
         }
         let split = split_axis_quads_for(&geometry, record, &quads)?;
         let pieces = self.pack_split_axis_pieces(op, packed, record, &split, clip, dependence)?;
         Ok(AxisPackOutcome::Packed(pieces))
+    }
+
+    fn try_radial_disk_pieces(
+        &mut self,
+        op: &PrimitiveOp,
+        shape: PromotedAxisShape,
+        quads: &[PixelRect],
+        clip: PackedClip,
+        dependence: AxisPlacementDependence,
+    ) -> Result<Option<Vec<OpPiece<Sampling>>>, GpuDrawError> {
+        let narrowed = AxisRrectGeometry::from_record(shape.record);
+        let Some(disk) =
+            radial_disk::zero_edge_radial_disk(op, &shape.geometry, &narrowed, self.working_space)
+        else {
+            return Ok(None);
+        };
+        let cover = radial_disk::cover_disk_with_rects(disk, quads)?;
+        if cover.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let clip = match quads_bounds_f32(cover.iter().copied())? {
+            Some(bounds) => clip.without_redundant_box_clip(bounds),
+            None => clip,
+        };
+        let shape_words = disk.rect_shape_words(shape.packed.at);
+        let pieces = self.pack_axis_quads(
+            op,
+            shape_words,
+            &cover,
+            clip,
+            PieceNeeds::default(),
+            dependence,
+        )?;
+        Ok(Some(pieces))
     }
 
     pub(super) fn must_keep_op_together(&self, op: &PrimitiveOp) -> bool {
@@ -234,6 +263,11 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         quad: PixelRect,
         dependence: AxisPlacementDependence,
     ) -> Result<Vec<OpPiece<Sampling>>, GpuDrawError> {
+        if let Some(pieces) =
+            self.try_radial_disk_pieces(op, promoted, &[quad], clip, dependence)?
+        {
+            return Ok(pieces);
+        }
         let split = split_axis_quads_for(&promoted.geometry, promoted.record, &[quad])?;
         if split.interior.is_empty() && split.rim.is_empty() {
             return Ok(Vec::new());

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod outside_and_exact_clip;
+mod radial_and_overwrite;
 
 use super::direct_srgb::{
     DIRECT_SRGB_OUTPUT, MAX_EIGHT_BIT_DIFF, assert_parity, draw_on_sampled_target,

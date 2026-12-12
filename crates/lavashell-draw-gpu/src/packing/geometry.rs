@@ -27,6 +27,7 @@ use lavashell_draw::{
 use lavashell_draw_shaders::records::{InstanceRecord, Words};
 use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
 use lavashell_draw_shaders::{Coverage, ShaderFeature};
+use overwrite::{piece_source_for, preserve_unreplaced_clear};
 pub(super) use paint::{InstanceTemplate, PackedPaint};
 pub(super) use quads::{
     INSET_OF_THE_ARC_MIDPOINT_PER_RADIUS, covered_hole, edge_quads, instance_quads, quads_bounds,
@@ -110,6 +111,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             Some(PassStart::Clear(clear)) => Some(clear.range.clone()),
             _ => None,
         };
+        let mut clear_replaced = false;
         let mut collector = PassPieceCollector::for_pass(self, backdrop_regions);
         let mut current_leaf: Option<LeafPiecesCursor<Sampling>> = None;
         for batch in plan.batches_of(geometry) {
@@ -153,6 +155,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                         )
                     })?
                 {
+                    clear_replaced = true;
                     sink.add_closed(self, &written, run)?;
                     continue;
                 }
@@ -161,14 +164,15 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                     let drawn = piece.drawn.placed_by(op.placement());
                     let placement_needs =
                         self.piece_placement_needs(op, piece, &drawn, local_shape)?;
+                    let needs = piece.needs.and(placement_needs).shader_features();
                     sink.add_piece(
                         RunPiece {
                             coverage: piece.coverage,
-                            source: piece_source(op.paint(), piece.mask, piece.image.clone()),
+                            source: piece_source_for(op, batch.blend(), piece, needs),
                             drawn,
                             range,
                             instances: piece.instances.clone(),
-                            needs: piece.needs.and(placement_needs).shader_features(),
+                            needs,
                         },
                         self.extent,
                         &written,
@@ -176,7 +180,8 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 }
             }
         }
-        let runs = collector.finish(self, &written)?;
+        let mut runs = collector.finish(self, &written)?;
+        preserve_unreplaced_clear(start.as_ref(), clear_replaced, self.dual_source, &mut runs);
         let runs = if start.is_none() {
             match self.try_fold_into_backdrop(target, timed, runs) {
                 BackdropFold::Folded => return Ok(()),

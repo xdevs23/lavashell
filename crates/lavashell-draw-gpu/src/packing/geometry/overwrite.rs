@@ -3,15 +3,53 @@ use super::{OpPiece, piece_source};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::packing::axis_rrect::AxisRrectGeometry;
+use crate::packing::runs::PieceSource;
 use crate::packing::{Packing, order_pieces};
 use crate::pixel_ranges::{covers, non_empty_overlap};
-use crate::steps::{DrawRun, GeometryRun, Shading};
+use crate::steps::{DrawRun, GeometryRun, ImageTexture, PassStart, Shading};
 use crate::workload::DrawnShading;
 use lavashell_draw::{
     BlendMode, Brush, GradientExtend, GradientKind, Paint, PixelRange, PrimitiveOp, PrimitivePaint,
     PrimitiveShape, UnitInterval,
 };
-use lavashell_draw_shaders::{BlendRoute, Brushing, Coverage};
+use lavashell_draw_shaders::{BlendRoute, Brushing, Coverage, DualSource, ShaderFeatures};
+
+pub(super) fn preserve_unreplaced_clear<Sampling>(
+    start: Option<&PassStart>,
+    clear_replaced: bool,
+    dual_source: DualSource,
+    runs: &mut [GeometryRun<Sampling>],
+) {
+    if !clear_replaced
+        && let Some(PassStart::Clear(clear)) = start
+        && let Some(GeometryRun::Draw(first)) = runs.first_mut()
+        && first.route == BlendRoute::Overwrite
+        && covers(&first.scissor, &clear.range)
+    {
+        first.route = dual_source.route(first.mode, Coverage::Shared);
+    }
+}
+
+pub(super) fn piece_source_for<Sampling: Clone>(
+    op: &PrimitiveOp,
+    mode: BlendMode,
+    piece: &OpPiece<Sampling>,
+    needs: ShaderFeatures,
+) -> PieceSource<Sampling> {
+    if matches!(mode, BlendMode::SrcOver | BlendMode::Src)
+        && piece.coverage == Coverage::Shared
+        && needs == ShaderFeatures::default()
+        && piece.mask.is_none()
+        && op
+            .group_opacity()
+            .is_none_or(|opacity| opacity == UnitInterval::ONE)
+        && is_opaque_paint(op.paint())
+        && let Some(ImageTexture::Atlas(page)) = piece.image
+    {
+        return PieceSource::OpaqueRamp(page);
+    }
+    piece_source(op.paint(), piece.mask, piece.image.clone())
+}
 
 fn is_opaque_paint(paint: &PrimitivePaint) -> bool {
     match paint {
