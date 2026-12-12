@@ -38,6 +38,7 @@ mod protected;
 mod reconcile;
 mod requested_focus;
 mod retained;
+mod scheduling;
 mod scroll;
 mod scroll_followers;
 mod selection;
@@ -53,7 +54,7 @@ mod window_presses;
 pub use crate::scene::tree::{Presence, PresenceParts, ScaleOrigin};
 pub use crate::text_edit::{TextCaret, TextCluster, TextGeometry};
 pub(crate) use crossing::Crossing;
-use failure::{FrameFailures, LayoutRetry};
+use failure::FrameFailures;
 pub use frame::{SlotUpdate, frame_into, frame_into_at, update_slots_into_at};
 pub use frame_error::{
     ComponentError, ComponentFailure, CompositionError, FrameError, LayoutError, LayoutRead,
@@ -487,96 +488,6 @@ impl View {
     fn next_tree_revision(&mut self) -> Option<NonZeroU64> {
         self.tree_revisions = self.tree_revisions.checked_add(1)?;
         NonZeroU64::new(self.tree_revisions)
-    }
-
-    #[must_use]
-    pub fn needs_frame(&self) -> bool {
-        self.needs_visual_frame() || self.needs_accessibility_update()
-    }
-
-    #[must_use]
-    pub fn needs_visual_frame(&self) -> bool {
-        self.needs_compose() || self.needs_slot_update()
-    }
-
-    #[must_use]
-    pub fn needs_compose(&self) -> bool {
-        self.has_non_canvas_unframed_changes()
-            || self.motion.moves_read_values()
-            || self.motion.rest_due()
-            || self.followers.needs_repaint()
-            || ((self.followers.needs_frame() || self.retained.canvases.has_dirty())
-                && !self.can_fast_update())
-    }
-
-    #[must_use]
-    pub fn needs_slot_update(&self) -> bool {
-        !self.needs_compose()
-            && (self.followers.needs_frame() || self.retained.canvases.has_dirty())
-    }
-
-    #[must_use]
-    pub fn needs_immediate_visual_frame(&self) -> bool {
-        self.has_unframed_changes() || self.followers.has_pending_changes()
-    }
-
-    pub(super) fn has_non_canvas_unframed_changes(&self) -> bool {
-        self.nodes.is_empty()
-            || self.redraw
-            || self.relayout
-            || self.motion_scope.is_dirty()
-            || self.scope.is_dirty()
-            || self
-                .tree_index
-                .components()
-                .iter()
-                .any(|&index| self.nodes[index].component_is_dirty())
-            || self.failures.layout_retries.iter().any(LayoutRetry::is_due)
-            || self.motion.timer_due()
-            || !self.editing.sender.is_empty()
-            || self.focus_requests.is_pending()
-            || self.transitions.exits_ended()
-            || self.moving_scroll_holds_shared()
-    }
-
-    fn has_unframed_changes(&self) -> bool {
-        self.has_non_canvas_unframed_changes() || self.retained.canvases.has_dirty()
-    }
-
-    pub(super) fn can_fast_update(&self) -> bool {
-        !self.has_non_canvas_unframed_changes()
-            && !self.motion.rest_due()
-            && !self.followers.needs_repaint()
-            && !self.transitions.has_departures()
-            && self.crossings.is_empty()
-            && self.painting.shared.is_empty()
-            && self.painting.presented.is_empty()
-            && self.routing.shown_tooltip().is_none()
-            && !self.needs_accessibility_update()
-            && self.can_update_dirty_canvases()
-    }
-
-    pub(super) fn can_update_dirty_canvases(&self) -> bool {
-        !self.retained.canvases.has_dirty()
-            || self.retained.canvases.all_dirty_updatable(|id| {
-                self.painting.shown.has_canvas(id) && self.tree_index.index_of(id).is_some()
-            })
-    }
-
-    fn moving_scroll_holds_shared(&self) -> bool {
-        !self.painting.shared.is_empty()
-            && self.followers.changed_groups().any(|group| {
-                self.painting
-                    .shared
-                    .iter()
-                    .any(|shared| self.routing.moving.is_within(shared.anchor_group(), group))
-            })
-    }
-
-    #[must_use]
-    pub fn next_deadline(&self) -> Option<std::time::Duration> {
-        let rest = self.motion.next_rest();
-        self.motion.next_deadline().into_iter().chain(rest).min()
     }
 
     pub fn record_presentation(&mut self, presentation: std::time::Duration) {

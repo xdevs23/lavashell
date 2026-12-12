@@ -136,7 +136,7 @@ fn offscreen_child_of_animated_rotation_is_not_culled_while_spinning_and_culls_a
     Ok(())
 }
 
-fn assert_rect_near(actual: Rect, expected: Rect) {
+pub(in crate::view) fn assert_rect_near(actual: Rect, expected: Rect) {
     let tol = Dp::new(1e-9);
     assert!(
         (actual.x - expected.x).abs() <= tol

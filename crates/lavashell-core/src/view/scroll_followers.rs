@@ -6,7 +6,7 @@ use super::sweep::Sweep;
 use crate::reactive::{Phase, Scope, untracked};
 use crate::scene::Affine;
 use crate::scene::tree::{Clamp, Slot, TransformMotion};
-use crate::scroll::ScrollState;
+use crate::scroll::{ScrollSlot, ScrollState};
 use crate::ui::NodeId;
 use crate::units::Dp;
 use std::collections::BTreeMap;
@@ -73,15 +73,12 @@ pub(super) fn active_clamp(scroll: &ScrollState, clamp: Clamp, stretch: Dp) -> C
 
 fn scroll_slot(scroll: &ScrollState, clamp: Clamp, stretch: Dp) -> Slot<Affine> {
     let clamp = active_clamp(scroll, clamp, stretch);
-    match scroll.tracked_animation() {
-        Some(animation) => match animation.playing() {
-            Some(playing) => Slot::Motion(Box::new(TransformMotion::Clamp {
-                offset: (*playing).clone(),
-                clamp,
-            })),
-            None => Slot::Value(clamp.affine(animation.peek() + scroll.tracked_overscroll())),
-        },
-        None => Slot::Value(clamp.affine(scroll.unclamped_offset())),
+    match scroll.slot_state() {
+        ScrollSlot::Moving(playing) => Slot::Motion(Box::new(TransformMotion::Clamp {
+            offset: (*playing).clone(),
+            clamp,
+        })),
+        ScrollSlot::Resting(offset) => Slot::Value(clamp.affine(offset)),
     }
 }
 

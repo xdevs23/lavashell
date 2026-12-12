@@ -278,7 +278,7 @@ mod shown_when;
 #[path = "tests/size_range.rs"]
 mod size_range;
 #[path = "tests/slots.rs"]
-mod slots;
+pub(in crate::view) mod slots;
 #[path = "tests/smallest.rs"]
 mod smallest;
 #[path = "tests/weights.rs"]
@@ -403,7 +403,7 @@ mod placed_roots;
 #[path = "tests/placed_shared.rs"]
 mod placed_shared;
 #[path = "tests/rotation.rs"]
-mod rotation;
+pub(in crate::view) mod rotation;
 #[path = "tests/shared_frames.rs"]
 mod shared_frames;
 #[path = "tests/shared_motion.rs"]

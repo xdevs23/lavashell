@@ -11,7 +11,7 @@ use crate::geometry::{Constraints, Point, VIEWPORT, Viewport};
 use crate::keyboard::Shortcut;
 use crate::local::{LocalReader, LocalScope};
 use crate::reactive::Phase;
-use crate::scene::{ChangeSink, SinkId, Transform};
+use crate::scene::{ChangeSink, Transform};
 use crate::ui::{Action, NodeId, Ui, ViewHandles};
 use crate::view::layout::{Layout, Visibility};
 use crate::view::moving::Moving;
@@ -87,9 +87,7 @@ impl View {
         self.motion.advance(timing.presentation);
         self.finish_input();
         let presentation = self.followers.peek_presentation(timing.presentation);
-        if !self.can_fast_update_slots_and_canvases(sink.id())
-            || self.followers.has_settling(presentation)
-        {
+        if !self.can_update_slots_and_canvases() || self.followers.has_settling(presentation) {
             return Ok(SlotUpdate::NeedsCompose);
         }
         match self.refresh_slots_and_canvases(sink) {
@@ -111,7 +109,6 @@ impl View {
         sink: &mut S,
     ) -> Result<SlotUpdate, FrameError<S::Error>> {
         let incoming_focus = self.routing.focus.node();
-        let tooltip_before = self.routing.shown_tooltip();
         let followers_updated = self.followers.needs_frame();
         if followers_updated {
             self.followers.refresh(&mut self.routing.moving);
@@ -123,8 +120,7 @@ impl View {
             self.normalize_focus();
             self.sanitize_interactions();
             self.withdraw_challengers();
-            let tooltip_after = self.routing.shown_tooltip();
-            if tooltip_before.is_some() || tooltip_after.is_some() {
+            if self.routing.shown_tooltip().is_some() {
                 self.redraw = true;
                 return Ok(SlotUpdate::NeedsCompose);
             }
@@ -140,10 +136,7 @@ impl View {
                 self.redraw |= affects(incoming_focus) || affects(focus);
                 self.sync_accessibility_focus();
             }
-            if self.has_non_canvas_unframed_changes()
-                || self.needs_accessibility_update()
-                || !self.can_update_dirty_canvases()
-            {
+            if !self.can_continue_slot_and_canvas_update() {
                 if followers_updated {
                     self.redraw = true;
                 }
@@ -199,8 +192,9 @@ impl View {
         self.retained.forget_paintings_around(&rested);
         self.settle_followers(presentation);
         if rested.is_empty()
-            && (self.followers.needs_frame() || self.retained.canvases.has_dirty())
-            && self.can_fast_update_slots_and_canvases(sink.id())
+            && self.has_pending_slot_or_canvas_changes()
+            && self.painting.shown.is_shown_to(sink.id())
+            && self.can_update_slots_and_canvases()
             && self.refresh_slots_and_canvases(sink)? == SlotUpdate::Updated
         {
             return Ok(self.failures.take());
@@ -278,10 +272,6 @@ impl View {
         };
         self.painting.shown.update(frame, sink)?;
         Ok(self.failures.take())
-    }
-
-    fn can_fast_update_slots_and_canvases(&self, sink: SinkId) -> bool {
-        self.painting.shown.is_shown_to(sink) && self.can_fast_update()
     }
 
     fn refresh_dirty_canvases(&mut self) -> Vec<NodeId> {

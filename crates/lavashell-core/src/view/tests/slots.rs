@@ -14,8 +14,10 @@ use std::time::Duration;
 
 #[path = "slots/scroll.rs"]
 mod scroll;
+#[path = "slots/scroll_canvases.rs"]
+mod scroll_canvases;
 #[path = "slots/scroll_interactions.rs"]
-mod scroll_interactions;
+pub(in crate::view) mod scroll_interactions;
 
 fn linear(ms: u64) -> Tween {
     Tween::new(Duration::from_millis(ms))

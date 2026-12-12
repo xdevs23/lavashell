@@ -18,7 +18,7 @@ fn update_slots(scene: &mut Scene, view: &mut View, time_ms: u64) -> Result<Slot
     Ok(update_slots_into_at(view, viewport, timing, scene)?)
 }
 
-fn tooltip_style() -> InteractionStyle {
+pub(in crate::view) fn tooltip_style() -> InteractionStyle {
     let tooltip = TooltipStyle {
         text: TextStyle::new("sans-serif", 10.sp(), Color::WHITE),
         background: Color::TRANSPARENT,

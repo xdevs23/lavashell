@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::geometry::Rect;
-use crate::reactive::{Phase, Scope};
+use crate::reactive::{Phase, Scope, ScopeKey};
 use crate::scene::{DrawCommand, DrawContext, Drawing};
 use crate::ui::{NodeId, NodeKind};
 use crate::view::View;
 use lavashell_enum_values::FlagSet;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -27,31 +27,38 @@ struct RetainedCanvas {
 }
 
 #[derive(Default)]
-pub(in crate::view) struct RetainedCanvases(BTreeMap<NodeId, RetainedCanvas>);
+pub(in crate::view) struct RetainedCanvases {
+    entries: BTreeMap<NodeId, RetainedCanvas>,
+    scope_nodes: HashMap<ScopeKey, NodeId>,
+}
 
 impl RetainedCanvases {
     pub fn commands(&self, id: NodeId) -> Option<&Arc<[DrawCommand]>> {
-        self.0.get(&id).map(|canvas| &canvas.commands)
+        self.entries.get(&id).map(|canvas| &canvas.commands)
+    }
+
+    pub fn node_of_scope(&self, scope: ScopeKey) -> Option<NodeId> {
+        self.scope_nodes.get(&scope).copied()
     }
 
     pub fn contains(&self, id: NodeId) -> bool {
-        self.0.contains_key(&id)
+        self.entries.contains_key(&id)
     }
 
     pub fn is_dirty(&self, id: NodeId) -> bool {
-        self.0
+        self.entries
             .get(&id)
             .is_some_and(|canvas| canvas.scope.dirty().contains(Phase::Paint))
     }
 
     pub fn has_dirty(&self) -> bool {
-        self.0
+        self.entries
             .values()
             .any(|canvas| canvas.scope.dirty().contains(Phase::Paint))
     }
 
     pub fn dirty_ids(&self) -> Vec<NodeId> {
-        self.0
+        self.entries
             .iter()
             .filter(|(_, canvas)| canvas.scope.dirty().contains(Phase::Paint))
             .map(|(&id, _)| id)
@@ -59,29 +66,32 @@ impl RetainedCanvases {
     }
 
     pub fn all_dirty_updatable(&self, shown: impl Fn(NodeId) -> bool) -> bool {
-        self.0
+        self.entries
             .iter()
             .filter(|(_, canvas)| canvas.scope.dirty().contains(Phase::Paint))
             .all(|(&id, _)| shown(id))
     }
 
     pub fn forget(&mut self, id: NodeId) {
-        if let Some(canvas) = self.0.remove(&id) {
+        if let Some(canvas) = self.entries.remove(&id) {
+            let key = canvas.scope.key();
+            self.scope_nodes
+                .retain(|scope_key, node| *scope_key != key && *node != id);
             canvas.scope.forget(Phase::Paint);
         }
     }
 
     pub fn remove(&mut self, ids: &BTreeSet<NodeId>) {
-        if self.0.is_empty() || ids.is_empty() {
+        if self.entries.is_empty() || ids.is_empty() {
             return;
         }
-        if ids.len() < self.0.len() {
+        if ids.len() < self.entries.len() {
             for &id in ids {
                 self.forget(id);
             }
         } else {
             let removed: Vec<NodeId> = self
-                .0
+                .entries
                 .keys()
                 .copied()
                 .filter(|id| ids.contains(id))
@@ -93,7 +103,8 @@ impl RetainedCanvases {
     }
 
     pub fn clear(&mut self) {
-        for (_, canvas) in std::mem::take(&mut self.0) {
+        self.scope_nodes.clear();
+        for (_, canvas) in std::mem::take(&mut self.entries) {
             canvas.scope.forget(Phase::Paint);
         }
     }
@@ -105,7 +116,7 @@ impl RetainedCanvases {
         draw: &DrawCallback,
         draw_context: &DrawContext,
     ) -> Arc<[DrawCommand]> {
-        if let Some(cached) = self.0.get(&id)
+        if let Some(cached) = self.entries.get(&id)
             && !cached.scope.dirty().contains(Phase::Paint)
             && cached.rect == rect
             && Rc::ptr_eq(&cached.draw, draw)
@@ -114,7 +125,7 @@ impl RetainedCanvases {
             return Arc::clone(&cached.commands);
         }
         let scope = self
-            .0
+            .entries
             .get(&id)
             .map_or_else(Scope::default, |cached| cached.scope.clone());
         let mut commands = Vec::new();
@@ -122,7 +133,8 @@ impl RetainedCanvases {
             draw(&mut Drawing::new(&mut commands, rect, draw_context));
         });
         let commands: Arc<[DrawCommand]> = commands.into();
-        self.0.extend([(
+        self.scope_nodes.extend([(scope.key(), id)]);
+        self.entries.extend([(
             id,
             RetainedCanvas {
                 scope,
@@ -141,7 +153,7 @@ impl RetainedCanvases {
         draw: &DrawCallback,
         draw_context: &DrawContext,
     ) -> bool {
-        let Some(entry) = self.0.get_mut(&id) else {
+        let Some(entry) = self.entries.get_mut(&id) else {
             return false;
         };
         if !entry.scope.dirty().contains(Phase::Paint)

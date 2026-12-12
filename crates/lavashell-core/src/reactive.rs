@@ -22,6 +22,9 @@ struct ScopeInner {
     dependencies: RefCell<HashSet<(Phase, UniqueId)>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct ScopeKey(usize);
+
 #[derive(Clone, Default)]
 pub struct Scope(Rc<ScopeInner>);
 
@@ -122,6 +125,10 @@ impl Scope {
         (self.0.dependencies.borrow().iter()).any(|(read, _)| *read == phase)
     }
 
+    pub(crate) fn key(&self) -> ScopeKey {
+        ScopeKey(Rc::as_ptr(&self.0).addr())
+    }
+
     pub fn invalidate(&self, phase: Phase) {
         self.0.dirty.set(self.0.dirty.get().with(phase));
     }
@@ -208,6 +215,15 @@ impl<T> State<T> {
     pub(crate) fn is_read(&self) -> bool {
         (self.0.subscribers.borrow().entries.values()).any(|tracking| tracking.live().is_some())
             || (self.0.observers.borrow().iter()).any(|observer| observer.strong_count() > 0)
+    }
+
+    pub(crate) fn read_outside(&self, allowed: &dyn Fn(ScopeKey) -> bool) -> bool {
+        (self.0.observers.borrow().iter()).any(|observer| observer.strong_count() > 0)
+            || (self.0.subscribers.borrow().entries.values()).any(|tracking| {
+                tracking
+                    .live()
+                    .is_some_and(|scope| !allowed(ScopeKey(Rc::as_ptr(&scope).addr())))
+            })
     }
 
     #[must_use]

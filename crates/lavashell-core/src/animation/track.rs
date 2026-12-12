@@ -5,7 +5,7 @@ use super::{
     Timing, Trajectory, VectorSpace,
 };
 use crate::preferences::MotionPreference;
-use crate::reactive::State;
+use crate::reactive::{ScopeKey, State};
 use crate::rebuilt::BuiltLike;
 use crate::units::{Dp, Finite, Positive};
 use std::{
@@ -205,6 +205,8 @@ trait Advanced {
 
     fn read(&self) -> bool;
 
+    fn read_outside(&self, allowed: &dyn Fn(ScopeKey) -> bool) -> bool;
+
     fn rests_at(&self) -> Option<Duration>;
 
     fn remeasure(&self, pixel: Dp);
@@ -237,6 +239,10 @@ impl<T: Animatable> Advanced for Inner<T> {
 
     fn read(&self) -> bool {
         self.value.is_read()
+    }
+
+    fn read_outside(&self, allowed: &dyn Fn(ScopeKey) -> bool) -> bool {
+        self.value.read_outside(allowed)
     }
 
     fn rests_at(&self) -> Option<Duration> {

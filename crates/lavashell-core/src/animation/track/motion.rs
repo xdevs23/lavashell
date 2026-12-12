@@ -5,6 +5,7 @@ use super::{
 };
 use crate::geometry::Viewport;
 use crate::preferences::MotionPreference;
+use crate::reactive::ScopeKey;
 use crate::units::Dp;
 
 pub(super) struct Registry {
@@ -125,6 +126,13 @@ impl Motion {
         (self.0.tracks.borrow().iter())
             .filter_map(Weak::upgrade)
             .any(|track| track.active() && track.read())
+    }
+
+    pub(crate) fn moves_values_outside(&self, allowed: impl Fn(ScopeKey) -> bool) -> bool {
+        let allowed = &allowed;
+        (self.0.tracks.borrow().iter())
+            .filter_map(Weak::upgrade)
+            .any(|track| track.active() && track.read_outside(allowed))
     }
 
     pub(crate) fn next_rest(&self) -> Option<Duration> {

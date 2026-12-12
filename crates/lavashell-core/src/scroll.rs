@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
-    animation::{Animation, AnimationError, BindError, Motion, MotionSpec},
+    animation::{Animation, AnimationError, BindError, Motion, MotionSpec, Playing},
     geometry::{Axis, Size},
     reactive::{Derived, State, untracked},
     rebuilt::BuiltLike,
@@ -19,6 +19,11 @@ use gesture::Gesture;
 pub use measured_by_app::{ScrollLengths, ScrollLengthsHandle};
 pub use path::ScrollMotionError;
 pub(crate) use stretch::Stretch;
+
+pub(crate) enum ScrollSlot {
+    Moving(Rc<Playing<Dp>>),
+    Resting(Dp),
+}
 
 #[derive(Clone)]
 pub struct ScrollState {
@@ -101,8 +106,13 @@ impl ScrollState {
         self.clamped(offset, self.viewport.peek(), self.content.peek())
     }
 
-    pub(crate) fn tracked_overscroll(&self) -> Dp {
-        self.overscroll.get()
+    pub(crate) fn slot_state(&self) -> ScrollSlot {
+        let animation = self.tracked_animation();
+        if let Some(playing) = animation.as_ref().and_then(Animation::playing) {
+            return ScrollSlot::Moving(playing);
+        }
+        let offset = animation.map_or_else(|| self.offset.get(), |anim| anim.peek());
+        ScrollSlot::Resting(offset + self.overscroll.get())
     }
 
     pub(crate) fn unclamped_offset(&self) -> Dp {
