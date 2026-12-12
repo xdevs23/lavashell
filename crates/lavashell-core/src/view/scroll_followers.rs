@@ -3,7 +3,6 @@ use super::View;
 use super::moving::Moving;
 use super::output::GroupId;
 use super::sweep::Sweep;
-use crate::animation::Animation;
 use crate::reactive::{Phase, Scope, untracked};
 use crate::scene::Affine;
 use crate::scene::tree::{Clamp, Slot, TransformMotion};
@@ -74,15 +73,14 @@ pub(super) fn active_clamp(scroll: &ScrollState, clamp: Clamp, stretch: Dp) -> C
 
 fn scroll_slot(scroll: &ScrollState, clamp: Clamp, stretch: Dp) -> Slot<Affine> {
     let clamp = active_clamp(scroll, clamp, stretch);
-    match scroll
-        .tracked_animation()
-        .as_ref()
-        .and_then(Animation::playing)
-    {
-        Some(playing) => Slot::Motion(Box::new(TransformMotion::Clamp {
-            offset: (*playing).clone(),
-            clamp,
-        })),
+    match scroll.tracked_animation() {
+        Some(animation) => match animation.playing() {
+            Some(playing) => Slot::Motion(Box::new(TransformMotion::Clamp {
+                offset: (*playing).clone(),
+                clamp,
+            })),
+            None => Slot::Value(clamp.affine(animation.peek() + scroll.tracked_overscroll())),
+        },
         None => Slot::Value(clamp.affine(scroll.unclamped_offset())),
     }
 }

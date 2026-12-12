@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod edges;
 mod isolation;
+mod slot_canvas_fastpath;
 
 use crate::frame::FrameTime;
 use crate::geometry::{Axis, Color, Point, Rect, Size, Viewport};

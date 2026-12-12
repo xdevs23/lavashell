@@ -501,12 +501,18 @@ impl View {
 
     #[must_use]
     pub fn needs_compose(&self) -> bool {
-        self.needs_full_frame() || self.followers.needs_repaint()
+        self.has_non_canvas_unframed_changes()
+            || self.motion.moves_read_values()
+            || self.motion.rest_due()
+            || self.followers.needs_repaint()
+            || ((self.followers.needs_frame() || self.retained.canvases.has_dirty())
+                && !self.can_fast_update())
     }
 
     #[must_use]
     pub fn needs_slot_update(&self) -> bool {
-        !self.needs_compose() && self.followers.needs_frame()
+        !self.needs_compose()
+            && (self.followers.needs_frame() || self.retained.canvases.has_dirty())
     }
 
     #[must_use]
@@ -537,8 +543,24 @@ impl View {
         self.has_non_canvas_unframed_changes() || self.retained.canvases.has_dirty()
     }
 
-    pub(super) fn needs_full_frame(&self) -> bool {
-        self.has_unframed_changes() || self.motion.moves_read_values() || self.motion.rest_due()
+    pub(super) fn can_fast_update(&self) -> bool {
+        !self.has_non_canvas_unframed_changes()
+            && !self.motion.rest_due()
+            && !self.followers.needs_repaint()
+            && !self.transitions.has_departures()
+            && self.crossings.is_empty()
+            && self.painting.shared.is_empty()
+            && self.painting.presented.is_empty()
+            && self.routing.shown_tooltip().is_none()
+            && !self.needs_accessibility_update()
+            && self.can_update_dirty_canvases()
+    }
+
+    pub(super) fn can_update_dirty_canvases(&self) -> bool {
+        !self.retained.canvases.has_dirty()
+            || self.retained.canvases.all_dirty_updatable(|id| {
+                self.painting.shown.has_canvas(id) && self.tree_index.index_of(id).is_some()
+            })
     }
 
     fn moving_scroll_holds_shared(&self) -> bool {

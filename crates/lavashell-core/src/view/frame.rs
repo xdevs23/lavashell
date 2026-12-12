@@ -87,10 +87,12 @@ impl View {
         self.motion.advance(timing.presentation);
         self.finish_input();
         let presentation = self.followers.peek_presentation(timing.presentation);
-        if self.needs_full_frame() || self.followers.has_settling(presentation) {
+        if !self.can_fast_update_slots_and_canvases(sink.id())
+            || self.followers.has_settling(presentation)
+        {
             return Ok(SlotUpdate::NeedsCompose);
         }
-        match self.refresh_slots(sink) {
+        match self.refresh_slots_and_canvases(sink) {
             Ok(SlotUpdate::Updated) => {
                 self.followers.record_presentation(timing.presentation);
                 Ok(SlotUpdate::Updated)
@@ -104,45 +106,61 @@ impl View {
         }
     }
 
-    fn refresh_slots<S: ChangeSink>(
+    fn refresh_slots_and_canvases<S: ChangeSink>(
         &mut self,
         sink: &mut S,
     ) -> Result<SlotUpdate, FrameError<S::Error>> {
         let incoming_focus = self.routing.focus.node();
         let tooltip_before = self.routing.shown_tooltip();
-        self.followers.refresh(&mut self.routing.moving);
-        self.routing.moving.present(self.motion.now());
-        self.filter_input_hits();
-        self.follow_modal_focus(incoming_focus);
-        self.normalize_focus();
-        self.sanitize_interactions();
-        self.withdraw_challengers();
-        let tooltip_after = self.routing.shown_tooltip();
-        if tooltip_before.is_some() || tooltip_after.is_some() {
-            self.redraw = true;
-            return Ok(SlotUpdate::NeedsCompose);
+        let followers_updated = self.followers.needs_frame();
+        if followers_updated {
+            self.followers.refresh(&mut self.routing.moving);
         }
-        self.follow_hover();
-        self.follow_grafts();
-        self.refresh_text_session();
-        let focus = self.routing.focus.node();
-        if focus != incoming_focus {
-            let affects = |node: Option<NodeId>| {
-                node.and_then(|id| self.tree_index.index_of(id))
-                    .is_some_and(|index| self.focus_affects_paint(index))
-            };
-            self.redraw |= affects(incoming_focus) || affects(focus);
-            self.sync_accessibility_focus();
+        if followers_updated || self.routing.moving.has_active_motion() {
+            self.routing.moving.present(self.motion.now());
+            self.filter_input_hits();
+            self.follow_modal_focus(incoming_focus);
+            self.normalize_focus();
+            self.sanitize_interactions();
+            self.withdraw_challengers();
+            let tooltip_after = self.routing.shown_tooltip();
+            if tooltip_before.is_some() || tooltip_after.is_some() {
+                self.redraw = true;
+                return Ok(SlotUpdate::NeedsCompose);
+            }
+            self.follow_hover();
+            self.follow_grafts();
+            self.refresh_text_session();
+            let focus = self.routing.focus.node();
+            if focus != incoming_focus {
+                let affects = |node: Option<NodeId>| {
+                    node.and_then(|id| self.tree_index.index_of(id))
+                        .is_some_and(|index| self.focus_affects_paint(index))
+                };
+                self.redraw |= affects(incoming_focus) || affects(focus);
+                self.sync_accessibility_focus();
+            }
+            if self.has_non_canvas_unframed_changes()
+                || self.needs_accessibility_update()
+                || !self.can_update_dirty_canvases()
+            {
+                if followers_updated {
+                    self.redraw = true;
+                }
+                return Ok(SlotUpdate::NeedsCompose);
+            }
+            if self.accessibility.active && self.accessibility.text_geometry {
+                self.build_accessibility_tree();
+            }
         }
-        if self.redraw {
-            return Ok(SlotUpdate::NeedsCompose);
-        }
-        if self.accessibility.active && self.accessibility.text_geometry {
-            self.build_accessibility_tree();
-        }
-        self.painting
-            .shown
-            .update_slots(self.followers.slots(), sink)?;
+        let updated_canvases = self.refresh_dirty_canvases();
+        let followed = followers_updated.then(|| self.followers.slots());
+        self.painting.shown.update_slots_and_canvases(
+            followed,
+            &updated_canvases,
+            &self.retained.canvases,
+            sink,
+        )?;
         Ok(SlotUpdate::Updated)
     }
 
@@ -181,14 +199,10 @@ impl View {
         self.retained.forget_paintings_around(&rested);
         self.settle_followers(presentation);
         if rested.is_empty()
-            && !self.needs_full_frame()
-            && self.followers.needs_frame()
-            && self.refresh_slots(sink)? == SlotUpdate::Updated
+            && (self.followers.needs_frame() || self.retained.canvases.has_dirty())
+            && self.can_fast_update_slots_and_canvases(sink.id())
+            && self.refresh_slots_and_canvases(sink)? == SlotUpdate::Updated
         {
-            return Ok(self.failures.take());
-        }
-        if rested.is_empty() && self.can_update_canvases_only(sink.id()) {
-            self.refresh_dirty_canvases(sink)?;
             return Ok(self.failures.take());
         }
         let incoming_focus = self.routing.focus.node();
@@ -266,29 +280,11 @@ impl View {
         Ok(self.failures.take())
     }
 
-    fn can_update_canvases_only(&self, sink: SinkId) -> bool {
-        self.painting.shown.is_shown_to(sink)
-            && !self.has_non_canvas_unframed_changes()
-            && !self.motion.rest_due()
-            && !self.followers.needs_frame()
-            && !self.followers.needs_repaint()
-            && !self.routing.moving.has_active_motion()
-            && !self.transitions.has_departures()
-            && self.crossings.is_empty()
-            && self.painting.shared.is_empty()
-            && self.painting.presented.is_empty()
-            && self.routing.shown_tooltip().is_none()
-            && !self.needs_accessibility_update()
-            && self.retained.canvases.has_dirty()
-            && self.retained.canvases.all_dirty_updatable(|id| {
-                self.painting.shown.has_canvas(id) && self.tree_index.index_of(id).is_some()
-            })
+    fn can_fast_update_slots_and_canvases(&self, sink: SinkId) -> bool {
+        self.painting.shown.is_shown_to(sink) && self.can_fast_update()
     }
 
-    fn refresh_dirty_canvases<S: ChangeSink>(
-        &mut self,
-        sink: &mut S,
-    ) -> Result<(), FrameError<S::Error>> {
+    fn refresh_dirty_canvases(&mut self) -> Vec<NodeId> {
         let dirty = self.retained.canvases.dirty_ids();
         let mut updated = Vec::with_capacity(dirty.len());
         for id in dirty {
@@ -296,9 +292,7 @@ impl View {
                 updated.push(id);
             }
         }
-        self.painting
-            .shown
-            .update_canvases(&updated, &self.retained.canvases, sink)
+        updated
     }
 
     fn compose_and_lay_out(&mut self, text: &mut impl TextMeasurer) {

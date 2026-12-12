@@ -101,6 +101,10 @@ impl ScrollState {
         self.clamped(offset, self.viewport.peek(), self.content.peek())
     }
 
+    pub(crate) fn tracked_overscroll(&self) -> Dp {
+        self.overscroll.get()
+    }
+
     pub(crate) fn unclamped_offset(&self) -> Dp {
         let gesture = self
             .gesture

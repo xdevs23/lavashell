@@ -87,23 +87,19 @@ impl Shown {
         self.commit_frame(sink, |shown, sink| shown.send_changes(frame, sink))
     }
 
-    pub fn update_canvases<S: ChangeSink>(
+    pub fn update_slots_and_canvases<S: ChangeSink>(
         &mut self,
+        followed: Option<&BTreeMap<GroupId, Slot<Affine>>>,
         dirty: &[NodeId],
         canvases: &RetainedCanvases,
         sink: &mut S,
     ) -> Result<(), FrameError<S::Error>> {
         self.commit_frame(sink, |shown, sink| {
+            if let Some(followed) = followed {
+                shown.send_followed(followed, sink)?;
+            }
             shown.apply_dirty_canvases(dirty, canvases, sink)
         })
-    }
-
-    pub fn update_slots<S: ChangeSink>(
-        &mut self,
-        followed: &BTreeMap<GroupId, Slot<Affine>>,
-        sink: &mut S,
-    ) -> Result<(), FrameError<S::Error>> {
-        self.commit_frame(sink, |shown, sink| shown.send_followed(followed, sink))
     }
 
     fn commit_frame<S: ChangeSink>(
