@@ -11,8 +11,8 @@ use crate::error::{CountedValue, GpuDrawError};
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::instance_space::{InstanceSpace, LeafHeaderRecords, LeafKey, ResidentLeaf};
 use lavashell_draw::{
-    ExecutionPlan, FramesInFlight, PixelRect, Placement, PlannedLeaf, PrimitiveOp, PrimitiveShape,
-    ShapeArena,
+    ExecutionPlan, FramesInFlight, LoweringIdentity, PixelRect, Placement, PlannedLeaf,
+    PrimitiveOp, PrimitiveShape, ShapeArena,
 };
 use lavashell_draw_shaders::records::{BLOCK_WORDS, PlacementRecord, Words, words_of};
 use std::ops::Range;
@@ -66,12 +66,62 @@ pub(super) struct PlacedLeaf<Sampling> {
 
 pub(crate) struct PackedLeaf<Sampling> {
     working_space: WorkingSpace,
+    lowering: Option<LoweringIdentity>,
+    has_placement_dependence: bool,
+    uniform_placement: Option<Placement>,
     ops: Vec<PrimitiveOp>,
     shapes: ShapeArena,
     path_mask_support: Vec<PathMaskClipSupport>,
     inputs: Vec<LeafInput<Sampling>>,
     pieces: Vec<Vec<OpPiece<Sampling>>>,
     range: RangePack,
+}
+
+pub(super) struct LeafPiecesCursor<Sampling> {
+    index: usize,
+    ops: Range<usize>,
+    packed: Arc<PackedLeaf<Sampling>>,
+}
+
+impl<Sampling: ExternalSamplingKey> LeafPiecesCursor<Sampling> {
+    pub(super) fn pieces_for<'cursor>(
+        cursor: &'cursor mut Option<Self>,
+        data: &FrameData<Sampling>,
+        plan: &ExecutionPlan,
+        op: usize,
+    ) -> Option<(RangeId, &'cursor [OpPiece<Sampling>])> {
+        if !cursor.as_ref().is_some_and(|held| held.ops.contains(&op)) {
+            *cursor = data.leaf_cursor(plan, op);
+        }
+        let held = cursor.as_ref()?;
+        let pieces = held.packed.pieces.get(op - held.ops.start)?;
+        Some((RangeId::Leaf(held.index), pieces.as_slice()))
+    }
+}
+
+pub(super) fn leaf_placement_summary<Sampling>(
+    ops: &[PrimitiveOp],
+    pieces: &[Vec<OpPiece<Sampling>>],
+    range: &RangePack,
+) -> (bool, Option<Placement>) {
+    let has_placement_dependence = ops
+        .iter()
+        .any(|op| matches!(op.shape(), PrimitiveShape::Path(_)))
+        || pieces
+            .iter()
+            .flatten()
+            .any(|piece| piece.axis_placement != AxisPlacementDependence::None);
+    let uniform_placement = match range.header.as_slice() {
+        [only]
+            if range.placement_at.len() == 1
+                && !ops.is_empty()
+                && ops.iter().all(|op| op.placement() == *only) =>
+        {
+            Some(*only)
+        }
+        _ => None,
+    };
+    (has_placement_dependence, uniform_placement)
 }
 
 impl<Sampling: ExternalSamplingKey> PlacedLeaf<Sampling> {
@@ -81,20 +131,38 @@ impl<Sampling: ExternalSamplingKey> PlacedLeaf<Sampling> {
 }
 
 impl<Sampling: ExternalSamplingKey> FrameData<Sampling> {
+    pub(super) fn leaf_cursor(
+        &self,
+        plan: &ExecutionPlan,
+        op: usize,
+    ) -> Option<LeafPiecesCursor<Sampling>> {
+        let leaves = plan.leaves();
+        let index = leaves.partition_point(|leaf| leaf.ops().end <= op);
+        let leaf = leaves.get(index).filter(|leaf| leaf.ops().contains(&op))?;
+        let packed = Arc::clone(&self.leaves.get(index)?.packed);
+        Some(LeafPiecesCursor {
+            index,
+            ops: leaf.ops(),
+            packed,
+        })
+    }
+
     pub(super) fn leaf_pieces(
         &self,
         plan: &ExecutionPlan,
         op: usize,
     ) -> Option<Vec<OpPiece<Sampling>>> {
-        let leaves = plan.leaves();
-        let index = leaves.partition_point(|leaf| leaf.ops().end <= op);
-        let leaf = leaves.get(index).filter(|leaf| leaf.ops().contains(&op))?;
-        let packed = &self.leaves.get(index)?.packed;
-        let mut pieces = packed.pieces.get(op - leaf.ops().start)?.clone();
-        for piece in &mut pieces {
-            piece.range = RangeId::Leaf(index);
-        }
-        Some(pieces)
+        let mut cursor = None;
+        let (range, pieces) = LeafPiecesCursor::pieces_for(&mut cursor, self, plan, op)?;
+        Some(
+            pieces
+                .iter()
+                .map(|piece| OpPiece {
+                    range,
+                    ..piece.clone()
+                })
+                .collect(),
+        )
     }
 }
 
@@ -111,7 +179,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             let held_blocks = if let Some(resident) = space.leaf(&key) {
                 let blocks = resident.blocks.clone();
                 let packed = Arc::clone(&resident.packed);
-                if let Some(header) = self.match_reused_header(&packed, ops)? {
+                if let Some(header) = self.match_reused_header(&packed, leaf, ops)? {
                     self.use_inputs(&packed.inputs);
                     self.data.leaves.push(PlacedLeaf {
                         key,
@@ -122,7 +190,9 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                     });
                     continue;
                 }
-                if let Some((updated, header)) = self.try_update_affine_path_leaf(&packed, ops)? {
+                if let Some((updated, header)) =
+                    self.try_update_affine_path_leaf(&packed, leaf, ops)?
+                {
                     self.use_inputs(&updated.inputs);
                     self.data.leaves.push(PlacedLeaf {
                         key,
@@ -168,14 +238,20 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                     )
                 })
                 .collect();
+            let range = std::mem::take(&mut self.data.leaf_range);
+            let (has_placement_dependence, uniform_placement) =
+                leaf_placement_summary(ops, &pieces, &range);
             let packed = PackedLeaf {
                 working_space: self.working_space,
+                lowering: leaf.lowering(),
+                has_placement_dependence,
+                uniform_placement,
                 ops: ops.to_vec(),
                 shapes: plan.shapes().snapshot(leaf.shapes(), leaf.outline_clips()),
                 path_mask_support,
                 inputs,
                 pieces,
-                range: std::mem::take(&mut self.data.leaf_range),
+                range,
             };
             self.data.leaves.push(PlacedLeaf {
                 key,
@@ -202,6 +278,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
     fn match_reused_header(
         &mut self,
         packed: &PackedLeaf<Sampling>,
+        leaf: &PlannedLeaf,
         ops: &[PrimitiveOp],
     ) -> Result<Option<LeafHeader>, GpuDrawError> {
         if packed.working_space != self.working_space || packed.ops.len() != ops.len() {
@@ -211,10 +288,25 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         if old_header.len() > HEADER_RECORDS {
             return Ok(None);
         }
+        let same_lowering = packed.lowering.is_some() && packed.lowering == leaf.lowering();
+        if same_lowering
+            && let Some(old_placement) = packed.uniform_placement
+            && (!packed.has_placement_dependence
+                || (old_placement.clip().is_none() && leaf.placement().clip().is_none()))
+        {
+            if !self.reads_the_same(&packed.inputs) {
+                return Ok(None);
+            }
+            let mut placements = [Placement::ROOT; HEADER_RECORDS];
+            placements[0] = leaf.placement();
+            return Ok(Some(LeafHeader::from_parts(placements, 1)));
+        }
         let has_body_placements = packed.range.placement_at.len() > old_header.len();
         let mut mapped = [None; HEADER_RECORDS];
         for (op_index, (old_op, new_op)) in packed.ops.iter().zip(ops).enumerate() {
-            if !old_op.same_without_placement_in(&packed.shapes, new_op, self.shapes) {
+            if !same_lowering
+                && !old_op.same_without_placement_in(&packed.shapes, new_op, self.shapes)
+            {
                 return Ok(None);
             }
             for piece in &packed.pieces[op_index] {

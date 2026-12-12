@@ -118,12 +118,12 @@ impl PrimitiveOp {
             group_opacity,
             bounds,
         } = self;
-        shape.same_in(shapes, &other.shape, other_shapes)
-            && *paint == other.paint
-            && *paint_from_local == other.paint_from_local
-            && shapes.same_clip(*clip, other_shapes, other.clip)
+        *bounds == other.bounds
             && *group_opacity == other.group_opacity
-            && *bounds == other.bounds
+            && *paint_from_local == other.paint_from_local
+            && shape.same_in(shapes, &other.shape, other_shapes)
+            && *paint == other.paint
+            && shapes.same_clip(*clip, other_shapes, other.clip)
     }
 
     pub(crate) fn rebased(

@@ -260,3 +260,78 @@ fn plain_value_pixel_aligned_scroll_snaps_and_matches_animated_clamp_without_jum
     ));
     Ok(())
 }
+
+#[test]
+fn repainted_packet_on_same_node_preserves_resident_id_while_updating_lowering()
+-> Result<(), TestError> {
+    let mut tree = SceneTree::default();
+    let first_packet = Packet::new(Arc::from([DrawCommand::Fill {
+        shape: Rect::new(Dp::ZERO, Dp::ZERO, Dp::new(40.0), Dp::new(20.0)).into(),
+        brush: Color::WHITE.into(),
+    }]))?;
+    let second_packet = Packet::new(Arc::from([DrawCommand::Fill {
+        shape: Rect::new(Dp::ZERO, Dp::ZERO, Dp::new(40.0), Dp::new(20.0)).into(),
+        brush: Color::rgb(0x0020_80C0).into(),
+    }]))?;
+    tree.apply_change(
+        SceneTree::ROOT,
+        Change::Insert {
+            id: SceneNodeId(1),
+            parent: None,
+            index: 0,
+            node: Node::Leaf(Content::Packet(first_packet)),
+        },
+    )?;
+
+    let mut painter = test_painter()?;
+    let surface = lavashell_test_fixtures::issued_surface_id(3)?;
+    let extent = PixelExtent::new(128, 128)?;
+
+    let first_snapshot = tree.snapshot();
+    let first_plan = paint_plan_at(
+        &mut painter,
+        surface,
+        first_snapshot.at(Duration::ZERO),
+        extent,
+        Affine::IDENTITY,
+        0,
+    )?;
+    let (first_leaf, _) = first_leaf_op(&first_plan)?;
+
+    let repeated_plan = paint_plan_at(
+        &mut painter,
+        surface,
+        first_snapshot.at(Duration::ZERO),
+        extent,
+        Affine::IDENTITY,
+        1,
+    )?;
+    let (repeated_leaf, _) = first_leaf_op(&repeated_plan)?;
+    assert_eq!(repeated_leaf.resident_id(), first_leaf.resident_id());
+    assert_eq!(repeated_leaf.id(), first_leaf.id());
+    assert_eq!(repeated_leaf.lowering(), first_leaf.lowering());
+    assert!(first_leaf.lowering().is_some());
+
+    tree.apply_change(
+        SceneTree::ROOT,
+        Change::SetContent {
+            id: SceneNodeId(1),
+            content: Content::Packet(second_packet),
+        },
+    )?;
+    let updated_snapshot = tree.snapshot();
+    let updated_plan = paint_plan_at(
+        &mut painter,
+        surface,
+        updated_snapshot.at(Duration::ZERO),
+        extent,
+        Affine::IDENTITY,
+        2,
+    )?;
+    let (updated_leaf, _) = first_leaf_op(&updated_plan)?;
+    assert_eq!(updated_leaf.resident_id(), first_leaf.resident_id());
+    assert_ne!(updated_leaf.id(), first_leaf.id());
+    assert_ne!(updated_leaf.lowering(), first_leaf.lowering());
+    assert!(updated_leaf.lowering().is_some());
+    Ok(())
+}

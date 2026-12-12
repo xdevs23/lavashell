@@ -413,3 +413,61 @@ fn ineligible_rotated_path_leaf_is_negatively_cached_and_matches_direct_lowering
     }
     Ok(())
 }
+
+#[test]
+fn lowering_identity_is_preserved_on_cache_hits_changes_on_content_update_and_clears_when_partially_culled()
+-> Result<(), DrawError> {
+    let left = RoundedRect::sharp(PixelRect::from_origin_size(0.0, 0.0, 20.0, 20.0)?);
+    let right = RoundedRect::sharp(PixelRect::from_origin_size(60.0, 0.0, 20.0, 20.0)?);
+    let red = Paint::solid(WorkingColor::from_srgb_u8(210, 60, 70, 255));
+    let blue = Paint::solid(WorkingColor::from_srgb_u8(60, 120, 220, 255));
+    let first = RetainedLeaf::record(|leaf| {
+        leaf.fill_rounded_rect(left, red.clone());
+        leaf.fill_rounded_rect(right, blue.clone());
+    })?;
+    let repainted = RetainedLeaf::record_with_resident_id(first.resident_id().clone(), |leaf| {
+        leaf.fill_rounded_rect(left, blue.clone());
+        leaf.fill_rounded_rect(right, red.clone());
+    })?;
+    let extent = PixelExtent::new(128, 128)?;
+    let mut session = FrameSession::default();
+    let mut planner = FramePlanner::default();
+
+    let mut plan_leaf = |leaf: &RetainedLeaf, shift_y: f64, damage: Option<PixelRect>| {
+        let mut draft = session.begin(extent);
+        if let Some(damage) = damage {
+            draft.set_damage(damage);
+        }
+        let shift = AffineTransform::translation(8.0, shift_y)?;
+        draft.draw(|frame| {
+            frame.transformed(shift, |placed| placed.place_retained(leaf));
+        });
+        planner.plan(draft.finish_borrowed())
+    };
+
+    let plan_a = plan_leaf(&first, 8.0, None)?;
+    let plan_b = plan_leaf(&first, 32.0, None)?;
+    let id_a = plan_a.leaves()[0].lowering();
+    let id_b = plan_b.leaves()[0].lowering();
+    assert!(id_a.is_some());
+    assert_eq!(id_a, id_b);
+
+    let partial = plan_leaf(
+        &first,
+        8.0,
+        Some(PixelRect::from_origin_size(0.0, 0.0, 32.0, 40.0)?),
+    )?;
+    assert_eq!(partial.leaves()[0].ops().len(), 1);
+    assert_eq!(partial.leaves()[0].lowering(), None);
+
+    let plan_repainted = plan_leaf(&repainted, 8.0, None)?;
+    let id_repainted = plan_repainted.leaves()[0].lowering();
+    assert!(id_repainted.is_some());
+    assert_ne!(id_a, id_repainted);
+    assert_eq!(
+        plan_repainted.leaves()[0].resident_id(),
+        plan_a.leaves()[0].resident_id()
+    );
+    assert_ne!(plan_repainted.leaves()[0].id(), plan_a.leaves()[0].id());
+    Ok(())
+}

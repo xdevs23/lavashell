@@ -15,6 +15,7 @@ use crate::scene::{
 use crate::shape::{ClipStack, RoundedRectShape, ShapeArena, ShapeId};
 use crate::timing::TimingLabel;
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 mod backdrop_batch;
 mod damage;
@@ -137,19 +138,56 @@ pub enum TargetStart {
     CopyOf(WorkingTargetId),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LoweringIdentity(u64);
+
+static NEXT_LOWERING_IDENTITY: AtomicU64 = AtomicU64::new(1);
+
+impl LoweringIdentity {
+    pub(super) fn next() -> Option<Self> {
+        NEXT_LOWERING_IDENTITY
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .ok()
+            .map(Self)
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct PlannedLeaf {
     id: LeafId,
+    resident_id: LeafId,
+    lowering: Option<LoweringIdentity>,
     ops: Range<usize>,
     placement: Placement,
     shapes: Range<usize>,
     outline_clips: Range<usize>,
 }
 
+impl PartialEq for PlannedLeaf {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.resident_id == other.resident_id
+            && self.ops == other.ops
+            && self.placement == other.placement
+            && self.shapes == other.shapes
+            && self.outline_clips == other.outline_clips
+    }
+}
+
 impl PlannedLeaf {
     #[must_use]
     pub const fn id(&self) -> &LeafId {
         &self.id
+    }
+
+    #[must_use]
+    pub const fn resident_id(&self) -> &LeafId {
+        &self.resident_id
+    }
+
+    #[must_use]
+    pub const fn lowering(&self) -> Option<LoweringIdentity> {
+        self.lowering
     }
 
     #[must_use]
@@ -674,15 +712,19 @@ impl Planning<'_> {
             let first_shape = self.plan.shapes.shape_count();
             let first_outline = self.plan.shapes.outline_clip_count();
             let inside = scope.entering_leaf()?;
-            if scope.leaf.is_none() && leaf_cache::is_cacheable_leaf(leaf.commands()) {
+            let lowering = if scope.leaf.is_none() && leaf_cache::is_cacheable_leaf(leaf.commands())
+            {
                 self.leaves
-                    .emit_cached(leaf, inside, self.paths, self.plan, pass)?;
+                    .emit_cached(leaf, inside, self.paths, self.plan, pass)?
             } else {
                 self.emit(leaf.commands(), inside, pass)?;
-            }
+                None
+            };
             if scope.leaf.is_none() {
                 self.plan.leaves.push(PlannedLeaf {
                     id: leaf.id().clone(),
+                    resident_id: leaf.resident_id().clone(),
+                    lowering,
                     ops: first..self.plan.ops.len(),
                     placement: inside.placement(),
                     shapes: first_shape..self.plan.shapes.shape_count(),

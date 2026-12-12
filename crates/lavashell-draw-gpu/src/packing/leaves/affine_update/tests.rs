@@ -159,7 +159,7 @@ fn try_direct_affine_update(
         working_space: WorkingSpace::LinearRec2020,
         inputs: Vec::new(),
     };
-    packing.try_update_affine_path_leaf(previous, ops)
+    packing.try_update_affine_path_leaf(previous, &plan.leaves()[0], ops)
 }
 
 #[test]

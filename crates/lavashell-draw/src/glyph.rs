@@ -221,10 +221,11 @@ impl GlyphRun {
 
 impl PartialEq for GlyphRun {
     fn eq(&self, other: &Self) -> bool {
-        (self.glyphs == other.glyphs)
-            && (self.bounds == other.bounds)
-            && (self.positioning == other.positioning)
-            && (self.kind == other.kind)
+        std::ptr::eq(self, other)
+            || ((self.bounds == other.bounds)
+                && (self.positioning == other.positioning)
+                && (self.kind == other.kind)
+                && (self.glyphs == other.glyphs))
     }
 }
 
@@ -239,11 +240,19 @@ impl fmt::Debug for GlyphRun {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct GlyphsShape {
     run: Arc<GlyphRun>,
     transform: AffineTransform,
     bounds: PixelRect,
+}
+
+impl PartialEq for GlyphsShape {
+    fn eq(&self, other: &Self) -> bool {
+        self.transform == other.transform
+            && self.bounds == other.bounds
+            && (Arc::ptr_eq(&self.run, &other.run) || self.run == other.run)
+    }
 }
 
 impl GlyphsShape {

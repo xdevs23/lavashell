@@ -191,7 +191,12 @@ impl<'a> Walk<'_, 'a> {
             return Some(cached);
         }
         let recording = Recording::new(self.recorder, placement);
-        let recorded = RetainedLeaf::record(|draft| record(&recording, draft));
+        let recorded = match self.cache.resident_id(key) {
+            Some(resident_id) => RetainedLeaf::record_with_resident_id(resident_id, |draft| {
+                record(&recording, draft);
+            }),
+            None => RetainedLeaf::record(|draft| record(&recording, draft)),
+        };
         let retained = match recorded {
             Ok(retained) => retained,
             Err(failure) => {

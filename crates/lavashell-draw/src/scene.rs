@@ -496,12 +496,29 @@ impl SceneItem<'_> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RetainedLeaf {
     id: LeafId,
+    resident_id: LeafId,
     drawn_area: DrawnArea,
     entries: Arc<[SceneEntry]>,
 }
 
 impl RetainedLeaf {
     pub fn record(build: impl FnOnce(&mut LeafDraft)) -> Result<Self, DrawError> {
+        let id = LeafId(UniqueId::new());
+        Self::record_with_ids(id.clone(), id, build)
+    }
+
+    pub fn record_with_resident_id(
+        resident_id: LeafId,
+        build: impl FnOnce(&mut LeafDraft),
+    ) -> Result<Self, DrawError> {
+        Self::record_with_ids(LeafId(UniqueId::new()), resident_id, build)
+    }
+
+    fn record_with_ids(
+        id: LeafId,
+        resident_id: LeafId,
+        build: impl FnOnce(&mut LeafDraft),
+    ) -> Result<Self, DrawError> {
         let mut draft = LeafDraft::default();
         build(&mut draft);
         let commands = SceneCommands {
@@ -509,7 +526,8 @@ impl RetainedLeaf {
         };
         let drawn_area = commands.drawn_area(AffineTransform::IDENTITY)?;
         Ok(Self {
-            id: LeafId(UniqueId::new()),
+            id,
+            resident_id,
             drawn_area,
             entries: draft.entries.into(),
         })
@@ -518,6 +536,11 @@ impl RetainedLeaf {
     #[must_use]
     pub const fn id(&self) -> &LeafId {
         &self.id
+    }
+
+    #[must_use]
+    pub const fn resident_id(&self) -> &LeafId {
+        &self.resident_id
     }
 
     #[must_use]

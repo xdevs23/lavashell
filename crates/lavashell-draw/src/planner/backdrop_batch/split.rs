@@ -306,7 +306,11 @@ fn apply_geometry_split(
     }
     for &leaf_index in &selection.leaves_in_range {
         let leaf = &mut plan.leaves[leaf_index];
+        let old_len = leaf.ops.len();
         leaf.ops = updated_leaf_ops(&leaf.ops, &selection.ops, &old_to_new);
+        if leaf.ops.len() != old_len {
+            leaf.lowering = None;
+        }
     }
     if !selection.leaves_in_range.is_empty() {
         plan.leaves

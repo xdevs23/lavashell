@@ -276,8 +276,13 @@ fn clone_packed_with_range(
     source: &PackedLeaf<StandInSampling>,
     range: RangePack,
 ) -> Arc<PackedLeaf<StandInSampling>> {
+    let (has_placement_dependence, uniform_placement) =
+        leaf_placement_summary(&source.ops, &source.pieces, &range);
     Arc::new(PackedLeaf {
         working_space: source.working_space,
+        lowering: source.lowering,
+        has_placement_dependence,
+        uniform_placement,
         ops: source.ops.clone(),
         shapes: source.shapes.clone(),
         path_mask_support: source.path_mask_support.clone(),
@@ -367,5 +372,86 @@ fn unmapped_header_slot_prevents_leaf_reuse() -> Result<(), LeafPackTestFailure>
 
     pack_leaf_at(&mut packer, &leaf, [10.0, 24.0], None, true)?;
     assert!(!Arc::ptr_eq(&unmapped, &resident_packed(&packer, &leaf)?));
+    Ok(())
+}
+
+#[test]
+fn stable_resident_id_reuses_held_blocks_in_place_across_content_repaints()
+-> Result<(), LeafPackTestFailure> {
+    let rect = RoundedRect::sharp(PixelRect::from_origin_size(0.0, 0.0, 40.0, 20.0)?);
+    let red = Paint::solid(WorkingColor::from_srgb_u8(200, 50, 70, 255));
+    let green = Paint::solid(WorkingColor::from_srgb_u8(50, 190, 90, 255));
+    let blue = Paint::solid(WorkingColor::from_srgb_u8(50, 90, 210, 255));
+    let canvas_frame_1 = RetainedLeaf::record(|leaf| leaf.fill_rounded_rect(rect, red))?;
+    let canvas_frame_2 =
+        RetainedLeaf::record_with_resident_id(canvas_frame_1.resident_id().clone(), |leaf| {
+            leaf.fill_rounded_rect(rect, green);
+        })?;
+    let tail_leaf = RetainedLeaf::record(|leaf| leaf.fill_rounded_rect(rect, blue))?;
+    let extent = PixelExtent::new(SIDE, SIDE)?;
+    let mut packer = SurfacePacker::new(SIDE)?;
+    let mut planner = FramePlanner::default();
+    let mut session = FrameSession::default();
+
+    let tail_shift = AffineTransform::translation(0.0, 32.0)?;
+    let mut pack_pair = |packer: &mut SurfacePacker,
+                         first: &RetainedLeaf,
+                         second: &RetainedLeaf|
+     -> Result<(), LeafPackTestFailure> {
+        let mut draft = session.begin(extent);
+        draft.draw(|frame| {
+            frame.place_retained(first);
+            frame.transformed(tail_shift, |moved| moved.place_retained(second));
+        });
+        let plan = planner.plan(draft.finish_borrowed())?;
+        packer.pack_plan(&plan, &NoExternalImages, OutputHeadroom::Unbounded, true)?;
+        Ok(())
+    };
+
+    pack_pair(&mut packer, &canvas_frame_1, &tail_leaf)?;
+    let key = LeafKey {
+        id: canvas_frame_1.resident_id().clone(),
+        occurrence: 0,
+    };
+    let (initial_blocks, initial_packed, initial_lowering) = {
+        let resident = packer
+            .space
+            .leaf(&key)
+            .ok_or(LeafPackTestFailure::MissingResidentLeaf)?;
+        (
+            resident.blocks.clone(),
+            Arc::clone(&resident.packed),
+            resident.packed.lowering,
+        )
+    };
+    let initial_end = packer.space.end();
+    assert!(initial_lowering.is_some());
+
+    pack_pair(&mut packer, &canvas_frame_1, &tail_leaf)?;
+    let unchanged_packed = packer
+        .space
+        .leaf(&key)
+        .map(|resident| Arc::clone(&resident.packed))
+        .ok_or(LeafPackTestFailure::MissingResidentLeaf)?;
+    assert!(Arc::ptr_eq(&initial_packed, &unchanged_packed));
+    assert_eq!(packer.frame.space_writes, Vec::new());
+
+    pack_pair(&mut packer, &canvas_frame_2, &tail_leaf)?;
+    let (repainted_blocks, repainted_packed, repainted_lowering) = {
+        let resident = packer
+            .space
+            .leaf(&key)
+            .ok_or(LeafPackTestFailure::MissingResidentLeaf)?;
+        (
+            resident.blocks.clone(),
+            Arc::clone(&resident.packed),
+            resident.packed.lowering,
+        )
+    };
+    assert_eq!(repainted_blocks, initial_blocks);
+    assert_eq!(packer.space.end(), initial_end);
+    assert!(!Arc::ptr_eq(&initial_packed, &repainted_packed));
+    assert_ne!(initial_lowering, repainted_lowering);
+    assert_ne!(packer.frame.space_writes, Vec::new());
     Ok(())
 }

@@ -213,16 +213,17 @@ impl<Sampling, Buffer: Clone> InstanceSpace<Sampling, Buffer> {
         keys.clear();
         self.occurrences.clear();
         for leaf in leaves {
-            let occurrence = if let Some(count) = self.occurrences.get_mut(leaf.id()) {
+            let resident_id = leaf.resident_id();
+            let occurrence = if let Some(count) = self.occurrences.get_mut(resident_id) {
                 let current = *count;
                 *count += 1;
                 current
             } else {
-                self.occurrences.extend([(leaf.id().clone(), 1)]);
+                self.occurrences.extend([(resident_id.clone(), 1)]);
                 0
             };
             keys.push(LeafKey {
-                id: leaf.id().clone(),
+                id: resident_id.clone(),
                 occurrence,
             });
         }

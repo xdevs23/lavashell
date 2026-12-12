@@ -98,8 +98,8 @@ pub use path_area::{FlattenedPath, PathArea, cells_inside_areas};
 pub use placement::Placement;
 pub use planner::{
     BackdropBlurPass, CompositePass, EnclosingGroup, ExecutionPlan, FramePlanner, GeometryPass,
-    OpenedGroup, PassKind, PlannedBatch, PlannedLeaf, PlannerMetrics, PlanningScratch, TargetStart,
-    WorkingTargetId,
+    LoweringIdentity, OpenedGroup, PassKind, PlannedBatch, PlannedLeaf, PlannerMetrics,
+    PlanningScratch, TargetStart, WorkingTargetId,
 };
 pub use primitive::{LoweringScope, PathCache, PrimitiveOp, PrimitivePaint, PrimitiveShape};
 pub use program::{
