@@ -7,7 +7,7 @@ use crate::packing::axis_rrect::{AxisRrectGeometry, split_axis_quads_for};
 use crate::packing::geometry::{quads_bounds, quads_bounds_f32};
 use crate::packing::needs::PieceNeeds;
 use crate::packing::outlines::{
-    box_clip_cuts_quads, rect_is_integer_covered, rect_shape_words_for,
+    BoxClipCoverage, box_clip_coverage, rect_is_integer_covered, rect_shape_words_for,
 };
 use crate::pixel_ranges::non_empty_overlap;
 use crate::steps::DrawRun;
@@ -49,11 +49,11 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             let rect_shape = rect_shape_words_for(packed.at, shape.record.bounds, &interior)?;
             let overwrite = rect_is_integer_covered(rect_shape)
                 && !interior_clip.has_box_clip()
-                && !box_clip_cuts_quads(
+                && box_clip_coverage(
                     backdrop.placement().clip(),
                     backdrop.placement().offset(),
                     &interior,
-                )?;
+                )? == BoxClipCoverage::Uncut;
             let route = if overwrite {
                 BlendRoute::Overwrite
             } else {

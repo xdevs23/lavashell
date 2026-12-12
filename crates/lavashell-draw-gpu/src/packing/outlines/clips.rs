@@ -61,12 +61,11 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         };
         let target = ClipRegion::with_axis_shape(effective, region.axis_shape);
         let needs = self.with_clip_lists(clip, |lists| lists.needs_within(target))??;
-        let box_needs = if box_clip_cuts_quads(Some(clip), [0, 0], &[region.quad.covered_pixels()])?
-        {
-            PieceNeeds::partial_coverage()
-        } else {
-            PieceNeeds::default()
-        };
+        let box_needs =
+            match box_clip_coverage(Some(clip), [0, 0], &[region.quad.covered_pixels()])? {
+                BoxClipCoverage::Cuts => PieceNeeds::partial_coverage(),
+                BoxClipCoverage::Uncut => PieceNeeds::default(),
+            };
         Ok(needs.and(box_needs))
     }
 
@@ -361,27 +360,38 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
     }
 }
 
-pub(in crate::packing) fn box_clip_cuts_quads(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::packing) enum BoxClipCoverage {
+    Uncut,
+    Cuts,
+}
+
+pub(in crate::packing) fn box_clip_coverage(
     clip: Option<ClipStack>,
     offset: [i32; 2],
     quads: &[PixelRect],
-) -> Result<bool, DrawError> {
+) -> Result<BoxClipCoverage, DrawError> {
     let Some(bounds) = clip.and_then(|stack| stack.bounds()) else {
-        return Ok(false);
+        return Ok(BoxClipCoverage::Uncut);
     };
     let clip_bounds = narrow_to_f32(rect_edges(bounds))?;
     if clip_bounds[0] < clip_bounds[2]
         && clip_bounds[1] < clip_bounds[3]
         && clip_bounds.iter().all(|edge| edge.fract() == 0.0)
     {
-        return Ok(false);
+        return Ok(BoxClipCoverage::Uncut);
     }
     let [dx, dy] = offset.map(f64::from);
-    Ok(quads.iter().any(|&quad| {
+    let cuts = quads.iter().any(|&quad| {
         let [min_x, min_y, max_x, max_y] = rect_edges(quad);
         f64::from(clip_bounds[0]) > min_x + dx
             || f64::from(clip_bounds[1]) > min_y + dy
             || f64::from(clip_bounds[2]) < max_x + dx
             || f64::from(clip_bounds[3]) < max_y + dy
-    }))
+    });
+    Ok(if cuts {
+        BoxClipCoverage::Cuts
+    } else {
+        BoxClipCoverage::Uncut
+    })
 }

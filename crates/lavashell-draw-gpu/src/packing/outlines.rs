@@ -9,7 +9,7 @@ use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::word_space::{narrow_to_f32, rect_edges};
 pub(super) use clips::{
-    ClipLists, ClipRegion, PackedClip, PlacementClipShape, box_clip_cuts_quads,
+    BoxClipCoverage, ClipLists, ClipRegion, PackedClip, PlacementClipShape, box_clip_coverage,
 };
 use lavashell_draw::{
     ConvexOutline, DrawError, OutlineEdge, OutlinePiece, PathShape, PixelRect, RoundedRectShape,
