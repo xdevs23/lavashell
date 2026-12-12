@@ -182,6 +182,10 @@ impl Moving {
         self.groups
     }
 
+    pub fn has_active_motion(&self) -> bool {
+        self.groups.iter().any(|group| group.transform.moves())
+    }
+
     pub fn inside(&self) -> Self {
         Self {
             around: compose(self.around, self.rest_of(self.current)),

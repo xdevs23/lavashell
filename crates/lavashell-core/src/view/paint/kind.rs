@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::Inherited;
+use super::{Inherited, Source};
 use crate::geometry::{Point, Rect};
 use crate::scene::tree::{ImageLeaf, StreamLeaf};
 use crate::scene::{DrawCommand, Drawing, TextStyle, Transform};
@@ -66,15 +66,28 @@ impl View {
             NodeKind::Canvas {
                 draw, draw_context, ..
             } => {
-                let mut commands = Vec::new();
-                draw(&mut Drawing::new(&mut commands, rect, draw_context));
-                if !commands.is_empty() {
-                    self.painting
-                        .canvas
-                        .nest(Painted::Leaf(PaintedLeaf::Canvas {
-                            node: self.nodes[index].id,
-                            commands: commands.into(),
-                        }));
+                let id = self.nodes[index].id;
+                let (draw, draw_context) = (std::rc::Rc::clone(draw), draw_context.clone());
+                if inside.source == Source::Composition {
+                    let (commands, has_leaf) =
+                        self.retained.canvases.paint(id, rect, &draw, &draw_context);
+                    self.record_painted_canvas(id, index, has_leaf);
+                    if has_leaf {
+                        self.painting
+                            .canvas
+                            .nest(Painted::Leaf(PaintedLeaf::Canvas { node: id, commands }));
+                    }
+                } else {
+                    let mut commands = Vec::new();
+                    draw(&mut Drawing::new(&mut commands, rect, &draw_context));
+                    if !commands.is_empty() {
+                        self.painting
+                            .canvas
+                            .nest(Painted::Leaf(PaintedLeaf::Canvas {
+                                node: id,
+                                commands: commands.into(),
+                            }));
+                    }
                 }
             }
             NodeKind::Image {

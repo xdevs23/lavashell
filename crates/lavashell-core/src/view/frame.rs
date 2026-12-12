@@ -11,8 +11,8 @@ use crate::geometry::{Constraints, Point, VIEWPORT, Viewport};
 use crate::keyboard::Shortcut;
 use crate::local::{LocalReader, LocalScope};
 use crate::reactive::Phase;
-use crate::scene::{ChangeSink, Transform};
-use crate::ui::{Action, NodeId, Ui, ViewHandles};
+use crate::scene::{ChangeSink, SinkId, Transform};
+use crate::ui::{Action, NodeId, NodeKind, Ui, ViewHandles};
 use crate::view::layout::{Layout, Visibility};
 use crate::view::moving::Moving;
 use lavashell_enum_values::FlagSet;
@@ -187,6 +187,10 @@ impl View {
         {
             return Ok(self.failures.take());
         }
+        if rested.is_empty() && self.can_update_canvases_only(sink.id()) {
+            self.refresh_dirty_canvases(sink)?;
+            return Ok(self.failures.take());
+        }
         let incoming_focus = self.routing.focus.node();
         self.failures.start_frame();
         let painted_focus = loop {
@@ -212,6 +216,7 @@ impl View {
             self.painting.scroll_cullings.clear();
             self.painting.inline_depth = 0;
             self.painting.capturing_slot = None;
+            self.painting.dirty_canvases.clear();
             self.painting.graft_showing = paint::graft::GraftShowing::of(self);
             let scope = self.scope.clone();
             scope.track(Phase::Paint, || {
@@ -231,6 +236,7 @@ impl View {
             }
         };
         self.transitions.end_first_frame();
+        self.painting.has_painted = true;
         self.followers.refresh(&mut self.routing.moving);
         self.routing.moving.present(self.motion.now());
         self.sample_accessibility_metadata();
@@ -249,13 +255,66 @@ impl View {
             self.build_accessibility_tree();
         }
         let items = std::mem::take(&mut self.painting.canvas).finish();
-        let slots = self.followers.slots();
-        let presented = &self.painting.presented;
-        let component_slots = &self.painting.component_slots;
+        let frame = output::ShownFrame {
+            items: &items,
+            followed: self.followers.slots(),
+            presented: &self.painting.presented,
+            component_slots: &self.painting.component_slots,
+            canvases: &self.retained.canvases,
+            dirty_canvases: &self.painting.dirty_canvases,
+        };
+        self.painting.shown.update(frame, sink)?;
+        Ok(self.failures.take())
+    }
+
+    fn can_update_canvases_only(&self, sink: SinkId) -> bool {
+        self.painting.has_painted
+            && self.painting.shown.is_shown_to(sink)
+            && !self.has_non_canvas_unframed_changes()
+            && !self.motion.rest_due()
+            && !self.followers.needs_frame()
+            && !self.followers.needs_repaint()
+            && !self.routing.moving.has_active_motion()
+            && !self.transitions.has_departures()
+            && self.crossings.is_empty()
+            && self.painting.shared.is_empty()
+            && self.painting.presented.is_empty()
+            && self.routing.shown_tooltip().is_none()
+            && !self.needs_accessibility_update()
+            && self.retained.canvases.has_dirty()
+            && self.retained.canvases.all_dirty_updatable(|id| {
+                self.painting.shown.has_canvas(id) && self.tree_index.index_of(id).is_some()
+            })
+    }
+
+    fn refresh_dirty_canvases<S: ChangeSink>(
+        &mut self,
+        sink: &mut S,
+    ) -> Result<(), FrameError<S::Error>> {
+        let dirty = self.retained.canvases.dirty_ids();
+        let mut updated = Vec::with_capacity(dirty.len());
+        for id in dirty {
+            let Some(index) = self.tree_index.index_of(id) else {
+                continue;
+            };
+            let NodeKind::Canvas {
+                draw, draw_context, ..
+            } = &self.nodes[index].kind
+            else {
+                continue;
+            };
+            let (draw, draw_context) = (std::rc::Rc::clone(draw), draw_context.clone());
+            if self
+                .retained
+                .canvases
+                .refresh_dirty(id, &draw, &draw_context)
+            {
+                updated.push(id);
+            }
+        }
         self.painting
             .shown
-            .update(&items, slots, presented, component_slots, sink)?;
-        Ok(self.failures.take())
+            .update_canvases(&updated, &self.retained.canvases, sink)
     }
 
     fn compose_and_lay_out(&mut self, text: &mut impl TextMeasurer) {
@@ -395,6 +454,7 @@ impl View {
 
 impl PaintOutput {
     fn restart_sink<S: ChangeSink>(&mut self, sink: &mut S) -> Result<(), FrameError<S::Error>> {
+        self.has_painted = false;
         self.shown.retarget(None);
         sink.restart().map_err(FrameError::Sink)?;
         self.shown.retarget(Some(sink.id()));

@@ -78,11 +78,20 @@ fn dirty_paint_child_reuses_ancestor_subtree_metadata_and_clean_sibling() -> Tes
     assert_eq!(view.composition_revision(), initial_comp);
     assert_eq!(
         after_paint.painted_components - initial_stats.painted_components,
-        1
+        0
+    );
+
+    view.redraw = true;
+    width.set(30.dp());
+    advance_with(&mut scene, &mut view, WINDOW, &mut Measure)?;
+    let after_redraw = view.stats();
+    assert_eq!(
+        after_redraw.painted_components - after_paint.painted_components,
+        0
     );
     assert_eq!(
-        after_paint.reused_components - initial_stats.reused_components,
-        2
+        after_redraw.reused_components - after_paint.reused_components,
+        3
     );
 
     grow.set(true);

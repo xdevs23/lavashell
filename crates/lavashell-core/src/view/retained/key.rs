@@ -39,7 +39,8 @@ impl View {
                     .is_some_and(|focused| self.editing.edits.contains_key(&focused.node));
                 let current = old.key.dynamic == dynamic
                     && (old.culled_outside).is_none_or(|painted| painted.covers(culling))
-                    && self.slots_still_capturable(old);
+                    && self.slots_still_capturable(old)
+                    && self.canvases_reusable(old);
                 if !editing
                     && current
                     && let Some(reprojected) = self.reproject_painting(id, place)
@@ -71,6 +72,7 @@ impl View {
                 && (self.retained.paintings.get(&id)).is_some_and(|painting| {
                     !self.inline_components_dirty(painting)
                         && self.slots_still_capturable(painting)
+                        && self.canvases_reusable(painting)
                         && painting.key.dynamic == dynamic
                         && painting.key.layout == layout
                         && (painting.culled_outside).is_none_or(|painted| painted.covers(culling))
@@ -252,7 +254,16 @@ impl View {
                 return false;
             }
         }
-        !self.inline_components_dirty(painting) && self.slots_still_capturable(painting)
+        !self.inline_components_dirty(painting)
+            && self.slots_still_capturable(painting)
+            && self.canvases_reusable(painting)
+    }
+
+    fn canvases_reusable(&self, painting: &Painting) -> bool {
+        painting.canvases.iter().all(|canvas| {
+            self.retained.canvases.contains(canvas.id)
+                && (canvas.has_leaf || !self.retained.canvases.is_dirty(canvas.id))
+        })
     }
 
     fn inline_components_dirty(&self, painting: &Painting) -> bool {

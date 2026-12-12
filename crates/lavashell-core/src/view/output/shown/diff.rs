@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::super::{GroupId, PaintedLeaf};
+use super::super::{ComponentSlots, GroupId, GroupSlots, Painted, PaintedLeaf};
 use crate::retained::UnbalancedRestore;
 use crate::scene::Affine;
 use crate::scene::tree::{
@@ -8,7 +8,40 @@ use crate::scene::tree::{
 };
 use crate::shape::RoundedRect;
 use crate::ui::NodeId;
+use crate::view::retained::RetainedCanvases;
+use std::collections::BTreeMap;
 use std::sync::Arc;
+
+#[derive(Clone, Copy)]
+pub(in crate::view) struct ShownFrame<'a> {
+    pub items: &'a [Painted],
+    pub followed: &'a BTreeMap<GroupId, Slot<Affine>>,
+    pub presented: &'a [(GroupId, GroupSlots)],
+    pub component_slots: &'a ComponentSlots,
+    pub canvases: &'a RetainedCanvases,
+    pub dirty_canvases: &'a [NodeId],
+}
+
+pub(super) struct PlaceContext<'a, S> {
+    pub component_slots: &'a ComponentSlots,
+    pub canvases: &'a RetainedCanvases,
+    pub filled: &'a mut Vec<(Option<SceneNodeId>, usize)>,
+    pub sink: &'a mut S,
+}
+
+pub(super) enum PlacedItem {
+    Placed,
+    Empty,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct GroupPlacement<'a> {
+    pub parent: Option<SceneNodeId>,
+    pub index: usize,
+    pub group_id: GroupId,
+    pub group: &'a Group,
+    pub items: &'a Arc<[Painted]>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum NodeIdentity {
@@ -74,12 +107,16 @@ impl Counters {
 pub(super) fn replacement(
     painted: &PaintedLeaf,
     shown: Option<&Content>,
+    canvases: &RetainedCanvases,
 ) -> Result<Option<Content>, UnbalancedRestore> {
     let unchanged = match (painted, shown) {
-        (
-            PaintedLeaf::Commands(commands) | PaintedLeaf::Canvas { commands, .. },
-            Some(Content::Packet(shown)),
-        ) => Arc::ptr_eq(shown.commands(), commands) || shown.commands()[..] == commands[..],
+        (PaintedLeaf::Commands(commands), Some(Content::Packet(shown))) => {
+            Arc::ptr_eq(shown.commands(), commands) || shown.commands()[..] == commands[..]
+        }
+        (PaintedLeaf::Canvas { node, commands }, Some(Content::Packet(shown))) => {
+            let current = canvases.commands(*node).unwrap_or(commands);
+            Arc::ptr_eq(shown.commands(), current) || shown.commands()[..] == current[..]
+        }
         (PaintedLeaf::Image(image), Some(Content::Image(shown))) => shown.shows_same(image),
         (PaintedLeaf::Stream(stream), Some(Content::Stream(shown))) => shown.shows_same(stream),
         (PaintedLeaf::Graft(namespace), Some(Content::Graft(shown))) => namespace == shown,
@@ -89,8 +126,10 @@ pub(super) fn replacement(
         return Ok(None);
     }
     let content = match painted {
-        PaintedLeaf::Commands(commands) | PaintedLeaf::Canvas { commands, .. } => {
-            Content::Packet(Packet::new(commands.clone())?)
+        PaintedLeaf::Commands(commands) => Content::Packet(Packet::new(commands.clone())?),
+        PaintedLeaf::Canvas { node, commands } => {
+            let current = canvases.commands(*node).unwrap_or(commands);
+            Content::Packet(Packet::new(current.clone())?)
         }
         PaintedLeaf::Image(image) => Content::Image(image.clone()),
         PaintedLeaf::Stream(stream) => Content::Stream(stream.clone()),

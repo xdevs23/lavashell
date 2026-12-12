@@ -3,14 +3,21 @@ mod diff;
 #[cfg(test)]
 mod tests;
 
-use super::{ComponentSlots, GroupId, GroupSlots, Painted};
+pub(in crate::view) use diff::ShownFrame;
+
+use super::{GroupId, Painted, PaintedLeaf};
 use crate::scene::tree::{
-    ApplyError, Change, Group, GroupValues, NamespaceId, Node, SceneNodeId, SceneTree, Slot,
-    SlotChange, TranslationAlignment,
+    ApplyError, Change, Content, Group, GroupValues, NamespaceId, Node, Packet, SceneNodeId,
+    SceneTree, Slot, SlotChange, TranslationAlignment,
 };
 use crate::scene::{Affine, ChangeSink, SinkId};
+use crate::ui::NodeId;
 use crate::view::FrameError;
-use diff::{Counters, NodeIdentity, diff_group_slots, mirrored_key, replacement};
+use crate::view::retained::RetainedCanvases;
+use diff::{
+    Counters, GroupPlacement, NodeIdentity, PlaceContext, PlacedItem, diff_group_slots,
+    mirrored_key, replacement,
+};
 use lavashell_ids::{IdCounter, IdsExhausted};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -21,30 +28,11 @@ pub(in crate::view) struct Shown {
     tree: SceneTree,
     ids: HashMap<NodeIdentity, SceneNodeId>,
     identities: HashMap<SceneNodeId, NodeIdentity>,
+    canvas_ids: HashMap<NodeId, SceneNodeId>,
     items: HashMap<SceneNodeId, Arc<[Painted]>>,
     scene_ids: IdCounter,
     stand_ins: BTreeSet<NamespaceId>,
     filled: Vec<(Option<SceneNodeId>, usize)>,
-}
-
-struct PlaceContext<'a, S> {
-    component_slots: &'a ComponentSlots,
-    filled: &'a mut Vec<(Option<SceneNodeId>, usize)>,
-    sink: &'a mut S,
-}
-
-enum PlacedItem {
-    Placed,
-    Empty,
-}
-
-#[derive(Clone, Copy)]
-struct GroupPlacement<'a> {
-    parent: Option<SceneNodeId>,
-    index: usize,
-    group_id: GroupId,
-    group: &'a Group,
-    items: &'a Arc<[Painted]>,
 }
 
 impl Shown {
@@ -59,9 +47,14 @@ impl Shown {
         }
     }
 
+    pub fn has_canvas(&self, node: NodeId) -> bool {
+        self.canvas_ids.contains_key(&node)
+    }
+
     fn forget_scene(&mut self) {
         self.ids.clear();
         self.identities.clear();
+        self.canvas_ids.clear();
         self.items.clear();
         self.stand_ins.clear();
         self.tree = SceneTree::default();
@@ -69,13 +62,21 @@ impl Shown {
 
     pub fn update<S: ChangeSink>(
         &mut self,
-        items: &[Painted],
-        followed: &BTreeMap<GroupId, Slot<Affine>>,
-        presented: &[(GroupId, GroupSlots)],
-        component_slots: &ComponentSlots,
+        frame: ShownFrame<'_>,
         sink: &mut S,
     ) -> Result<(), FrameError<S::Error>> {
-        (self.send_changes(items, followed, presented, component_slots, sink))
+        (self.send_changes(frame, sink))
+            .and_then(|()| sink.end_frame().map_err(FrameError::Sink))
+            .inspect_err(|_| self.forget_scene())
+    }
+
+    pub fn update_canvases<S: ChangeSink>(
+        &mut self,
+        dirty: &[NodeId],
+        canvases: &RetainedCanvases,
+        sink: &mut S,
+    ) -> Result<(), FrameError<S::Error>> {
+        self.apply_dirty_canvases(dirty, canvases, sink)
             .and_then(|()| sink.end_frame().map_err(FrameError::Sink))
             .inspect_err(|_| self.forget_scene())
     }
@@ -92,21 +93,19 @@ impl Shown {
 
     fn send_changes<S: ChangeSink>(
         &mut self,
-        items: &[Painted],
-        followed: &BTreeMap<GroupId, Slot<Affine>>,
-        presented: &[(GroupId, GroupSlots)],
-        component_slots: &ComponentSlots,
+        frame: ShownFrame<'_>,
         sink: &mut S,
     ) -> Result<(), FrameError<S::Error>> {
         let mut filled = std::mem::take(&mut self.filled);
         filled.clear();
         let mut place = PlaceContext {
-            component_slots,
+            component_slots: frame.component_slots,
+            canvases: frame.canvases,
             filled: &mut filled,
             sink,
         };
         let result = self
-            .place_children(None, items, &mut Counters::default(), &mut place)
+            .place_children(None, frame.items, &mut Counters::default(), &mut place)
             .and_then(|()| self.update_component_slots(&mut place));
         if let Err(error) = result {
             self.filled = filled;
@@ -119,10 +118,11 @@ impl Shown {
             }
         }
         self.filled = filled;
+        self.apply_dirty_canvases(frame.dirty_canvases, frame.canvases, sink)?;
         self.remove_ungrafted_stand_ins()
             .map_err(FrameError::Mirror)?;
-        self.send_followed(followed, sink)?;
-        for (group, slots) in presented {
+        self.send_followed(frame.followed, sink)?;
+        for (group, slots) in frame.presented {
             self.set_slots(*group, sink, |shown| {
                 let transform = (shown.transform != slots.transform)
                     .then(|| SlotChange::Transform(slots.transform.clone()));
@@ -130,6 +130,39 @@ impl Shown {
                     .then(|| SlotChange::Opacity(slots.opacity.clone()));
                 transform.into_iter().chain(opacity).collect()
             })?;
+        }
+        Ok(())
+    }
+
+    fn apply_dirty_canvases<S: ChangeSink>(
+        &mut self,
+        dirty: &[NodeId],
+        canvases: &RetainedCanvases,
+        sink: &mut S,
+    ) -> Result<(), FrameError<S::Error>> {
+        for &node in dirty {
+            let Some(&id) = self.canvas_ids.get(&node) else {
+                continue;
+            };
+            let Some(commands) = canvases.commands(node) else {
+                continue;
+            };
+            let unchanged = matches!(
+                self.tree.content(mirrored_key(id)),
+                Some(Content::Packet(shown))
+                    if Arc::ptr_eq(shown.commands(), commands)
+                        || shown.commands()[..] == commands[..]
+            );
+            if !unchanged {
+                let packet = Packet::new(commands.clone()).map_err(FrameError::Packet)?;
+                self.change(
+                    Change::SetContent {
+                        id,
+                        content: Content::Packet(packet),
+                    },
+                    sink,
+                )?;
+            }
         }
         Ok(())
     }
@@ -278,9 +311,12 @@ impl Shown {
             Painted::Leaf(painted) => {
                 let identity = counters.leaf_identity(painted);
                 let id = self.id(identity).map_err(FrameError::NumberSceneNode)?;
+                if let PaintedLeaf::Canvas { node, .. } = painted {
+                    let _previous_scene_id_of_moved_canvas = self.canvas_ids.insert(*node, id);
+                }
                 let shown = self.tree.content(mirrored_key(id));
                 let is_shown = shown.is_some();
-                match replacement(painted, shown).map_err(FrameError::Packet)? {
+                match replacement(painted, shown, place.canvases).map_err(FrameError::Packet)? {
                     None => self.position(id, parent, index, place.sink)?,
                     Some(content) if is_shown => {
                         self.change(Change::SetContent { id, content }, place.sink)?;
@@ -497,6 +533,11 @@ impl Shown {
         while let Some(id) = below.pop() {
             if let Some(identity) = self.identities.remove(&id) {
                 let _id_of_a_forgotten_node = self.ids.remove(&identity);
+                if let NodeIdentity::Canvas { node, .. } = identity
+                    && self.canvas_ids.get(&node) == Some(&id)
+                {
+                    let _forgotten_canvas = self.canvas_ids.remove(&node);
+                }
             }
             let _items_of_a_forgotten_node = self.items.remove(&id);
             if self.tree.group(mirrored_key(id)).is_some() {

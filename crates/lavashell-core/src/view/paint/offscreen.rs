@@ -179,6 +179,9 @@ impl View {
                 component.scope.forget(Phase::Paint);
                 self.retained.forget_painting(node.id);
             }
+            if matches!(node.kind, NodeKind::Canvas { .. }) {
+                self.retained.canvases.forget(node.id);
+            }
         }
         self.painting.culled = true;
     }

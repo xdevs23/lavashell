@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::canvas::PaintedCanvas;
 use crate::geometry::Point;
 use crate::scene::Transform;
 use crate::style::ContentColors;
@@ -6,12 +7,13 @@ use crate::ui::{Identity, Node, NodeId};
 use crate::view::output::{GroupId, Painted};
 use crate::view::paint::{self, Culling, Inherited};
 use crate::view::sweep::Sweep;
-use crate::view::{HitClip, PaintedHit, View};
+use crate::view::{Hit, HitArea, HitClip, PaintedHit, View};
 
 #[derive(Default)]
 pub(in crate::view) struct ComponentCapture {
     pub(super) child_slots: Vec<ChildSlot>,
     pub(super) hit_segments: Vec<HitSegment>,
+    pub(super) canvases: Vec<PaintedCanvas>,
 }
 
 #[derive(Clone, Copy)]
@@ -50,6 +52,21 @@ pub(super) enum RetainedHits {
 }
 
 impl View {
+    pub(in crate::view) fn record_painted_canvas(
+        &mut self,
+        id: NodeId,
+        index: usize,
+        has_leaf: bool,
+    ) {
+        if let Some(capture) = self.painting.captures.last_mut() {
+            capture.canvases.push(PaintedCanvas {
+                id,
+                index,
+                has_leaf,
+            });
+        }
+    }
+
     pub(in crate::view) fn shut_off_hits_below_modal(&mut self) {
         self.routing.shut_off_hits_below_modal();
         if let Some(capture) = self.painting.captures.last_mut() {
@@ -145,5 +162,72 @@ pub(super) fn collect_own_nodes(
             continue;
         }
         collect_own_nodes(nodes, child, child_slots, own_indices, inline_components);
+    }
+}
+
+pub(super) fn push_placed_hits(
+    out: &mut Vec<PaintedHit>,
+    hits: &[PaintedHit],
+    moved: Transform,
+    clips: &[HitClip],
+    around: Option<GroupId>,
+) {
+    let identity_place = moved == Transform::IDENTITY && clips.is_empty() && around.is_none();
+    for hit in hits {
+        let placed = if identity_place {
+            hit.clone()
+        } else {
+            place_painted_hit(hit, moved, clips, around)
+        };
+        out.push(placed);
+    }
+}
+
+fn place_painted_hit(
+    hit: &PaintedHit,
+    moved: Transform,
+    clips: &[HitClip],
+    around: Option<GroupId>,
+) -> PaintedHit {
+    let area = hit.area();
+    let inner = (area.clips.iter()).map(|clip| {
+        let clip = clip.mapped(moved);
+        clip.in_group(clip.group.or(around))
+    });
+    let area = HitArea {
+        rect: moved.rect(area.rect),
+        clips: clips.iter().copied().chain(inner).collect(),
+        group: area.group.or(around),
+    };
+    match hit {
+        PaintedHit::Input(hit) => PaintedHit::Input(Hit {
+            area,
+            input: hit.input.map(|target| target.mapped(moved)),
+            ..hit.clone()
+        }),
+        PaintedHit::Tooltip { id, .. } => PaintedHit::Tooltip { id: *id, area },
+        PaintedHit::HoverTarget { id, .. } => PaintedHit::HoverTarget { id: *id, area },
+        PaintedHit::HoverFollower { id, laid_out, .. } => PaintedHit::HoverFollower {
+            id: *id,
+            area,
+            laid_out: *laid_out,
+        },
+        PaintedHit::CursorArea { id, cursor, .. } => PaintedHit::CursorArea {
+            id: *id,
+            area,
+            cursor: *cursor,
+        },
+        PaintedHit::WindowRegion {
+            id,
+            content,
+            region,
+            ..
+        } => PaintedHit::WindowRegion {
+            id: *id,
+            area,
+            content: moved.rect(*content),
+            region: *region,
+        },
+        PaintedHit::Graft(graft) => PaintedHit::Graft(graft.placed_in(area)),
     }
 }

@@ -5,7 +5,7 @@ mod canvas_tests;
 mod shown;
 
 pub(super) use canvas::{Canvas, Scope};
-pub(super) use shown::Shown;
+pub(super) use shown::{Shown, ShownFrame};
 
 use crate::geometry::Point;
 use crate::scene::tree::{Group, GroupValues, ImageLeaf, NamespaceId, Slot, StreamLeaf};

@@ -514,7 +514,7 @@ impl View {
         self.has_unframed_changes() || self.followers.has_pending_changes()
     }
 
-    fn has_unframed_changes(&self) -> bool {
+    pub(super) fn has_non_canvas_unframed_changes(&self) -> bool {
         self.nodes.is_empty()
             || self.redraw
             || self.relayout
@@ -531,6 +531,10 @@ impl View {
             || self.focus_requests.is_pending()
             || self.transitions.exits_ended()
             || self.moving_scroll_holds_shared()
+    }
+
+    fn has_unframed_changes(&self) -> bool {
+        self.has_non_canvas_unframed_changes() || self.retained.canvases.has_dirty()
     }
 
     pub(super) fn needs_full_frame(&self) -> bool {

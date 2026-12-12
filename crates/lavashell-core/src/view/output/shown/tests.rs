@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::super::{PaintedLeaf, placed_at};
+use super::super::{ComponentSlots, PaintedLeaf, placed_at};
 use super::*;
 use crate::geometry::{Color, Point, Rect, Size};
 use crate::image::{Image, ImageFit};
@@ -99,11 +99,18 @@ struct Consumer {
 impl Consumer {
     fn show(&mut self, items: &[Painted]) -> Result<Vec<Received>, FrameError<TestSinkError>> {
         self.shown.retarget(Some(self.sink.id()));
+        let followed = BTreeMap::new();
+        let component_slots = ComponentSlots::default();
+        let canvases = RetainedCanvases::default();
         self.shown.update(
-            items,
-            &BTreeMap::new(),
-            &[],
-            &ComponentSlots::default(),
+            ShownFrame {
+                items,
+                followed: &followed,
+                presented: &[],
+                component_slots: &component_slots,
+                canvases: &canvases,
+                dirty_canvases: &[],
+            },
             &mut self.sink,
         )?;
         let mut received = std::mem::take(&mut self.sink.received);
@@ -300,11 +307,18 @@ fn a_failed_change_forgets_the_scene_and_the_next_update_inserts_all_of_it() -> 
         node: Node::Group(Group::default()),
     };
     consumer.shown.tree.apply_change(SceneTree::ROOT, planted)?;
+    let followed = BTreeMap::new();
+    let component_slots = ComponentSlots::default();
+    let canvases = RetainedCanvases::default();
     let failed = consumer.shown.update(
-        &items,
-        &BTreeMap::new(),
-        &[],
-        &ComponentSlots::default(),
+        ShownFrame {
+            items: &items,
+            followed: &followed,
+            presented: &[],
+            component_slots: &component_slots,
+            canvases: &canvases,
+            dirty_canvases: &[],
+        },
         &mut consumer.sink,
     );
     assert_eq!(

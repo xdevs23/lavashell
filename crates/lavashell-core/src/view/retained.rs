@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod canvas;
+#[cfg(test)]
+mod isolation_tests;
 mod key;
 mod layout;
 mod placement;
@@ -6,6 +9,8 @@ mod slots;
 #[cfg(test)]
 mod tests;
 
+use canvas::PaintedCanvas;
+pub(in crate::view) use canvas::RetainedCanvases;
 use layout::Measured;
 pub(in crate::view) use slots::ComponentCapture;
 use slots::{ChildSlot, HitSegment, RetainedHits, SlotCulling, collect_own_nodes};
@@ -23,7 +28,7 @@ use crate::geometry::{Point, Rect, Scale, Size};
 use crate::reactive::{Phase, Scope};
 use crate::scene::Transform;
 use crate::style::ContentColors;
-use crate::ui::NodeId;
+use crate::ui::{NodeId, NodeKind};
 use crate::view::focus::{FocusSource, FocusedNode};
 use crate::view::layout::{ShownBounds, Visibility};
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +39,7 @@ use std::sync::Arc;
 pub(super) struct Retained {
     paintings: BTreeMap<NodeId, Painting>,
     layouts: BTreeMap<NodeId, Measured>,
+    pub(super) canvases: RetainedCanvases,
 }
 
 #[derive(Clone, Copy)]
@@ -52,6 +58,7 @@ struct Painting {
     descendant_ids: Vec<NodeId>,
     inline_components: Vec<(usize, NodeId)>,
     child_slots: Vec<ChildSlot>,
+    canvases: Vec<PaintedCanvas>,
     key: PaintKey,
     items: Arc<[Painted]>,
     place: PaintingPlace,
@@ -170,6 +177,7 @@ impl Retained {
         if ids.is_empty() {
             return;
         }
+        self.canvases.remove(ids);
         self.paintings.retain(|key, painting| {
             if ids.contains(key) {
                 return false;
@@ -185,10 +193,12 @@ impl Retained {
     pub fn clear(&mut self) {
         self.paintings.clear();
         self.layouts.clear();
+        self.canvases.clear();
     }
 
     pub fn clear_paintings(&mut self) {
         self.paintings.clear();
+        self.canvases.clear();
     }
 
     pub fn forget_painting(&mut self, id: NodeId) {
@@ -204,12 +214,15 @@ impl Retained {
 impl View {
     pub(super) fn release_hidden_components(&mut self) {
         for (node, layout) in self.nodes.iter().zip(&self.layout) {
-            if layout.visibility == Visibility::Hidden
-                && let Some(component) = &node.component
-            {
-                component.scope.forget(Phase::Layout);
-                component.scope.forget(Phase::Paint);
-                self.retained.remove_component(node.id);
+            if layout.visibility == Visibility::Hidden {
+                if let Some(component) = &node.component {
+                    component.scope.forget(Phase::Layout);
+                    component.scope.forget(Phase::Paint);
+                    self.retained.remove_component(node.id);
+                }
+                if matches!(node.kind, NodeKind::Canvas { .. }) {
+                    self.retained.canvases.forget(node.id);
+                }
             }
         }
     }
@@ -422,6 +435,7 @@ impl View {
             descendant_ids,
             inline_components,
             child_slots: capture.child_slots,
+            canvases: capture.canvases,
             key,
             items,
             place,

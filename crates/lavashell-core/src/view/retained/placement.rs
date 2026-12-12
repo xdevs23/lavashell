@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::canvas::PaintedCanvas;
+use super::slots::push_placed_hits;
 use super::{
     ChildSlot, HitSegment, Painting, PaintingPlace, PlacementInput, RetainedHits, SlotCulling,
 };
 use crate::geometry::Scale;
 use crate::scene::Transform;
-use crate::ui::NodeId;
+use crate::ui::{NodeId, NodeKind};
 use crate::view::accessibility::AccessibilityExport;
 use crate::view::input::InputRouting;
 use crate::view::layout::ShownBounds;
@@ -12,7 +14,7 @@ use crate::view::output::{GroupId, Painted, PlacedComponent, placed_at};
 use crate::view::paint::{Above, Detached, Inherited, PaintOutput, Reprojected, Source};
 use crate::view::parents::ROOT;
 use crate::view::scroll_followers::ScrollFollowers;
-use crate::view::{Hit, HitArea, HitClip, PaintedHit, TextMeasurer, TextTarget, View};
+use crate::view::{HitClip, PaintedHit, TextMeasurer, TextTarget, View};
 
 impl View {
     pub(super) fn reproject_painting(
@@ -145,7 +147,11 @@ impl View {
         text: &mut impl TextMeasurer,
     ) {
         let needs_take = self.retained.paintings.get(&target.id).is_some_and(|p| {
-            !p.child_slots.is_empty() || matches!(p.hits, RetainedHits::Segmented(_))
+            !p.child_slots.is_empty()
+                || matches!(p.hits, RetainedHits::Segmented(_))
+                || p.canvases
+                    .iter()
+                    .any(|canvas| self.retained.canvases.is_dirty(canvas.id))
         });
         if needs_take {
             let Some(painting) = self.retained.paintings.remove(&target.id) else {
@@ -260,12 +266,44 @@ impl View {
                 }
             }
         }
+        self.refresh_painting_canvases(&painting.canvases);
         self.emit_component_items(
             target.id,
             target.position,
             painting.items.clone(),
             target.target_slot,
         );
+    }
+
+    fn refresh_painting_canvases(&mut self, canvases: &[PaintedCanvas]) {
+        for &canvas in canvases {
+            if !self.retained.canvases.is_dirty(canvas.id) {
+                continue;
+            }
+            let Some(index) = self
+                .nodes
+                .get(canvas.index)
+                .is_some_and(|node| node.id == canvas.id)
+                .then_some(canvas.index)
+                .or_else(|| self.tree_index.index_of(canvas.id))
+            else {
+                continue;
+            };
+            let NodeKind::Canvas {
+                draw, draw_context, ..
+            } = &self.nodes[index].kind
+            else {
+                continue;
+            };
+            let (draw, draw_context) = (std::rc::Rc::clone(draw), draw_context.clone());
+            if self
+                .retained
+                .canvases
+                .refresh_dirty(canvas.id, &draw, &draw_context)
+            {
+                self.painting.dirty_canvases.push(canvas.id);
+            }
+        }
     }
 
     fn paint_child_slot(
@@ -459,71 +497,4 @@ struct ChildPlacementContext<'a> {
     placement: &'a Reprojected,
     around: Option<GroupId>,
     around_follower: Option<GroupId>,
-}
-
-fn push_placed_hits(
-    out: &mut Vec<PaintedHit>,
-    hits: &[PaintedHit],
-    moved: Transform,
-    clips: &[HitClip],
-    around: Option<GroupId>,
-) {
-    let identity_place = moved == Transform::IDENTITY && clips.is_empty() && around.is_none();
-    for hit in hits {
-        let placed = if identity_place {
-            hit.clone()
-        } else {
-            place_painted_hit(hit, moved, clips, around)
-        };
-        out.push(placed);
-    }
-}
-
-fn place_painted_hit(
-    hit: &PaintedHit,
-    moved: Transform,
-    clips: &[HitClip],
-    around: Option<GroupId>,
-) -> PaintedHit {
-    let area = hit.area();
-    let inner = (area.clips.iter()).map(|clip| {
-        let clip = clip.mapped(moved);
-        clip.in_group(clip.group.or(around))
-    });
-    let area = HitArea {
-        rect: moved.rect(area.rect),
-        clips: clips.iter().copied().chain(inner).collect(),
-        group: area.group.or(around),
-    };
-    match hit {
-        PaintedHit::Input(hit) => PaintedHit::Input(Hit {
-            area,
-            input: hit.input.map(|target| target.mapped(moved)),
-            ..hit.clone()
-        }),
-        PaintedHit::Tooltip { id, .. } => PaintedHit::Tooltip { id: *id, area },
-        PaintedHit::HoverTarget { id, .. } => PaintedHit::HoverTarget { id: *id, area },
-        PaintedHit::HoverFollower { id, laid_out, .. } => PaintedHit::HoverFollower {
-            id: *id,
-            area,
-            laid_out: *laid_out,
-        },
-        PaintedHit::CursorArea { id, cursor, .. } => PaintedHit::CursorArea {
-            id: *id,
-            area,
-            cursor: *cursor,
-        },
-        PaintedHit::WindowRegion {
-            id,
-            content,
-            region,
-            ..
-        } => PaintedHit::WindowRegion {
-            id: *id,
-            area,
-            content: moved.rect(*content),
-            region: *region,
-        },
-        PaintedHit::Graft(graft) => PaintedHit::Graft(graft.placed_in(area)),
-    }
 }
