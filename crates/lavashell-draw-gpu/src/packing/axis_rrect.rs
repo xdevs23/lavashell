@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod band_split;
 mod clipped;
 mod geometry;
 mod split;
@@ -256,20 +257,46 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         {
             return Ok(AxisPackOutcome::BlockedByCurvedClips(region));
         }
+        let clip = domain.clip.without_redundant_box_clip(outer_record.bounds);
+        let dependence = AxisPlacementDependence::RequiresBoxPlacementClip(region);
+        let inner_hole = covered_hole(&inner);
+        if let Some(split) = band_split::split_axis_band(
+            outer_record,
+            inner_record,
+            &inner_geometry,
+            domain.quad,
+            inner_hole,
+            domain.clip_holes,
+        )? {
+            let pieces = self.pack_split_axis_band_pieces(
+                op,
+                band_split::BandShapes {
+                    outer_id,
+                    outer_record,
+                    outer_sharp,
+                    inner_id,
+                    inner_record,
+                    inner_sharp,
+                },
+                &split,
+                clip,
+                dependence,
+            )?;
+            return Ok(AxisPackOutcome::Packed(pieces));
+        }
         let outer_at = self
             .store_axis_rrect(outer_id, outer_record, outer_sharp)?
             .at;
         let inner_at = self
             .store_axis_rrect(inner_id, inner_record, inner_sharp)?
             .at;
-        let clip = domain.clip.without_redundant_box_clip(outer_record.bounds);
         let pieces = self.pack_axis_piece(
             op,
             [ShapeKind::AxisBand.code(), outer_at, inner_at, 0],
-            covered_hole(&inner),
+            inner_hole,
             AxisPieceDomain { clip, ..domain },
             PieceNeeds::feature(ShaderFeature::AxisRounded),
-            AxisPlacementDependence::RequiresBoxPlacementClip(region),
+            dependence,
         )?;
         Ok(AxisPackOutcome::Packed(pieces))
     }

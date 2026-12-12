@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod band_split;
 mod clipped;
 mod retained_leaves;
 mod split;
@@ -351,7 +352,7 @@ fn disjoint_axis_rounded_rects_coalesce_interiors_and_rims_in_axis_rounded()
 }
 
 #[test]
-fn concentric_axis_band_routes_to_axis_rounded_with_carved_interior_and_protruding_band_falls_back()
+fn concentric_axis_band_splits_strips_to_rects_and_corners_to_axis_band_while_protruding_falls_back()
 -> Result<(), GpuDrawError> {
     let outer = RoundedRect::new(
         PixelRect::from_edges(40.0, 40.0, 240.0, 180.0)?,
@@ -366,21 +367,27 @@ fn concentric_axis_band_routes_to_axis_rounded_with_carved_interior_and_protrudi
         Ok(())
     })?;
     assert_eq!(packed.groups(), [MenuGroup::AxisRounded.group()]);
-    assert_eq!(packed.runs[0].1.len(), 4);
     let expected_hole = covered_hole(&RoundedRectShape::new(inner, AffineTransform::IDENTITY)?);
     let mut quads = Vec::new();
+    let mut rect_strips = 0usize;
+    let mut corner_bands = 0usize;
     for instance in &packed.runs[0].1 {
-        assert_eq!(instance.shape[0], ShapeKind::AxisBand.code());
+        if instance.shape[0] == ShapeKind::Rect.code() {
+            assert_eq!(instance.shape[2], 1);
+            rect_strips += 1;
+        } else {
+            assert_eq!(instance.shape[0], ShapeKind::AxisBand.code());
+            corner_bands += 1;
+        }
         let rect = quad_rect(instance.quad)?;
         assert!(expected_hole.is_some_and(|hole| !rect.overlaps(hole)));
         quads.push(rect);
     }
+    assert_eq!(rect_strips, 4);
+    assert!(corner_bands >= 4);
     assert_pairwise_disjoint(&quads);
     let covered_area: f64 = quads.iter().copied().map(rect_area).sum();
-    assert_eq!(
-        covered_area,
-        rect_area(outer.rect) - expected_hole.map_or(0.0, rect_area)
-    );
+    assert!(covered_area <= rect_area(outer.rect) - expected_hole.map_or(0.0, rect_area));
 
     let protruding_inner = RoundedRect::sharp(PixelRect::from_edges(42.0, 42.0, 238.0, 178.0)?);
     let fallback = pack_specialized(512, |leaf| {

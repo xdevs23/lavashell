@@ -115,7 +115,7 @@ fn sharp_rect_under_nested_enclosing_clips_and_retained_placement_clip_coalesces
 }
 
 #[test]
-fn centered_band_under_concentric_rounded_clip_promotes_to_axis_band_in_axis_rounded()
+fn centered_band_under_concentric_rounded_clip_promotes_and_splits_to_rect_strips_and_axis_band_corners()
 -> Result<(), GpuDrawError> {
     let clip = RoundedRect::new(
         PixelRect::from_edges(40.0, 40.0, 240.0, 180.0)?,
@@ -137,12 +137,19 @@ fn centered_band_under_concentric_rounded_clip_promotes_to_axis_band_in_axis_rou
     })?;
     assert_eq!(packed.groups(), [MenuGroup::AxisRounded.group()]);
     assert!(packed.clips.iter().all(|words| *words == [0; 4]));
-    assert!(
-        packed.runs[0]
-            .1
-            .iter()
-            .all(|instance| instance.shape[0] == ShapeKind::AxisBand.code())
-    );
+    let rect_strips = packed.runs[0]
+        .1
+        .iter()
+        .filter(|instance| instance.shape[0] == ShapeKind::Rect.code())
+        .count();
+    let corner_bands = packed.runs[0]
+        .1
+        .iter()
+        .filter(|instance| instance.shape[0] == ShapeKind::AxisBand.code())
+        .count();
+    assert_eq!(rect_strips, 4);
+    assert!(corner_bands >= 4);
+    assert_eq!(rect_strips + corner_bands, packed.runs[0].1.len());
     Ok(())
 }
 
