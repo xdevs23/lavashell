@@ -131,6 +131,7 @@ impl<'frame> StepRecorder for Recorder<'frame, '_> {
     ) -> Result<(), WebGpuDrawError> {
         let (load, fill) = match load {
             PassLoad::ClearRenderArea(clear) => (ColorLoad::Clear(clear_color(clear.color)), None),
+            PassLoad::Discard => (ColorLoad::Clear(TRANSPARENT), None),
             PassLoad::ClearRange(clear) => (ColorLoad::Keep, self.fill(&clear)?),
             PassLoad::Keep => (ColorLoad::Keep, None),
         };

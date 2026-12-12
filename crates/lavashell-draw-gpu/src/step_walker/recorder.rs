@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::GpuDrawError;
 use crate::pass_constants::{BlurSourceWindow, SampledWindow};
-use crate::pixel_ranges::covers_no_pixels;
+use crate::pixel_ranges::{covering, covers, covers_no_pixels};
 use crate::steps::{BlurJob, DrawRun, PassClear};
 use lavashell_draw::{PixelRange, WorkingTargetId};
-use lavashell_draw_shaders::BlurStep;
+use lavashell_draw_shaders::{BlendRoute, BlurStep};
 use lavashell_enum_values::enum_with_values;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +22,7 @@ pub enum CopyOutside {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PassLoad {
     Keep,
+    Discard,
     ClearRenderArea(PassClear),
     ClearRange(PassClear),
 }
@@ -133,9 +134,55 @@ impl PassLoad {
 
     pub(super) const fn cleared(&self) -> Option<&PixelRange> {
         match self {
-            Self::Keep => None,
+            Self::Keep | Self::Discard => None,
             Self::ClearRenderArea(clear) | Self::ClearRange(clear) => Some(&clear.range),
         }
+    }
+}
+
+pub(super) struct Pending<Draw> {
+    draws: Vec<Draw>,
+    scissors: Vec<PixelRange>,
+    first_overwrite: Option<PixelRange>,
+}
+
+impl<Draw> Pending<Draw> {
+    pub(super) const fn new() -> Self {
+        Self {
+            draws: Vec::new(),
+            scissors: Vec::new(),
+            first_overwrite: None,
+        }
+    }
+
+    pub(super) fn push(&mut self, draw: Draw, route: BlendRoute, scissor: PixelRange) {
+        if self.draws.is_empty() && route == BlendRoute::Overwrite {
+            self.first_overwrite = Some(scissor.clone());
+        }
+        self.draws.push(draw);
+        self.scissors.push(scissor);
+    }
+
+    pub(super) fn into_pass(
+        self,
+        clear: Option<(PassClear, ClearReach)>,
+        whole: &PixelRange,
+    ) -> Option<RenderedPass<Draw>> {
+        let load = PassLoad::of(clear, whole);
+        let written = covering(load.cleared().into_iter().chain(&self.scissors))?;
+        let load = match (&load, &self.first_overwrite) {
+            (PassLoad::ClearRenderArea(cleared), Some(overwritten))
+                if covers(overwritten, &cleared.range) && covers(overwritten, &written) =>
+            {
+                PassLoad::Discard
+            }
+            _ => load,
+        };
+        Some(RenderedPass {
+            load,
+            draws: self.draws,
+            written,
+        })
     }
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod clustered;
+mod overwrite;
 mod paint;
 mod quads;
 
@@ -62,6 +63,30 @@ impl<Sampling> OpPiece<Sampling> {
 }
 
 impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
+    fn geometry_pass_start(
+        &self,
+        start: Option<TargetStart>,
+        written: &lavashell_draw::PixelRange,
+    ) -> Result<Option<PassStart>, GpuDrawError> {
+        let cleared_to = |color| -> Result<PassClear, GpuDrawError> {
+            Ok(PassClear {
+                color: premultiplied_in(color, self.working_space)?,
+                range: written.clone(),
+            })
+        };
+        Ok(match start {
+            Some(TargetStart::CopyOf(source)) => Some(PassStart::CopyOf {
+                source: source.slot(),
+                range: written.clone(),
+            }),
+            Some(TargetStart::FrameClear(color)) => {
+                Some(self.root.start.frame_start(cleared_to(color)?))
+            }
+            Some(TargetStart::Clear(color)) => Some(PassStart::Clear(cleared_to(color)?)),
+            None => None,
+        })
+    }
+
     pub(super) fn geometry(
         &mut self,
         geometry: &GeometryPass,
@@ -72,29 +97,16 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let Some(written) = scissor.pixel_range(self.extent) else {
             return Ok(());
         };
-        let working_space = self.working_space;
-        let cleared_to = |color| -> Result<PassClear, GpuDrawError> {
-            Ok(PassClear {
-                color: premultiplied_in(color, working_space)?,
-                range: written.clone(),
-            })
-        };
-        let start = match geometry.start() {
-            Some(TargetStart::CopyOf(source)) => Some(PassStart::CopyOf {
-                source: source.slot(),
-                range: written.clone(),
-            }),
-            Some(TargetStart::FrameClear(color)) => {
-                Some(self.root.start.frame_start(cleared_to(color)?))
-            }
-            Some(TargetStart::Clear(color)) => Some(PassStart::Clear(cleared_to(color)?)),
-            None => None,
-        };
+        let start = self.geometry_pass_start(geometry.start(), &written)?;
         let target = geometry.target().slot();
         let backdrop_regions = start
             .is_none()
             .then(|| self.folding_backdrop_regions(target, timed))
             .flatten();
+        let mut overwrite_clear = match &start {
+            Some(PassStart::Clear(clear)) => Some(clear.range.clone()),
+            _ => None,
+        };
         let mut collector = PassPieceCollector::for_pass(self, backdrop_regions);
         for batch in plan.batches_of(geometry) {
             let reads =
@@ -110,8 +122,24 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 {
                     let sight = self.sight_run(op, call, reach, blur, geometry, op_pieces)?;
                     if let Some(sight) = sight {
+                        overwrite_clear = None;
                         sink.add_closed(self, &written, sight)?;
                     }
+                    continue;
+                }
+                if op_pieces.is_empty() {
+                    continue;
+                }
+                if let Some(clear_range) = overwrite_clear.take()
+                    && let Some(run) = self.try_overwrite_clear_run(
+                        op,
+                        batch.blend(),
+                        &clear_range,
+                        &written,
+                        &op_pieces,
+                    )?
+                {
+                    sink.add_closed(self, &written, run)?;
                     continue;
                 }
                 let local_shape = self.op_axis_shape(op);

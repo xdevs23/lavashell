@@ -66,6 +66,12 @@ pub(crate) struct PreparedDraw {
     scissor: vk::Rect2D,
 }
 
+enum RenderLoad {
+    Clear([f32; 4]),
+    Discard,
+    Load,
+}
+
 fn signed(value: u32) -> Result<i32, VulkanDrawError> {
     Ok(signed_coordinate(value)?)
 }
@@ -236,10 +242,14 @@ impl<'frame> StepRecorder for Recorder<'frame> {
         let area = rect_of(&written)?;
         self.passes += 1;
         self.draws += draws.len();
-        let (cleared_area, attachment_clear) = match &load {
-            PassLoad::ClearRenderArea(clear) => (Some(clear.color), None),
-            PassLoad::ClearRange(clear) => (None, Some((clear.color, rect_of(&clear.range)?))),
-            PassLoad::Keep => (None, None),
+        let (pass_load, attachment_clear) = match &load {
+            PassLoad::ClearRenderArea(clear) => (RenderLoad::Clear(clear.color), None),
+            PassLoad::Discard => (RenderLoad::Discard, None),
+            PassLoad::ClearRange(clear) => (
+                RenderLoad::Load,
+                Some((clear.color, rect_of(&clear.range)?)),
+            ),
+            PassLoad::Keep => (RenderLoad::Load, None),
         };
         let draw_all = |pass: &mut lavashell_vulkan::RenderPassRecording<'_>| {
             if let Some((color, rect)) = attachment_clear {
@@ -256,24 +266,34 @@ impl<'frame> StepRecorder for Recorder<'frame> {
             }
             Ok(())
         };
-        Self::recorded(match (image, cleared_area) {
-            (DrawTarget::Image(image), Some(color)) => {
+        Self::recorded(match (image, pass_load) {
+            (DrawTarget::Image(image), RenderLoad::Clear(color)) => {
                 let clearing = image.clearing();
                 let area = Self::recorded(clearing.aligned_area(area))?;
                 (self.recording).record_cleared_render_pass_over(clearing, area, color, draw_all)
             }
-            (DrawTarget::Image(image), None) => {
+            (DrawTarget::Image(image), RenderLoad::Discard) => {
+                let discarding = image.discarding();
+                let area = Self::recorded(discarding.aligned_area(area))?;
+                (self.recording).record_render_pass_over(discarding, area, draw_all)
+            }
+            (DrawTarget::Image(image), RenderLoad::Load) => {
                 let loading = image.loading();
                 let area = Self::recorded(loading.aligned_area(area))?;
                 (self.recording).record_render_pass_over(loading, area, draw_all)
             }
-            (DrawTarget::Direct(direct), Some(color)) => {
+            (DrawTarget::Direct(direct), RenderLoad::Clear(color)) => {
                 let clearing = &direct.framebuffers.clearing;
                 let area = Self::recorded(clearing.aligned_area(area))?;
                 (self.recording)
                     .record_cleared_render_target_pass_over(clearing, area, color, draw_all)
             }
-            (DrawTarget::Direct(direct), None) => {
+            (DrawTarget::Direct(direct), RenderLoad::Discard) => {
+                let discarding = &direct.framebuffers.discarding;
+                let area = Self::recorded(discarding.aligned_area(area))?;
+                (self.recording).record_render_target_pass_over(discarding, area, draw_all)
+            }
+            (DrawTarget::Direct(direct), RenderLoad::Load) => {
                 let loading = &direct.framebuffers.loading;
                 let area = Self::recorded(loading.aligned_area(area))?;
                 (self.recording).record_render_target_pass_over(loading, area, draw_all)

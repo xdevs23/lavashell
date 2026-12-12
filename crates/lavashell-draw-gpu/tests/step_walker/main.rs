@@ -731,3 +731,4 @@ fn reading_the_destination_without_a_copy_image_fails() {
 mod backdrop_batching;
 mod backdrop_folding;
 mod folded_upsample;
+mod overwrite;

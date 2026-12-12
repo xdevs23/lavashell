@@ -25,6 +25,7 @@ enum_with_values! {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BlendRoute {
+    Overwrite,
     SingleSource(BlendMode),
     DualSource(BlendMode),
     DestinationRead,
@@ -123,7 +124,7 @@ impl BlendRoute {
     #[must_use]
     pub fn blend(self) -> Option<FixedBlend> {
         match self {
-            Self::DestinationRead => None,
+            Self::Overwrite | Self::DestinationRead => None,
             Self::SingleSource(mode) => single_source_blend(mode),
             Self::DualSource(mode) => dual_source_blend(mode),
         }

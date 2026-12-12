@@ -20,6 +20,7 @@ mod glyphs;
 mod hdr_tone_map;
 mod hidden_groups;
 mod images;
+mod opaque_clear_overwrite;
 mod output_encode;
 mod pack_support;
 mod parity;

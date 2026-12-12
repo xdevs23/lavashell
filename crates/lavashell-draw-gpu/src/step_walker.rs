@@ -5,7 +5,7 @@ mod recorder;
 use crate::draw_clusters::{DrawCluster, DrawClusters};
 use crate::error::GpuDrawError;
 use crate::pass_constants::{SampledWindow, valid_bounds};
-use crate::pixel_ranges::{covering, covers_no_pixels};
+use crate::pixel_ranges::covers_no_pixels;
 use crate::scratch_size::{ScratchShelves, plan_blur_batch};
 use crate::steps::{
     BackdropBatch, BlurJob, DrawRun, FadeBelow, GeometryRun, PassClear, PassStart, ProgramSight,
@@ -14,11 +14,11 @@ use crate::steps::{
 use crate::valid_pixels::ValidPixels;
 use blur::record_blur_batch;
 use lavashell_draw::{PixelExtent, PixelRange};
-use recorder::ClearReach;
 pub use recorder::{
     BlurDraw, CopyOutside, DrawInputs, PassLoad, RenderedPass, SampledLayer, ScratchSlot,
     StepRecorder, WorkingImages,
 };
+use recorder::{ClearReach, Pending};
 
 const VIEWS_THAT_ALTERNATE: usize = 2;
 
@@ -27,20 +27,6 @@ pub struct StepWalker<Recorder: StepRecorder> {
     images: WorkingImages<Recorder::Image>,
     valid: ValidPixels,
     whole: PixelRange,
-}
-
-struct Pending<Draw> {
-    draws: Vec<Draw>,
-    scissors: Vec<PixelRange>,
-}
-
-impl<Draw> Pending<Draw> {
-    const fn new() -> Self {
-        Self {
-            draws: Vec::new(),
-            scissors: Vec::new(),
-        }
-    }
 }
 
 #[must_use]
@@ -453,8 +439,7 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
         layer: Option<(&Recorder::View, SampledWindow)>,
     ) -> Result<(), Recorder::Error> {
         if let Some(draw) = self.prepare_draw(run, layer)? {
-            pending.draws.push(draw);
-            pending.scissors.push(run.scissor.clone());
+            pending.push(draw, run.route, run.scissor.clone());
         }
         Ok(())
     }
@@ -479,14 +464,8 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
         pending: Pending<Recorder::Draw>,
         clear: Option<(PassClear, ClearReach)>,
     ) -> Result<(), Recorder::Error> {
-        let load = PassLoad::of(clear, &self.whole);
-        let Some(written) = covering(load.cleared().into_iter().chain(&pending.scissors)) else {
+        let Some(pass) = pending.into_pass(clear, &self.whole) else {
             return Ok(());
-        };
-        let pass = RenderedPass {
-            load,
-            draws: pending.draws,
-            written,
         };
         self.recorder.render(image, pass)
     }

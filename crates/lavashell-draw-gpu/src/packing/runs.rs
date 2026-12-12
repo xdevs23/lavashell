@@ -125,7 +125,7 @@ impl<Sampling> Default for PassPieces<Sampling> {
 }
 
 impl<Sampling: ExternalSamplingKey> PieceSource<Sampling> {
-    fn shading(&self, group: ShaderGroup) -> Shading<Sampling> {
+    pub(super) fn shading(&self, group: ShaderGroup) -> Shading<Sampling> {
         match self {
             Self::Program(program) => Shading::Program(*program, ProgramBrushing::Covered),
             Self::Brushed { mask, image } => match image {

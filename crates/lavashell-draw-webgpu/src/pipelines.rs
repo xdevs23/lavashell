@@ -157,6 +157,15 @@ fn blend_routes(dual_source: DualSource) -> Vec<BlendRoute> {
     routes
 }
 
+fn brushing_routes(
+    brushing: Brushing,
+    base: &[BlendRoute],
+) -> impl Iterator<Item = BlendRoute> + '_ {
+    let overwrite =
+        matches!(brushing, Brushing::Shape | Brushing::Ramp).then_some(BlendRoute::Overwrite);
+    base.iter().copied().chain(overwrite)
+}
+
 fn every_key(
     dual_source: DualSource,
     partition: &Partition,
@@ -165,7 +174,7 @@ fn every_key(
     let routes = &blend_routes(dual_source);
     let groups: &Vec<ShaderGroup> = &partition.members().iter().map(MenuGroup::group).collect();
     let draws = Brushing::ALL.into_iter().flat_map(|brushing| {
-        routes.iter().flat_map(move |&route| {
+        brushing_routes(brushing, routes).flat_map(move |route| {
             (groups.iter()).map(move |&group| PipelineKey::Draw(brushing, route, group))
         })
     });

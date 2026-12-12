@@ -230,6 +230,7 @@ fn relaxed_precision_blur_and_draw_fragments_pass_spirv_val_and_decorate_color_o
     }
 
     let routes = [
+        BlendRoute::Overwrite,
         BlendRoute::SingleSource(BlendMode::SrcOver),
         BlendRoute::SingleSource(BlendMode::Screen),
         BlendRoute::DualSource(BlendMode::Src),

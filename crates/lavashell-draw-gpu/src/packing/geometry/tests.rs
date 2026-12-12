@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod fast_paths;
+mod overwrite;
 mod smooth_gradients;
 
 use super::*;
