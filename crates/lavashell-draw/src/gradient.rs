@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
-use crate::color::{InterpolationSpace, WorkingColor, WorkingPixel, interpolate_colors};
+use crate::color::{HuePath, InterpolationSpace, WorkingColor, WorkingPixel, interpolate_colors};
 use crate::geometry::VectorPoint;
 use crate::scalar::{FiniteScalar, NonNegativeScalar, PositiveScalar, UnitInterval};
 use lavashell_enum_values::enum_with_values;
 use std::f64::consts::TAU;
 use std::iter;
+use std::sync::OnceLock;
 
 mod collapsed;
 
@@ -77,10 +78,46 @@ impl GradientStop {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+const GAMUT_CACHE_SLOTS: usize = 5;
+
+const fn gamut_cache_slot(interpolation: InterpolationSpace) -> Option<usize> {
+    match interpolation {
+        InterpolationSpace::LinearRec2020 | InterpolationSpace::Srgb => None,
+        InterpolationSpace::Oklab => Some(0),
+        InterpolationSpace::Oklch(HuePath::Shorter) => Some(1),
+        InterpolationSpace::Oklch(HuePath::Longer) => Some(2),
+        InterpolationSpace::Oklch(HuePath::Increasing) => Some(3),
+        InterpolationSpace::Oklch(HuePath::Decreasing) => Some(4),
+    }
+}
+
+#[derive(Debug, Default)]
+struct SrgbGamutCache([OnceLock<bool>; GAMUT_CACHE_SLOTS]);
+
+impl Clone for SrgbGamutCache {
+    fn clone(&self) -> Self {
+        Self(std::array::from_fn(|index| {
+            self.0[index]
+                .get()
+                .copied()
+                .map_or_else(OnceLock::new, OnceLock::from)
+        }))
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct GradientStops {
     first: GradientStop,
     rest: Vec<GradientStop>,
+    all_in_srgb_gamut: bool,
+    all_opaque: bool,
+    srgb_gamut: SrgbGamutCache,
+}
+
+impl PartialEq for GradientStops {
+    fn eq(&self, other: &Self) -> bool {
+        self.first == other.first && self.rest == other.rest
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -96,44 +133,59 @@ impl<'stops> ValidatedSrgbStops<'stops> {
 
     #[must_use]
     pub fn stays_in_srgb_gamut(self, interpolation: InterpolationSpace) -> bool {
+        let Some(slot) = gamut_cache_slot(interpolation) else {
+            return true;
+        };
+        *self.stops.srgb_gamut.0[slot]
+            .get_or_init(|| self.compute_stays_in_srgb_gamut(interpolation))
+    }
+
+    fn compute_stays_in_srgb_gamut(self, interpolation: InterpolationSpace) -> bool {
         const INTERVAL_SAMPLES: u32 = 32;
-        match interpolation {
-            InterpolationSpace::LinearRec2020 | InterpolationSpace::Srgb => true,
-            InterpolationSpace::Oklab | InterpolationSpace::Oklch(_) => {
-                let mut previous = self.stops.first;
-                for next in &self.stops.rest {
-                    let start = previous.position.get();
-                    let span = next.position.get() - start;
-                    if span > 0.0 {
-                        for step in 1..INTERVAL_SAMPLES {
-                            let fraction = f64::from(step) / f64::from(INTERVAL_SAMPLES);
-                            let t = start + span * fraction;
-                            if self
-                                .stops
-                                .color_at(t, interpolation)
-                                .to_clamped_srgb_channels()
-                                .is_none()
-                            {
-                                return false;
-                            }
-                        }
+        let mut previous = self.stops.first;
+        for next in &self.stops.rest {
+            let start = previous.position.get();
+            let span = next.position.get() - start;
+            if span > 0.0 {
+                for step in 1..INTERVAL_SAMPLES {
+                    let fraction = f64::from(step) / f64::from(INTERVAL_SAMPLES);
+                    let t = start + span * fraction;
+                    if self
+                        .stops
+                        .color_at(t, interpolation)
+                        .to_clamped_srgb_channels()
+                        .is_none()
+                    {
+                        return false;
                     }
-                    previous = *next;
                 }
-                true
             }
+            previous = *next;
         }
+        true
     }
 }
 
 impl GradientStops {
     pub fn new(first: GradientStop, rest: Vec<GradientStop>) -> Result<Self, DrawError> {
-        let stops = Self { first, rest };
-        let positions: Vec<UnitInterval> = stops.iter().map(GradientStop::position).collect();
-        if positions.windows(2).any(|pair| pair[1] < pair[0]) {
-            return Err(DrawError::UnsortedGradientStops);
+        let mut previous = first.position;
+        let mut all_in_srgb_gamut = first.color.to_srgb_premultiplied().is_some();
+        let mut all_opaque = first.color.alpha() == UnitInterval::ONE;
+        for stop in &rest {
+            if stop.position < previous {
+                return Err(DrawError::UnsortedGradientStops);
+            }
+            previous = stop.position;
+            all_in_srgb_gamut &= stop.color.to_srgb_premultiplied().is_some();
+            all_opaque &= stop.color.alpha() == UnitInterval::ONE;
         }
-        Ok(stops)
+        Ok(Self {
+            first,
+            rest,
+            all_in_srgb_gamut,
+            all_opaque,
+            srgb_gamut: SrgbGamutCache::default(),
+        })
     }
 
     pub fn iter(&self) -> impl Iterator<Item = GradientStop> + '_ {
@@ -150,19 +202,19 @@ impl GradientStops {
     }
 
     #[must_use]
-    pub fn all_in_srgb_gamut(&self) -> bool {
-        (self.iter()).all(|stop| stop.color.to_srgb_premultiplied().is_some())
+    pub const fn all_in_srgb_gamut(&self) -> bool {
+        self.all_in_srgb_gamut
     }
 
     #[must_use]
     pub fn validate_srgb(&self) -> Option<ValidatedSrgbStops<'_>> {
-        self.all_in_srgb_gamut()
+        self.all_in_srgb_gamut
             .then_some(ValidatedSrgbStops { stops: self })
     }
 
     #[must_use]
-    pub fn all_opaque(&self) -> bool {
-        (self.iter()).all(|stop| stop.color.alpha() == UnitInterval::ONE)
+    pub const fn all_opaque(&self) -> bool {
+        self.all_opaque
     }
 
     #[must_use]

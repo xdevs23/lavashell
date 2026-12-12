@@ -250,3 +250,44 @@ fn linear_gradient_refuses_ends_closer_than_a_normal_squared_length() -> Result<
     ));
     Ok(())
 }
+
+#[test]
+fn stays_in_srgb_gamut_caches_results_across_interpolations_and_clones() -> Result<(), DrawError> {
+    let red = WorkingColor::from_srgb_u8(255, 0, 0, 180);
+    let blue = WorkingColor::from_srgb_u8(0, 0, 255, 180);
+    let gray_low = WorkingColor::from_srgb_u8(40, 40, 40, 200);
+    let gray_high = WorkingColor::from_srgb_u8(220, 220, 220, 200);
+    let vivid = GradientStops::new(
+        GradientStop::new(UnitInterval::ZERO, red),
+        vec![GradientStop::new(UnitInterval::ONE, blue)],
+    )?;
+    let neutral = GradientStops::new(
+        GradientStop::new(UnitInterval::ZERO, gray_low),
+        vec![GradientStop::new(UnitInterval::ONE, gray_high)],
+    )?;
+    let vivid_unprimed = vivid.clone();
+
+    assert!(vivid.all_in_srgb_gamut());
+    assert!(!vivid.all_opaque());
+    assert!(!vivid.stays_in_srgb_gamut(InterpolationSpace::Oklch(HuePath::Longer)));
+    assert!(!vivid.stays_in_srgb_gamut(InterpolationSpace::Oklch(HuePath::Longer)));
+    assert!(vivid.stays_in_srgb_gamut(InterpolationSpace::Srgb));
+    assert!(vivid.stays_in_srgb_gamut(InterpolationSpace::LinearRec2020));
+    assert_eq!(vivid, vivid_unprimed);
+
+    let vivid_cloned = vivid.clone();
+    for space in InterpolationSpace::ALL {
+        assert_eq!(
+            vivid.stays_in_srgb_gamut(space),
+            vivid_cloned.stays_in_srgb_gamut(space),
+            "{space:?}"
+        );
+        assert_eq!(
+            vivid.stays_in_srgb_gamut(space),
+            vivid_unprimed.stays_in_srgb_gamut(space),
+            "{space:?}"
+        );
+        assert!(neutral.stays_in_srgb_gamut(space), "{space:?}");
+    }
+    Ok(())
+}

@@ -262,3 +262,85 @@ fn prepared_srgb_ramps_stage_once_into_mask_uploads_through_pack_in_space()
     assert_eq!(frame.mask_uploads[0].slot.format, AtlasFormat::Rgba8Srgb);
     Ok(())
 }
+
+#[test]
+fn cached_prepared_srgb_ramps_match_fresh_frame_data_and_recover_after_atlas_reset()
+-> Result<(), GpuDrawError> {
+    let extent = PixelExtent::new(64, 64)?;
+    let first = RoundedRect::sharp(PixelRect::from_edges(0.0, 0.0, 64.0, 32.0)?);
+    let second = RoundedRect::sharp(PixelRect::from_edges(0.0, 32.0, 64.0, 64.0)?);
+    let paint_a = gradient_paint(GradientExtend::Clamp, [10, 80, 160], [220, 140, 40])?;
+    let paint_b = gradient_paint(GradientExtend::Clamp, [40, 180, 90], [200, 60, 160])?;
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(extent);
+    draft.clear(WorkingColor::from_srgb_u8(12, 16, 24, 255));
+    draft.draw(|leaf| {
+        leaf.fill_rounded_rect(first, paint_a.clone());
+        leaf.fill_rounded_rect(second, paint_a.clone());
+        leaf.fill_rounded_rect(second, paint_b.clone());
+    });
+    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+
+    let host = UnlimitedAtlasHost {
+        side: 512,
+        frames: FramesInFlight::default(),
+    };
+    let mut atlas = GlyphAtlas::new(&host);
+    let mut cached = FrameData::<StandInSampling>::new(mask_staging()?);
+    let mut fresh = FrameData::<StandInSampling>::new(mask_staging()?);
+
+    atlas.start_frame(&host);
+    assert_eq!(
+        cached.prepare_working_space(
+            &plan,
+            OutputColorSpace::SrgbRgba8EncodedOnWrite,
+            RootStart::Planned,
+            &atlas,
+        )?,
+        WorkingSpace::LinearSrgb
+    );
+    assert_eq!(cached.prepared_ramps.missing.len(), 2);
+    assert_eq!(cached.prepared_ramps.existing, Vec::new());
+    assert!(cached.try_place_prepared_ramps(&mut atlas));
+    atlas.commit_frame();
+
+    atlas.start_frame(&host);
+    assert_eq!(
+        cached.prepare_working_space(
+            &plan,
+            OutputColorSpace::SrgbRgba8EncodedOnWrite,
+            RootStart::Planned,
+            &atlas,
+        )?,
+        WorkingSpace::LinearSrgb
+    );
+    assert_eq!(
+        fresh.prepare_working_space(
+            &plan,
+            OutputColorSpace::SrgbRgba8EncodedOnWrite,
+            RootStart::Planned,
+            &atlas,
+        )?,
+        WorkingSpace::LinearSrgb
+    );
+    assert_eq!(cached.prepared_ramps.missing, Vec::new());
+    assert_eq!(
+        cached.prepared_ramps.existing,
+        fresh.prepared_ramps.existing
+    );
+    assert_eq!(cached.prepared_ramps.existing.len(), 2);
+
+    let reset_atlas = GlyphAtlas::new(&host);
+    assert_eq!(
+        cached.prepare_working_space(
+            &plan,
+            OutputColorSpace::SrgbRgba8EncodedOnWrite,
+            RootStart::Planned,
+            &reset_atlas,
+        )?,
+        WorkingSpace::LinearSrgb
+    );
+    assert_eq!(cached.prepared_ramps.existing, Vec::new());
+    assert_eq!(cached.prepared_ramps.missing.len(), 2);
+    Ok(())
+}

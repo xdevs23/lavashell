@@ -10,6 +10,8 @@ use lavashell_draw::{
     PositiveScalar, PrimitiveOp, PrimitivePaint, PrimitiveShape, RampEncoding, RampMaskKey,
     TargetStart, UnitInterval, WorkingColor, WorkingTargetId,
 };
+use std::collections::HashSet;
+use std::sync::{Arc, Weak};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum WorkingSpace {
@@ -67,11 +69,33 @@ pub(super) fn ramp_encoding_for(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct PreparedRampLookup {
+    spec_addr: usize,
+    clamped: bool,
+    paint_from_local: [u64; 6],
+    largest_page_side: u32,
+}
+
+#[derive(Clone)]
+enum CachedRampOutcome {
+    Ineligible,
+    Key(AtlasMaskKey),
+}
+
+struct CachedPreparedRamp {
+    spec: Weak<GradientSpec>,
+    outcome: CachedRampOutcome,
+}
+
 #[derive(Default)]
 pub(super) struct PreparedSrgbRamps {
     pub(super) existing: Vec<AtlasMaskKey>,
     pub(super) missing: Vec<(RampMaskKey, GlyphMask)>,
     pub(super) uploaded: Vec<(RampMaskKey, AtlasSlot)>,
+    existing_keys: HashSet<AtlasMaskKey>,
+    missing_keys: HashSet<RampMaskKey>,
+    cached_ramps: FrameCache<PreparedRampLookup, CachedPreparedRamp>,
 }
 
 impl PreparedSrgbRamps {
@@ -79,27 +103,66 @@ impl PreparedSrgbRamps {
         self.existing.clear();
         self.missing.clear();
         self.uploaded.clear();
+        self.existing_keys.clear();
+        self.missing_keys.clear();
+    }
+
+    fn start_frame(&mut self) {
+        self.clear();
+        self.cached_ramps.start_frame();
     }
 
     pub(super) fn take_missing(&mut self, key: &RampMaskKey) -> Option<GlyphMask> {
+        if !self.missing_keys.remove(key) {
+            return None;
+        }
         let index = (self.missing.iter()).position(|(held, _)| held == key)?;
         Some(self.missing.swap_remove(index).1)
     }
 
+    fn has_existing(&self, key: &AtlasMaskKey) -> bool {
+        self.existing_keys.contains(key)
+    }
+
     fn has_missing(&self, key: &RampMaskKey) -> bool {
-        self.missing.iter().any(|(held, _)| held == key)
+        self.missing_keys.contains(key)
     }
 
     fn note_existing(&mut self, key: AtlasMaskKey) {
-        if !self.existing.contains(&key) {
+        if self.existing_keys.insert(key.clone()) {
             self.existing.push(key);
         }
     }
 
     fn note_missing(&mut self, key: RampMaskKey, mask: GlyphMask) {
-        if !self.has_missing(&key) {
+        if self.missing_keys.insert(key.clone()) {
             self.missing.push((key, mask));
         }
+    }
+
+    fn cached_ramp(
+        &mut self,
+        lookup: &PreparedRampLookup,
+        spec: &Arc<GradientSpec>,
+    ) -> Option<CachedRampOutcome> {
+        let cached = self.cached_ramps.get(lookup)?;
+        (cached.spec.strong_count() > 0 && std::ptr::eq(cached.spec.as_ptr(), Arc::as_ptr(spec)))
+            .then(|| cached.outcome.clone())
+    }
+
+    fn cache_ramp(
+        &mut self,
+        lookup: PreparedRampLookup,
+        spec: &Arc<GradientSpec>,
+        outcome: CachedRampOutcome,
+    ) {
+        self.cached_ramps.insert(
+            lookup,
+            CachedPreparedRamp {
+                spec: Arc::downgrade(spec),
+                outcome,
+            },
+        );
     }
 }
 
@@ -137,7 +200,7 @@ pub(super) fn prepare_srgb_working_space(
     rejected_srgb_ramps: &mut FrameCache<RampMaskKey, ()>,
     prepared_ramps: &mut PreparedSrgbRamps,
 ) -> Result<WorkingSpace, GpuDrawError> {
-    prepared_ramps.clear();
+    prepared_ramps.start_frame();
     rejected_srgb_ramps.start_frame();
     if output_space != OutputColorSpace::SrgbRgba8EncodedOnWrite
         || output_space.headroom() != OutputHeadroom::Bounded(PositiveScalar::ONE)
@@ -241,7 +304,7 @@ impl SrgbEligibility<'_> {
 
     fn check_gradient(
         &mut self,
-        spec: &GradientSpec,
+        spec: &Arc<GradientSpec>,
         op: &PrimitiveOp,
     ) -> Result<SrgbSupport, GpuDrawError> {
         let Some(srgb_stops) = spec.stops().validate_srgb() else {
@@ -251,13 +314,43 @@ impl SrgbEligibility<'_> {
         if !opaque_overwrite && !srgb_stops.stays_in_srgb_gamut(spec.interpolation()) {
             return Ok(SrgbSupport::RequiresRec2020);
         }
+        let clamped = srgb_ramp_clamped(op, spec);
+        let largest_page_side = self.atlas.largest_page_side();
+        let lookup = PreparedRampLookup {
+            spec_addr: std::ptr::from_ref(spec.as_ref()).addr(),
+            clamped,
+            paint_from_local: op.paint_from_local().matrix().map(f64::to_bits),
+            largest_page_side,
+        };
+        if let Some(cached) = self.prepared_ramps.cached_ramp(&lookup, spec) {
+            match cached {
+                CachedRampOutcome::Ineligible => return Ok(SrgbSupport::Eligible),
+                CachedRampOutcome::Key(atlas_key) => {
+                    if self.prepared_ramps.has_existing(&atlas_key)
+                        || matches!(
+                            &atlas_key,
+                            AtlasMaskKey::Ramp(ramp_key)
+                                if self.prepared_ramps.has_missing(ramp_key)
+                        )
+                    {
+                        return Ok(SrgbSupport::Eligible);
+                    }
+                    if self.atlas.contains_mask(&atlas_key) {
+                        self.prepared_ramps.note_existing(atlas_key);
+                        return Ok(SrgbSupport::Eligible);
+                    }
+                }
+            }
+        }
         let Some(ramp) = eligible_srgb_ramp_spec(
             spec,
             srgb_stops,
-            srgb_ramp_clamped(op, spec),
+            clamped,
             op.paint_from_local(),
-            self.atlas.largest_page_side(),
+            largest_page_side,
         ) else {
+            self.prepared_ramps
+                .cache_ramp(lookup, spec, CachedRampOutcome::Ineligible);
             return Ok(SrgbSupport::Eligible);
         };
         if self.rejected_ramps.get(ramp.ramp_key()).is_some() {
@@ -265,14 +358,19 @@ impl SrgbEligibility<'_> {
         }
         let atlas_key = ramp.key();
         if self.atlas.contains_mask(&atlas_key) {
+            self.prepared_ramps
+                .cache_ramp(lookup, spec, CachedRampOutcome::Key(atlas_key.clone()));
             self.prepared_ramps.note_existing(atlas_key);
-        } else if !self.prepared_ramps.has_missing(ramp.ramp_key()) {
-            if let Some(mask) = ramp.rasterize()? {
-                self.prepared_ramps
-                    .note_missing(ramp.ramp_key().clone(), mask);
-            } else {
-                self.rejected_ramps.insert(ramp.ramp_key().clone(), ());
-            }
+        } else if self.prepared_ramps.has_missing(ramp.ramp_key()) {
+            self.prepared_ramps
+                .cache_ramp(lookup, spec, CachedRampOutcome::Key(atlas_key));
+        } else if let Some(mask) = ramp.rasterize()? {
+            self.prepared_ramps
+                .cache_ramp(lookup, spec, CachedRampOutcome::Key(atlas_key));
+            self.prepared_ramps
+                .note_missing(ramp.ramp_key().clone(), mask);
+        } else {
+            self.rejected_ramps.insert(ramp.ramp_key().clone(), ());
         }
         Ok(SrgbSupport::Eligible)
     }
