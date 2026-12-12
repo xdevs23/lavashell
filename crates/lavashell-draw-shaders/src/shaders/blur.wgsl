@@ -114,11 +114,11 @@ fn convolve_row_exact(x: i32, y: i32) -> vec4<f32> {
     return sum;
 }
 
-fn sample_bilinear_quad(lo_xy: vec2<f32>, hi_xy: vec2<f32>) -> vec4<f32> {
+fn sample_bilinear_quad(lo_xy: vec2<f32>, hi_xy: vec2<f32>, quad_weight: f32) -> vec4<f32> {
     let inv_size = source_inv_size();
     let p0 = lo_xy * inv_size;
     let p1 = hi_xy * inv_size;
-    return 0.25 * (
+    return quad_weight * (
         textureSampleLevel(source_image, source_sampler, vec2<f32>(p0.x, p0.y), 0.0)
             + textureSampleLevel(source_image, source_sampler, vec2<f32>(p1.x, p0.y), 0.0)
             + textureSampleLevel(source_image, source_sampler, vec2<f32>(p0.x, p1.y), 0.0)
@@ -130,10 +130,10 @@ fn sample_bilinear_quad(lo_xy: vec2<f32>, hi_xy: vec2<f32>) -> vec4<f32> {
 fn fs_downsample(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let at = destination(position);
     let base = vec2<f32>(2 * at + blur.source_offset);
-    let lo_xy = base + vec2<f32>(0.25);
-    let hi_xy = base + vec2<f32>(1.75);
+    let lo_xy = base + vec2<f32>(DOWNSAMPLE_BILINEAR_LO);
+    let hi_xy = base + vec2<f32>(DOWNSAMPLE_BILINEAR_HI);
     if (all(lo_xy >= safe_bilinear_min()) && all(hi_xy <= safe_bilinear_max())) {
-        return finish_blur(sample_bilinear_quad(lo_xy, hi_xy));
+        return finish_blur(sample_bilinear_quad(lo_xy, hi_xy, DOWNSAMPLE_BILINEAR_QUAD_WEIGHT));
     }
     var sum = vec4<f32>(0.0);
     for (var y_tap = 0u; y_tap < DOWNSAMPLE_TAP_COUNT; y_tap++) {
@@ -152,10 +152,10 @@ fn fs_downsample(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f3
 fn fs_downsample_4(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let at = destination(position);
     let base = vec2<f32>(4 * at + blur.source_offset);
-    let lo_xy = base + vec2<f32>(1.0);
-    let hi_xy = base + vec2<f32>(3.0);
+    let lo_xy = base + vec2<f32>(DOWNSAMPLE4_BILINEAR_LO);
+    let hi_xy = base + vec2<f32>(DOWNSAMPLE4_BILINEAR_HI);
     if (all(lo_xy >= safe_bilinear_min()) && all(hi_xy <= safe_bilinear_max())) {
-        return finish_blur(sample_bilinear_quad(lo_xy, hi_xy));
+        return finish_blur(sample_bilinear_quad(lo_xy, hi_xy, DOWNSAMPLE4_BILINEAR_QUAD_WEIGHT));
     }
     var sum = vec4<f32>(0.0);
     for (var y_tap = 0u; y_tap < DOWNSAMPLE4_TAP_COUNT; y_tap++) {

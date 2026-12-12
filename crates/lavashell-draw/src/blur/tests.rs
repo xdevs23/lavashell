@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    BlurEdgeMode, BlurPyramidPlan, DOWNSAMPLE4_CENTER, KERNEL_REACH_SIGMAS, downsample4_variance,
-    upsample4_variance,
+    BlurEdgeMode, BlurPyramidPlan, DOWNSAMPLE4_CENTER, box4_phase_variance_swing,
+    box4_step_phase_variance, downsample4_variance, upsample4_variance,
 };
 use crate::DrawError;
 use crate::geometry::PixelExtent;
@@ -9,10 +9,6 @@ use crate::scalar::{PositiveScalar, whole_number_at_or_below};
 
 fn whole_pixels_from(value: f64) -> Result<u32, DrawError> {
     whole_number_at_or_below(libm::ceil(value), u32::MAX).ok_or(DrawError::GeometryOverflow)
-}
-
-fn sigma_for_four_x_step(step: u32) -> f64 {
-    KERNEL_REACH_SIGMAS * libm::pow(4.0, f64::from(step + 1))
 }
 
 #[test]
@@ -35,10 +31,39 @@ fn downsample4_taps_form_a_symmetric_partition_of_unity_with_exact_variance() {
     }
     assert!((downsample4_variance() - 1.25).abs() < 1e-12);
     assert!((upsample4_variance() - 2.75).abs() < 1e-12);
+    let step_variances = [0, 1, 2, 3].map(box4_step_phase_variance);
+    for (observed, expected) in step_variances.into_iter().zip([1.5, 4.5, 5.5, 4.5]) {
+        assert!((observed - expected).abs() < 1e-12);
+    }
+    assert!((box4_phase_variance_swing() - 3.5).abs() < 1e-12);
 }
 
 #[test]
-fn blur_pyramid_plan_takes_four_x_steps_while_sigma_covers_kernel_reach_at_coarse_scale()
+fn bilinear_downsample_taps_pair_adjacent_taps_with_equal_half_weights() {
+    for (taps, paired, expected_offsets) in [
+        (
+            BlurPyramidPlan::downsample_taps(),
+            BlurPyramidPlan::downsample_bilinear_taps(),
+            [0.25, 1.75],
+        ),
+        (
+            BlurPyramidPlan::downsample4_taps(),
+            BlurPyramidPlan::downsample4_bilinear_taps(),
+            [1.0, 3.0],
+        ),
+    ] {
+        assert_eq!(taps[1].0, taps[0].0 + 1);
+        assert_eq!(taps[3].0, taps[2].0 + 1);
+        let [(lo_offset, lo_weight), (hi_offset, hi_weight)] = paired;
+        assert!((lo_weight - 0.5).abs() < 1e-12);
+        assert!((hi_weight - 0.5).abs() < 1e-12);
+        assert!((lo_offset - expected_offsets[0]).abs() < 1e-12);
+        assert!((hi_offset - expected_offsets[1]).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn blur_pyramid_plan_takes_four_x_steps_once_2d_phase_variance_ripple_stays_within_one_8_bit_step()
 -> Result<(), DrawError> {
     let extent = PixelExtent::new(4096, 4096)?;
     let four_x_at = |sigma: f64| -> Result<u32, DrawError> {
@@ -47,10 +72,14 @@ fn blur_pyramid_plan_takes_four_x_steps_while_sigma_covers_kernel_reach_at_coars
                 .four_x_levels(),
         )
     };
-    for step in 0..=2_u32 {
-        let switch = sigma_for_four_x_step(step);
-        assert_eq!(four_x_at(switch * (1.0 - 1e-9))?, step);
-        assert_eq!(four_x_at(switch * (1.0 + 1e-9))?, step + 1);
+    let switches = [
+        (13.601, 13.603, 0, 1),
+        (54.408, 54.410, 1, 2),
+        (217.635, 217.637, 2, 3),
+    ];
+    for (below, above, expected_below, expected_above) in switches {
+        assert_eq!(four_x_at(below)?, expected_below);
+        assert_eq!(four_x_at(above)?, expected_above);
     }
     Ok(())
 }

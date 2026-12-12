@@ -16,7 +16,7 @@ fn sigmas_around_level_switches() -> impl Iterator<Item = (f64, f64)> {
         1.5 + 6.0,
         1.5 + 6.0 + 24.0,
         1.5 + 6.0 + 24.0 + 96.0,
-        14.0 * 14.0,
+        185.021_312_9,
         4.0 + 24.0 + 96.0 + 384.0,
     ]
     .into_iter()
@@ -78,7 +78,7 @@ fn difference_from_the_separable_gaussian_on_a_square(sigma: f64) -> Result<f64,
 #[test]
 fn blur_pyramid_differs_from_the_separable_gaussian_by_less_than_0_004() -> Result<(), DrawError> {
     let sigmas = sigmas_around_level_switches()
-        .map(|(_below, above)| above)
+        .map(|(_, above)| above)
         .chain([6.0, 24.0, 48.0, 56.0, 84.0]);
     for sigma in sigmas {
         let error = difference_from_the_separable_gaussian_on_a_square(sigma)?;

@@ -172,12 +172,64 @@ fn transfer_constants() -> Result<[WgslConstant; 12], DrawShaderError> {
     ])
 }
 
-pub(crate) fn wgsl_prelude(target: ShaderTarget) -> Result<String, DrawShaderError> {
-    let ordered_dither = ordered_dither_offsets();
+fn bilinear_quad_constants(
+    lo_name: &'static str,
+    hi_name: &'static str,
+    quad_weight_name: &'static str,
+    taps: [(f64, f64); 2],
+) -> Result<[WgslConstant; 3], DrawShaderError> {
+    let [(lo_offset, lo_weight), (hi_offset, hi_weight)] = taps;
+    Ok([
+        float(lo_name, lo_offset)?,
+        float(hi_name, hi_offset)?,
+        float(quad_weight_name, lo_weight * hi_weight)?,
+    ])
+}
+
+fn blur_constants() -> Result<[WgslConstant; 12], DrawShaderError> {
     let downsample_taps =
         BlurPyramidPlan::downsample_taps().map(|(offset, weight)| [f64::from(offset), weight]);
     let quarter_taps =
         BlurPyramidPlan::downsample4_taps().map(|(offset, weight)| [f64::from(offset), weight]);
+    let [half_lo, half_hi, half_quad_weight] = bilinear_quad_constants(
+        "DOWNSAMPLE_BILINEAR_LO",
+        "DOWNSAMPLE_BILINEAR_HI",
+        "DOWNSAMPLE_BILINEAR_QUAD_WEIGHT",
+        BlurPyramidPlan::downsample_bilinear_taps(),
+    )?;
+    let [quarter_lo, quarter_hi, quarter_quad_weight] = bilinear_quad_constants(
+        "DOWNSAMPLE4_BILINEAR_LO",
+        "DOWNSAMPLE4_BILINEAR_HI",
+        "DOWNSAMPLE4_BILINEAR_QUAD_WEIGHT",
+        BlurPyramidPlan::downsample4_bilinear_taps(),
+    )?;
+    Ok([
+        float(
+            "UPSAMPLE_NEAR_WEIGHT",
+            BlurPyramidPlan::upsample_near_weight(),
+        )?,
+        WgslConstant {
+            name: "UPSAMPLE4_WEIGHTS_AFTER".to_owned(),
+            value: ConstantValue::Vector(narrowed(
+                "UPSAMPLE4_WEIGHTS_AFTER",
+                &BlurPyramidPlan::upsample4_weights_after(),
+            )?),
+        },
+        counted("DOWNSAMPLE_TAP_COUNT", downsample_taps.len())?,
+        counted("DOWNSAMPLE4_TAP_COUNT", quarter_taps.len())?,
+        half_lo,
+        half_hi,
+        half_quad_weight,
+        quarter_lo,
+        quarter_hi,
+        quarter_quad_weight,
+        rows("DOWNSAMPLE_TAPS", &downsample_taps)?,
+        rows("DOWNSAMPLE4_TAPS", &quarter_taps)?,
+    ])
+}
+
+pub(crate) fn wgsl_prelude(target: ShaderTarget) -> Result<String, DrawShaderError> {
+    let ordered_dither = ordered_dither_offsets();
     let rec2020_from_srgb = ColorPrimaries::Srgb.to_primaries(ColorPrimaries::Rec2020);
     let srgb_from_rec2020 = ColorPrimaries::Rec2020.to_primaries(ColorPrimaries::Srgb);
     let linear_rec2020_from_oklab_lms = rec2020_from_srgb
@@ -214,6 +266,7 @@ pub(crate) fn wgsl_prelude(target: ShaderTarget) -> Result<String, DrawShaderErr
         .chain(codes::<FieldNodeKind>())
         .chain(field_constants()?)
         .chain(transfer_constants()?)
+        .chain(blur_constants()?)
         .chain([
             counted("INSTANCE_WORDS", words_of::<InstanceRecord>())?,
             instance_field("INSTANCE_QUAD", offset_of!(InstanceRecord, quad))?,
@@ -237,23 +290,8 @@ pub(crate) fn wgsl_prelude(target: ShaderTarget) -> Result<String, DrawShaderErr
             float("SMOOTH_MIN_QUADRATIC_FACTOR", SMOOTH_MIN_QUADRATIC_FACTOR)?,
             float("ACHROMATIC_CHROMA", ACHROMATIC_CHROMA)?,
             float("UNPREMULTIPLIED_ALPHA_FLOOR", UNPREMULTIPLIED_ALPHA_FLOOR)?,
-            float(
-                "UPSAMPLE_NEAR_WEIGHT",
-                BlurPyramidPlan::upsample_near_weight(),
-            )?,
-            WgslConstant {
-                name: "UPSAMPLE4_WEIGHTS_AFTER".to_owned(),
-                value: ConstantValue::Vector(narrowed(
-                    "UPSAMPLE4_WEIGHTS_AFTER",
-                    &BlurPyramidPlan::upsample4_weights_after(),
-                )?),
-            },
-            counted("DOWNSAMPLE_TAP_COUNT", downsample_taps.len())?,
-            counted("DOWNSAMPLE4_TAP_COUNT", quarter_taps.len())?,
             counted("TEXEL_TABLE_WORDS_PER_TEXEL", TEXEL_TABLE_WORDS_PER_TEXEL)?,
             float("CLIP_Y_OF_ROW_ZERO", target.clip_y.of_row_zero())?,
-            rows("DOWNSAMPLE_TAPS", &downsample_taps)?,
-            rows("DOWNSAMPLE4_TAPS", &quarter_taps)?,
             rows("REC2020_FROM_SRGB", &rec2020_from_srgb.rows())?,
             rows("SRGB_FROM_REC2020", &srgb_from_rec2020.rows())?,
             rows("OKLAB_LMS_ROOTS_FROM_OKLAB", &OKLAB_LMS_ROOTS_FROM_OKLAB)?,

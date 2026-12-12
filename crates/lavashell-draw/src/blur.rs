@@ -43,19 +43,22 @@ fn upsample_variance() -> f64 {
         + (1.0 - UPSAMPLE_NEAR_WEIGHT) * UPSAMPLE_FAR_DISTANCE.powi(2)
 }
 
+fn upsample4_phase_variance(phase: u8, weight_after: f64) -> f64 {
+    let fine_center = f64::from(phase) + 0.5;
+    let first = if phase < 2 { -1.0 } else { 0.0 };
+    let first_distance = (first + 0.5) * 4.0 - fine_center;
+    let second_distance = (first + 1.5) * 4.0 - fine_center;
+    (1.0 - weight_after) * first_distance.powi(2) + weight_after * second_distance.powi(2)
+}
+
+fn upsample4_phase_variances() -> [f64; 4] {
+    [0, 1, 2, 3].map(|phase: u8| {
+        upsample4_phase_variance(phase, UPSAMPLE4_WEIGHTS_AFTER[usize::from(phase)])
+    })
+}
+
 fn upsample4_variance() -> f64 {
-    let phase_variance = |phase: u8, weight_after: f64| {
-        let fine_center = f64::from(phase) + 0.5;
-        let first = if phase < 2 { -1.0 } else { 0.0 };
-        let first_distance = (first + 0.5) * 4.0 - fine_center;
-        let second_distance = (first + 1.5) * 4.0 - fine_center;
-        (1.0 - weight_after) * first_distance.powi(2) + weight_after * second_distance.powi(2)
-    };
-    (0..4_u8)
-        .zip(UPSAMPLE4_WEIGHTS_AFTER)
-        .map(|(phase, weight_after)| phase_variance(phase, weight_after))
-        .sum::<f64>()
-        / 4.0
+    upsample4_phase_variances().iter().sum::<f64>() / 4.0
 }
 
 fn variance_added_by_level(level: u32) -> f64 {
@@ -66,10 +69,99 @@ fn variance_added_by_4x_level(level: u32) -> f64 {
     (downsample4_variance() + upsample4_variance()) * libm::pow(4.0, f64::from(level))
 }
 
-fn minimum_variance_for_4x_level(level: u32) -> f64 {
-    let coarse_pixel = libm::pow(2.0, f64::from(level + 2));
-    let minimum_sigma = KERNEL_REACH_SIGMAS * coarse_pixel;
-    minimum_sigma * minimum_sigma
+fn paired_bilinear_taps(taps: [(i8, f64); 4]) -> [(f64, f64); 2] {
+    let pair = |(first_offset, first_weight): (i8, f64),
+                (second_offset, second_weight): (i8, f64)| {
+        let weight = first_weight + second_weight;
+        let offset = (f64::from(first_offset) * first_weight
+            + f64::from(second_offset) * second_weight)
+            / weight
+            + 0.5;
+        (offset, weight)
+    };
+    [pair(taps[0], taps[1]), pair(taps[2], taps[3])]
+}
+
+fn box4_step_phase_variance(edge_phase: i32) -> f64 {
+    let min_offset = DOWNSAMPLE4_TAPS
+        .iter()
+        .map(|&(offset, _)| i32::from(offset))
+        .fold(i32::MAX, i32::min);
+    let max_offset = DOWNSAMPLE4_TAPS
+        .iter()
+        .map(|&(offset, _)| i32::from(offset))
+        .fold(i32::MIN, i32::max);
+    let min_block = (edge_phase - max_offset).div_euclid(4) - 2;
+    let max_block = (edge_phase - min_offset).div_euclid(4) + 2;
+    let coarse = |c: i32| -> f64 {
+        (DOWNSAMPLE4_TAPS.iter())
+            .filter(|&&(offset, _)| 4 * c + i32::from(offset) >= edge_phase)
+            .map(|&(_, weight)| weight)
+            .sum()
+    };
+    let upsampled = |block: i32, phase: u8| -> f64 {
+        let first = if phase < 2 { block - 1 } else { block };
+        let weight_after = UPSAMPLE4_WEIGHTS_AFTER[usize::from(phase)];
+        (1.0 - weight_after) * coarse(first) + weight_after * coarse(first + 1)
+    };
+    let mut previous = 0.0;
+    let mut first_moment = 0.0;
+    let mut second_moment = 0.0;
+    for block in min_block..=max_block {
+        for phase in 0..4_u8 {
+            let value = upsampled(block, phase);
+            let weight = value - previous;
+            previous = value;
+            let position = f64::from(4 * block + i32::from(phase));
+            first_moment += weight * position;
+            second_moment += weight * position * position;
+        }
+    }
+    second_moment - first_moment * first_moment
+}
+
+fn max_deviation_from_mean(values: [f64; 4]) -> f64 {
+    let mean = values.iter().sum::<f64>() / 4.0;
+    values
+        .into_iter()
+        .map(|value| (value - mean).abs())
+        .fold(0.0, f64::max)
+}
+
+fn box4_phase_variance_swing() -> f64 {
+    let step_swing = max_deviation_from_mean([0, 1, 2, 3].map(box4_step_phase_variance));
+    let upsample_swing = max_deviation_from_mean(upsample4_phase_variances());
+    step_swing + upsample_swing
+}
+
+fn gaussian_corner_variance_sensitivity() -> f64 {
+    let normal_density = |u: f64| libm::exp(-0.5 * u * u) / libm::sqrt(2.0 * std::f64::consts::PI);
+    let normal_cdf = |u: f64| f64::midpoint(1.0, libm::erf(u * std::f64::consts::FRAC_1_SQRT_2));
+    let mut low = 1.0;
+    let mut high = 2.0;
+    loop {
+        let middle = f64::midpoint(low, high);
+        if middle <= low || middle >= high {
+            return normal_cdf(middle) * middle * normal_density(middle);
+        }
+        if normal_density(middle) * middle + normal_cdf(middle) * (1.0 - middle * middle) > 0.0 {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+}
+
+fn minimum_variance_for_4x_level(level: u32, pyramid_variance: f64) -> f64 {
+    let scale = libm::pow(4.0, f64::from(level));
+    let phase_ripple_floor = box4_phase_variance_swing()
+        * scale
+        * gaussian_corner_variance_sensitivity()
+        * f64::from(u8::MAX);
+    let cascade_floor = pyramid_variance
+        + variance_added_by_4x_level(level)
+        + variance_added_by_4x_level(level + 2);
+    phase_ripple_floor.max(cascade_floor)
 }
 
 fn halvings_to_one_pixel(extent: PixelExtent) -> u32 {
@@ -105,7 +197,7 @@ impl BlurPyramidPlan {
         let mut downsample_levels = 0;
         let mut pyramid_variance = 0.0;
         while downsample_levels + 2 <= max_halvings
-            && minimum_variance_for_4x_level(downsample_levels) <= variance
+            && minimum_variance_for_4x_level(downsample_levels, pyramid_variance) <= variance
         {
             pyramid_variance += variance_added_by_4x_level(downsample_levels);
             four_x_levels += 1;
@@ -150,6 +242,16 @@ impl BlurPyramidPlan {
     #[must_use]
     pub const fn downsample4_taps() -> [(i8, f64); 4] {
         DOWNSAMPLE4_TAPS
+    }
+
+    #[must_use]
+    pub fn downsample_bilinear_taps() -> [(f64, f64); 2] {
+        paired_bilinear_taps(DOWNSAMPLE_TAPS)
+    }
+
+    #[must_use]
+    pub fn downsample4_bilinear_taps() -> [(f64, f64); 2] {
+        paired_bilinear_taps(DOWNSAMPLE4_TAPS)
     }
 
     #[must_use]
