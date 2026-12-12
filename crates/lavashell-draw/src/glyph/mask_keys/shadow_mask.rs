@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{AtlasMaskKey, canonical_bits};
+use super::super::coverage_byte;
+use super::{AtlasMaskKey, MaskPrecision, canonical_bits};
 use crate::DrawError;
 use crate::color::nearest_f16_bits;
 use crate::geometry::{PixelExtent, pixel_at_or_above, pixel_at_or_below};
@@ -19,6 +20,7 @@ enum ShadowGridAlignment {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ShadowMaskKey {
+    precision: MaskPrecision,
     size_bits: [u64; 2],
     radii_bits: [u64; 8],
     sigma_bits: u64,
@@ -126,7 +128,7 @@ impl ShadowGrid {
 
 impl ShadowMaskPlan {
     #[must_use]
-    pub fn of(params: &ShadowParameters, max_side: u32) -> Option<Self> {
+    pub fn of(params: &ShadowParameters, max_side: u32, precision: MaskPrecision) -> Option<Self> {
         let [scale_x, shear_y, shear_x, scale_y, translate_x, translate_y] =
             params.local_from_device().matrix();
         if shear_y != 0.0 || shear_x != 0.0 || scale_x <= 0.0 || scale_y <= 0.0 {
@@ -171,6 +173,7 @@ impl ShadowMaskPlan {
         ]
         .map(canonical_bits);
         let key = ShadowMaskKey {
+            precision,
             size_bits: [canonical_bits(rect.width()), canonical_bits(rect.height())],
             radii_bits,
             sigma_bits: canonical_bits(params.sigma().get()),
@@ -203,6 +206,22 @@ impl ShadowMaskPlan {
     }
 
     pub fn rasterize(&self, params: &ShadowParameters) -> Result<GlyphMask, DrawError> {
+        let pixels = match self.key.precision {
+            MaskPrecision::Unorm8 => {
+                GlyphMaskPixels::R8(self.rasterize_texels(params, coverage_byte)?)
+            }
+            MaskPrecision::Float16 => GlyphMaskPixels::R16F(
+                self.rasterize_texels(params, |value| Ok(nearest_f16_bits(value)))?,
+            ),
+        };
+        GlyphMask::new(0, 0, self.extent, pixels)
+    }
+
+    fn rasterize_texels<T: Copy + Default>(
+        &self,
+        params: &ShadowParameters,
+        encode: impl Fn(f64) -> Result<T, DrawError>,
+    ) -> Result<Vec<T>, DrawError> {
         let [width, height] = [self.extent.width(), self.extent.height()];
         let width_index = as_index(width)?;
         let height_index = as_index(height)?;
@@ -235,7 +254,7 @@ impl ShadowMaskPlan {
         } else {
             width
         };
-        let mut texels = vec![0_u16; self.extent.pixel_count()];
+        let mut texels = vec![T::default(); self.extent.pixel_count()];
         for row_at in 0..eval_rows {
             let local_y = local_origin_y + f64::from(row_at) * local_step_y;
             let Some(row) = params.row(local_y, half_width) else {
@@ -247,11 +266,11 @@ impl ShadowMaskPlan {
                 .ok_or(DrawError::GeometryOverflow)?;
             for column_at in 0..eval_cols {
                 let local_x = local_origin_x + f64::from(column_at) * local_step_x;
-                let bits = nearest_f16_bits(row.density(local_x));
+                let encoded = encode(row.density(local_x))?;
                 let column_index = as_index(column_at)?;
-                texels[row_start + column_index] = bits;
+                texels[row_start + column_index] = encoded;
                 if symmetric_horizontally {
-                    texels[row_start + (width_index - 1 - column_index)] = bits;
+                    texels[row_start + (width_index - 1 - column_index)] = encoded;
                 }
             }
             if symmetric_vertically {
@@ -264,7 +283,7 @@ impl ShadowMaskPlan {
                 }
             }
         }
-        GlyphMask::new(0, 0, self.extent, GlyphMaskPixels::R16F(texels))
+        Ok(texels)
     }
 }
 

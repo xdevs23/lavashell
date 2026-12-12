@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::WorkingSpace;
 use crate::error::GpuDrawError;
-use crate::packing::test_support::{NoExternalImages, SurfacePacker, pack_specialized};
+use crate::packing::test_support::{
+    NoExternalImages, SurfacePacker, pack_specialized, pack_specialized_in_space,
+};
 use crate::steps::{GeometryRun, Shading, Step};
 use lavashell_draw::{
     AffineTransform, AtlasFormat, CornerRadii, DrawError, FillRule, FramePlanner, FrameSession,
@@ -385,5 +388,55 @@ fn enclosed_rounded_local_and_placement_clips_allow_cached_path_masks() -> Resul
         .map(|run| run.instances.len())
         .sum();
     assert_eq!(drawn_instances, 1);
+    Ok(())
+}
+
+#[test]
+fn linear_srgb_packs_cached_path_masks_as_r8_and_separates_keys_from_linear_rec2020()
+-> Result<(), GpuDrawError> {
+    let icon = icon_diamond(24.0)?;
+    let paint = Paint::solid(WorkingColor::from_srgb_u8(240, 240, 240, 255));
+    let packed = pack_specialized_in_space(128, WorkingSpace::LinearSrgb, |leaf| {
+        leaf.transformed(AffineTransform::translation(10.0, 12.0)?, |at| {
+            at.fill_path(Arc::clone(&icon), FillRule::NonZero, paint.clone());
+        });
+        leaf.transformed(AffineTransform::translation(64.0, 32.0)?, |at| {
+            at.fill_path(Arc::clone(&icon), FillRule::NonZero, paint.clone());
+        });
+        Ok(())
+    })?;
+    assert_eq!(packed.groups(), [MenuGroup::Rects.group()]);
+    assert_eq!(packed.mask_upload_formats, [AtlasFormat::R8]);
+
+    let at = AffineTransform::translation(10.0, 12.0)?;
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(PixelExtent::new(128, 128)?);
+    draft.draw(|leaf| {
+        leaf.transformed(at, |inside| {
+            inside.fill_path(Arc::clone(&icon), FillRule::NonZero, paint);
+        });
+    });
+    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+    let mut surface = SurfacePacker::with_partition(128, Partition::specialized())?;
+    let headroom = OutputColorSpace::SrgbRgba8EncodedOnWrite.headroom();
+    surface.pack_plan_in_space(
+        &plan,
+        &NoExternalImages,
+        headroom,
+        WorkingSpace::LinearSrgb,
+        true,
+    )?;
+    assert_eq!(surface.frame.mask_uploads.len(), 1);
+    assert_eq!(surface.frame.mask_uploads[0].slot.format, AtlasFormat::R8);
+
+    surface.pack_plan_in_space(
+        &plan,
+        &NoExternalImages,
+        headroom,
+        WorkingSpace::LinearRec2020,
+        true,
+    )?;
+    assert_eq!(surface.frame.mask_uploads.len(), 1);
+    assert_eq!(surface.frame.mask_uploads[0].slot.format, AtlasFormat::R16F);
     Ok(())
 }

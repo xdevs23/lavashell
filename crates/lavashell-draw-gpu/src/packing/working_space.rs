@@ -6,9 +6,9 @@ use crate::word_space::narrow_to_f32;
 use lavashell_draw::{
     AtlasMaskKey, AtlasSlot, BackdropBlurPass, BlendMode, Brush, ExecutionPlan, FrameCache,
     GeometryPass, GlyphAtlas, GlyphMask, GlyphMaskKind, GradientSpec, GradientStops,
-    InterpolationSpace, OutputColorSpace, OutputHeadroom, Paint, PassKind, PositiveScalar,
-    PrimitiveOp, PrimitivePaint, PrimitiveShape, RampEncoding, RampMaskKey, TargetStart,
-    UnitInterval, WorkingColor, WorkingTargetId,
+    InterpolationSpace, MaskPrecision, OutputColorSpace, OutputHeadroom, Paint, PassKind,
+    PositiveScalar, PrimitiveOp, PrimitivePaint, PrimitiveShape, RampEncoding, RampMaskKey,
+    TargetStart, UnitInterval, WorkingColor, WorkingTargetId,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -16,6 +16,28 @@ pub enum WorkingSpace {
     #[default]
     LinearRec2020,
     LinearSrgb,
+}
+
+impl WorkingSpace {
+    pub(super) const fn path_mask_precision(self) -> MaskPrecision {
+        match self {
+            Self::LinearSrgb => MaskPrecision::Unorm8,
+            Self::LinearRec2020 => MaskPrecision::Float16,
+        }
+    }
+
+    pub(super) fn shadow_mask_precision(self, paint: &PrimitivePaint) -> MaskPrecision {
+        match (self, paint) {
+            (
+                Self::LinearSrgb,
+                PrimitivePaint::Brushed(Paint {
+                    brush: Brush::Solid(color),
+                    ..
+                }),
+            ) => MaskPrecision::for_srgb_shadow(*color),
+            _ => MaskPrecision::Float16,
+        }
+    }
 }
 
 pub(super) fn is_opaque_overwrite(op: &PrimitiveOp, stops: &GradientStops) -> bool {

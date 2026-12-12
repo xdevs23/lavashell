@@ -344,7 +344,7 @@ fn switching_a_node_between_split_and_whole_leaf_packets_misses_both_ways() -> R
 fn painting_the_same_icon_across_positions_reuses_cached_path_data_and_mask_key()
 -> Result<(), TestError> {
     use lavashell_core::view::frame_into;
-    use lavashell_draw::{PathMaskSpec, PrimitiveShape};
+    use lavashell_draw::{MaskPrecision, PathMaskSpec, PrimitiveShape};
     use lavashell_test_fixtures::{NoText, WithoutFailures};
 
     static PLAY_ICON: Icon = Icon {
@@ -382,7 +382,7 @@ fn painting_the_same_icon_across_positions_reuses_cached_path_data_and_mask_key(
     screen.paint_snapshot(&builder.snapshot(), Some(rect(0.0, 0.0, 40.0, 30.0)))?;
     let first_mask = (screen.plan.ops().iter())
         .find_map(|op| match op.shape() {
-            PrimitiveShape::Path(path) => PathMaskSpec::of(path, 256),
+            PrimitiveShape::Path(path) => PathMaskSpec::of(path, 256, MaskPrecision::Float16),
             _ => None,
         })
         .ok_or(TestError::Missing("first icon path mask"))?;
@@ -392,7 +392,7 @@ fn painting_the_same_icon_across_positions_reuses_cached_path_data_and_mask_key(
     screen.paint_snapshot(&builder.snapshot(), Some(rect(0.0, 0.0, 40.0, 30.0)))?;
     let second_mask = (screen.plan.ops().iter())
         .find_map(|op| match op.shape() {
-            PrimitiveShape::Path(path) => PathMaskSpec::of(path, 256),
+            PrimitiveShape::Path(path) => PathMaskSpec::of(path, 256, MaskPrecision::Float16),
             _ => None,
         })
         .ok_or(TestError::Missing("second icon path mask"))?;

@@ -3,7 +3,7 @@ use crate::DrawError;
 use crate::color::TransferFunction;
 use crate::geometry::{AffineTransform, PixelExtent, PixelRect, VectorPoint, pixel_at_or_below};
 use crate::path::{FillRule, PathData};
-use crate::scalar::{NonNegativeScalar, PositiveScalar};
+use crate::scalar::{NonNegativeScalar, PositiveScalar, whole_number_at_or_below};
 use lavashell_enum_values::enum_with_values;
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use std::fmt;
@@ -22,7 +22,8 @@ pub use atlas::{
 };
 pub use drawing::GlyphDrawing;
 pub use mask_keys::{
-    AtlasMaskKey, PathMaskKey, PathMaskMode, PathMaskSpec, ShadowMaskKey, ShadowMaskPlan,
+    AtlasMaskKey, MaskPrecision, PathMaskKey, PathMaskMode, PathMaskSpec, ShadowMaskKey,
+    ShadowMaskPlan,
 };
 pub use ramp_mask::{RAMP_SAMPLES, RampEncoding, RampMaskKey, RampMaskSpec};
 
@@ -32,6 +33,12 @@ pub struct GlyphFaceId(u64);
 static NEXT_FACE: AtomicU64 = AtomicU64::new(0);
 const COVERAGE_LEVELS: f64 = 255.0;
 const PLACEMENT_SHIFT_PX: f64 = 0.5;
+
+fn coverage_byte(coverage: f64) -> Result<u8, DrawError> {
+    whole_number_at_or_below(coverage * COVERAGE_LEVELS + 0.5, u32::from(u8::MAX))
+        .and_then(|byte| u8::try_from(byte).ok())
+        .ok_or(DrawError::OutsideUnitInterval(coverage))
+}
 
 impl GlyphFaceId {
     #[must_use]

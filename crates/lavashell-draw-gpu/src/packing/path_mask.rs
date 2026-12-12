@@ -87,7 +87,8 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             return Ok(None);
         }
         let max_side = self.atlas.largest_page_side().min(PATH_MASK_MAX_SIDE);
-        let Some(spec) = PathMaskSpec::of(path, max_side) else {
+        let Some(spec) = PathMaskSpec::of(path, max_side, self.working_space.path_mask_precision())
+        else {
             return Ok(None);
         };
         let slot = match self.place_optional_mask(spec.key(), || spec.rasterize())? {

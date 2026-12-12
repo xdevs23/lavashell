@@ -11,6 +11,7 @@ use lavashell_enum_values::enum_with_values;
 use std::f64::consts::{PI, SQRT_2, TAU};
 
 pub const SHADOW_REACH_SIGMAS: f64 = 4.5;
+pub(crate) const SHADOW_TAIL_SRGB_STEPS: f64 = 0.25;
 
 // https://dlmf.nist.gov/3.5#v
 const GAUSS_LEGENDRE_8: [(f64, f64); 8] = [
@@ -356,7 +357,7 @@ fn shadow_reach_sigmas(color: WorkingColor) -> f64 {
     }
     let max_channel = red.max(green).max(blue);
     let max_slope = (SRGB_LINEAR_SLOPE * max_channel).max(alpha);
-    let quarter_lsb = 0.25 / f64::from(u8::MAX);
+    let quarter_lsb = SHADOW_TAIL_SRGB_STEPS / f64::from(u8::MAX);
     let density_threshold = quarter_lsb / max_slope;
     if density_threshold >= 0.5 {
         return 0.0;

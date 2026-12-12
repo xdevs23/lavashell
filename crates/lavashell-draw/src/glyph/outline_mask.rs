@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{COVERAGE_LEVELS, GlyphMask, GlyphMaskKind, GlyphMaskPixels};
+use super::{GlyphMask, GlyphMaskKind, GlyphMaskPixels, coverage_byte};
 use crate::DrawError;
 use crate::coverage::{CoverageRow, PixelCoverage, inside_spans};
 use crate::geometry::{AffineTransform, PixelExtent, pixel_at_or_above, pixel_at_or_below};
 use crate::path::{FillRule, FlatSegment, PathData, flatten_path};
-use crate::scalar::whole_number_at_or_below;
 use crate::shape::PathShape;
 use std::sync::Arc;
 
@@ -44,7 +43,9 @@ impl GlyphMask {
         let pixels = match kind {
             GlyphMaskKind::Aliased => GlyphMaskPixels::R8(centres_inside(extent, &local, rule)),
             GlyphMaskKind::Grayscale => {
-                GlyphMaskPixels::R8(sample(extent, &coverage, |row, x| byte_of(row.at(x)))?)
+                GlyphMaskPixels::R8(sample(extent, &coverage, |row, x| {
+                    coverage_byte(row.at(x))
+                })?)
             }
             GlyphMaskKind::SubpixelRgb => {
                 GlyphMaskPixels::Rgba8(subpixels(extent, &coverage, columns, |thirds| thirds)?)
@@ -95,16 +96,10 @@ fn subpixels(
 ) -> Result<Vec<[u8; 4]>, DrawError> {
     sample(extent, coverage, |row, x| {
         let thirds = [0, 1, 2].map(|third| row.at(columns * x + third));
-        let [red, green, blue] = order(thirds).map(byte_of);
-        let whole = byte_of(thirds.iter().sum::<f64>() / f64::from(columns));
+        let [red, green, blue] = order(thirds).map(coverage_byte);
+        let whole = coverage_byte(thirds.iter().sum::<f64>() / f64::from(columns));
         Ok([red?, green?, blue?, whole?])
     })
-}
-
-fn byte_of(coverage: f64) -> Result<u8, DrawError> {
-    whole_number_at_or_below(coverage * COVERAGE_LEVELS + 0.5, u32::from(u8::MAX))
-        .and_then(|byte| u8::try_from(byte).ok())
-        .ok_or(DrawError::OutsideUnitInterval(coverage))
 }
 
 fn pixel_count(start: i32, end: i32) -> Result<u32, DrawError> {

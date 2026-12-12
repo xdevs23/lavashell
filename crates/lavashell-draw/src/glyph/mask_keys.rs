@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::ramp_mask::RampMaskKey;
-use super::{GlyphMask, GlyphMaskKey, GlyphMaskPixels};
+use super::{GlyphMask, GlyphMaskKey, GlyphMaskPixels, coverage_byte};
 use crate::DrawError;
-use crate::color::nearest_f16_bits;
+use crate::color::{SRGB_LINEAR_SLOPE, WorkingColor, nearest_f16_bits};
 use crate::coverage::PixelCoverage;
 use crate::geometry::{
     AffineTransform, PixelExtent, PixelRect, pixel_at_or_above, pixel_at_or_below,
 };
 use crate::path::{FillRule, FlatSegment};
 pub(super) use crate::scalar::canonical_bits;
+use crate::shadow::SHADOW_TAIL_SRGB_STEPS;
 use crate::shape::{
     CanonicalGeometry, CanonicalPath, PathShape, hash_shifted_segments, shifted_coordinate_bits,
 };
+use lavashell_enum_values::enum_with_values;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
@@ -27,8 +29,34 @@ pub enum AtlasMaskKey {
     Ramp(RampMaskKey),
 }
 
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum MaskPrecision {
+        Unorm8,
+        Float16,
+    }
+
+    pub const ALL;
+}
+
+impl MaskPrecision {
+    #[must_use]
+    pub fn for_srgb_shadow(color: WorkingColor) -> Self {
+        let Some(channels) = color.to_srgb_premultiplied() else {
+            return Self::Float16;
+        };
+        let brightest = channels[0].max(channels[1]).max(channels[2]);
+        if SRGB_LINEAR_SLOPE * brightest * 0.5 <= SHADOW_TAIL_SRGB_STEPS {
+            Self::Unorm8
+        } else {
+            Self::Float16
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PathMaskKey {
+    precision: MaskPrecision,
     rule: FillRule,
     segments: Arc<[FlatSegment]>,
     origin: [i32; 2],
@@ -38,6 +66,7 @@ pub struct PathMaskKey {
 
 impl PathMaskKey {
     fn from_segments_hash(
+        precision: MaskPrecision,
         rule: FillRule,
         segments: Arc<[FlatSegment]>,
         origin: [i32; 2],
@@ -45,10 +74,12 @@ impl PathMaskKey {
         segments_hash: u64,
     ) -> Self {
         let mut hasher = DefaultHasher::new();
+        precision.hash(&mut hasher);
         rule.hash(&mut hasher);
         extent.hash(&mut hasher);
         hasher.write_u64(segments_hash);
         Self {
+            precision,
             rule,
             segments,
             origin,
@@ -64,7 +95,8 @@ impl PathMaskKey {
 
 impl PartialEq for PathMaskKey {
     fn eq(&self, other: &Self) -> bool {
-        self.rule == other.rule
+        self.precision == other.precision
+            && self.rule == other.rule
             && self.extent == other.extent
             && self.content_hash == other.content_hash
             && ((Arc::ptr_eq(&self.segments, &other.segments) && self.origin == other.origin)
@@ -118,10 +150,11 @@ fn canonical_affine_mapping(canonical: &CanonicalPath) -> Option<([i32; 2], Affi
 
 impl PathMaskSpec {
     #[must_use]
-    pub fn of(path: &PathShape, max_side: u32) -> Option<Self> {
+    pub fn of(path: &PathShape, max_side: u32, precision: MaskPrecision) -> Option<Self> {
         if let Some(canonical) = path.canonical_path() {
             if let Some(offset) = integer_translation(canonical.to_device()) {
                 return Self::of_direct(
+                    precision,
                     path.rule(),
                     Arc::clone(canonical.shared_segments()),
                     canonical.bounds(),
@@ -130,9 +163,10 @@ impl PathMaskSpec {
                     max_side,
                 );
             }
-            return Self::of_canonical(canonical, path.rule(), max_side);
+            return Self::of_canonical(canonical, precision, path.rule(), max_side);
         }
         Self::of_direct(
+            precision,
             path.rule(),
             Arc::clone(path.shared_segments()),
             path.bounds(),
@@ -152,6 +186,7 @@ impl PathMaskSpec {
     }
 
     fn of_direct(
+        precision: MaskPrecision,
         rule: FillRule,
         segments: Arc<[FlatSegment]>,
         bounds: PixelRect,
@@ -175,6 +210,7 @@ impl PathMaskSpec {
             None => hash_shifted_segments(&segments, [left, top]),
         };
         let key = PathMaskKey::from_segments_hash(
+            precision,
             rule,
             segments,
             [left, top],
@@ -189,7 +225,12 @@ impl PathMaskSpec {
         })
     }
 
-    fn of_canonical(canonical: &CanonicalPath, rule: FillRule, max_side: u32) -> Option<Self> {
+    fn of_canonical(
+        canonical: &CanonicalPath,
+        precision: MaskPrecision,
+        rule: FillRule,
+        max_side: u32,
+    ) -> Option<Self> {
         let bounds = canonical.bounds();
         let left = pixel_at_or_below(bounds.min_x()).ok()?;
         let top = pixel_at_or_below(bounds.min_y()).ok()?;
@@ -209,6 +250,7 @@ impl PathMaskSpec {
         let (origin, inverse_to_device) = canonical_affine_mapping(canonical)?;
         let segments_hash = canonical.geometry().padded_mask_hash()?;
         let key = PathMaskKey::from_segments_hash(
+            precision,
             rule,
             Arc::clone(canonical.shared_segments()),
             origin,
@@ -251,15 +293,33 @@ impl PathMaskSpec {
             return Ok(None);
         };
         let coverage = PixelCoverage::of_path(&local);
-        let mut texels = Vec::with_capacity(self.extent.pixel_count());
-        for row_at in 0..self.extent.height() {
-            let row = coverage.row(row_at);
-            for column_at in 0..self.extent.width() {
-                texels.push(nearest_f16_bits(row.at(column_at)));
+        let pixels = match self.key.precision {
+            MaskPrecision::Unorm8 => {
+                GlyphMaskPixels::R8(sample_coverage(self.extent, &coverage, coverage_byte)?)
             }
-        }
-        GlyphMask::new(0, 0, self.extent, GlyphMaskPixels::R16F(texels)).map(Some)
+            MaskPrecision::Float16 => {
+                GlyphMaskPixels::R16F(sample_coverage(self.extent, &coverage, |value| {
+                    Ok(nearest_f16_bits(value))
+                })?)
+            }
+        };
+        GlyphMask::new(0, 0, self.extent, pixels).map(Some)
     }
+}
+
+fn sample_coverage<T>(
+    extent: PixelExtent,
+    coverage: &PixelCoverage,
+    mut encode: impl FnMut(f64) -> Result<T, DrawError>,
+) -> Result<Vec<T>, DrawError> {
+    let mut texels = Vec::with_capacity(extent.pixel_count());
+    for row_at in 0..extent.height() {
+        let row = coverage.row(row_at);
+        for column_at in 0..extent.width() {
+            texels.push(encode(row.at(column_at))?);
+        }
+    }
+    Ok(texels)
 }
 
 #[cfg(test)]

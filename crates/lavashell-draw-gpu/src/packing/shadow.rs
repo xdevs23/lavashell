@@ -389,7 +389,8 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             return Ok(None);
         }
         let max_side = self.atlas.largest_page_side().min(SHADOW_MASK_MAX_SIDE);
-        let Some(plan) = ShadowMaskPlan::of(params, max_side) else {
+        let precision = self.working_space.shadow_mask_precision(op.paint());
+        let Some(plan) = ShadowMaskPlan::of(params, max_side, precision) else {
             return Ok(None);
         };
         let OptionalMaskPlacement::Placed(slot) =

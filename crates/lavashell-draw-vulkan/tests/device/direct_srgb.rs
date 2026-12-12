@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod oklch_gradients;
+mod r8_masks;
 
 use super::device_target::{HeldTarget, TARGET_USAGE, TargetOutput, pixels_of, target_request};
 use super::glyphs::Line;

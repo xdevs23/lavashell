@@ -106,6 +106,23 @@ impl SurfacePacker {
         output_headroom: OutputHeadroom,
         commit: bool,
     ) -> Result<(), GpuDrawError> {
+        self.pack_plan_in_space(
+            plan,
+            external,
+            output_headroom,
+            crate::WorkingSpace::LinearRec2020,
+            commit,
+        )
+    }
+
+    pub(super) fn pack_plan_in_space(
+        &mut self,
+        plan: &ExecutionPlan,
+        external: &dyn BoundExternalImages<Sampling = StandInSampling>,
+        output_headroom: OutputHeadroom,
+        working_space: crate::WorkingSpace,
+        commit: bool,
+    ) -> Result<(), GpuDrawError> {
         let progress = FramesInFlight::new(self.packed_frames, self.packed_frames)?;
         self.atlas_host.frames = progress;
         self.atlas.start_frame(&self.atlas_host);
@@ -131,7 +148,7 @@ impl SurfacePacker {
                 path_tiles: &mut self.path_tiles,
             },
             progress,
-            crate::WorkingSpace::LinearRec2020,
+            working_space,
         )?;
         if commit {
             self.atlas.commit_frame();
@@ -196,6 +213,14 @@ pub(super) fn pack_specialized(
     side: u32,
     record: impl FnOnce(&mut LeafDraft) -> Result<(), DrawError>,
 ) -> Result<PackedSpecialized, GpuDrawError> {
+    pack_specialized_in_space(side, crate::WorkingSpace::LinearRec2020, record)
+}
+
+pub(super) fn pack_specialized_in_space(
+    side: u32,
+    working_space: crate::WorkingSpace,
+    record: impl FnOnce(&mut LeafDraft) -> Result<(), DrawError>,
+) -> Result<PackedSpecialized, GpuDrawError> {
     let extent = PixelExtent::new(side, side)?;
     let mut session = FrameSession::default();
     let mut draft = session.begin(extent);
@@ -204,10 +229,11 @@ pub(super) fn pack_specialized(
     drawn?;
     let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
     let mut packer = SurfacePacker::with_partition(side, Partition::specialized())?;
-    packer.pack_plan(
+    packer.pack_plan_in_space(
         &plan,
         &NoExternalImages,
         OutputColorSpace::SrgbRgba8.headroom(),
+        working_space,
         true,
     )?;
     let mut space_bytes = vec![0_u8; packer.frame.space_bytes()];

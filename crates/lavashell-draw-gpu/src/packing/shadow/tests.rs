@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod precision;
+
 use crate::error::GpuDrawError;
 use crate::packing::geometry::{covered_hole, rect_area};
 use crate::packing::test_support::{assert_pairwise_disjoint, pack_specialized, quad_rect};
