@@ -38,6 +38,26 @@ fn mask_texel_coverage_at(sampling: u32, texel_offset: vec2<i32>, pixel: vec2<i3
     return texel;
 }
 
+fn mask_coverage_at(
+    sampling: u32,
+    texel_offset: vec2<i32>,
+    pixel: vec2<i32>,
+    mask_uv: vec2<f32>,
+    mask_bounds: vec4<f32>,
+) -> vec4<f32> {
+    if (sampling == MASK_BILINEAR) {
+        let uv = clamp(mask_uv, mask_bounds.xy, mask_bounds.zw);
+        return vec4<f32>(textureSampleLevel(mask_image, linear_sampler, uv, 0.0).r);
+    }
+    if (sampling == MASK_AFFINE_BILINEAR) {
+        if (any(mask_uv < mask_bounds.xy) || any(mask_uv > mask_bounds.zw)) {
+            return vec4<f32>(0.0);
+        }
+        return vec4<f32>(textureSampleLevel(mask_image, linear_sampler, mask_uv, 0.0).r);
+    }
+    return mask_texel_coverage_at(sampling, texel_offset, pixel);
+}
+
 fn mask_texel_coverage(shape: vec4<u32>, position: vec2<f32>) -> vec4<f32> {
     let pixel = vec2<i32>(floor(position));
     return mask_texel_coverage_at(shape.w, bitcast<vec2<i32>>(shape.yz), pixel);

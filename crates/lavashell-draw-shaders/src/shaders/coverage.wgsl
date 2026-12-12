@@ -8,25 +8,6 @@ fn instance_clips(index: u32) -> vec4<u32> {
     return instance_words(index, INSTANCE_CLIPS);
 }
 
-fn mask_coverage_interpolated(
-    shape: vec4<u32>,
-    position: vec2<f32>,
-    mask_uv: vec2<f32>,
-    mask_bounds: vec4<f32>,
-) -> vec4<f32> {
-    if (shape.w == MASK_BILINEAR) {
-        let uv = clamp(mask_uv, mask_bounds.xy, mask_bounds.zw);
-        return vec4<f32>(textureSampleLevel(mask_image, linear_sampler, uv, 0.0).r);
-    }
-    if (shape.w == MASK_AFFINE_BILINEAR) {
-        if (any(mask_uv < mask_bounds.xy) || any(mask_uv > mask_bounds.zw)) {
-            return vec4<f32>(0.0);
-        }
-        return vec4<f32>(textureSampleLevel(mask_image, linear_sampler, mask_uv, 0.0).r);
-    }
-    return mask_texel_coverage(shape, position);
-}
-
 struct InstanceVertex {
     index: u32,
     position: vec4<f32>,
@@ -40,43 +21,31 @@ struct InstanceVertex {
 };
 
 fn instance_vertex(corner: u32, drawn: u32) -> InstanceVertex {
-    let index = drawn_instance(drawn);
-    let quad = instance_quad(index);
-    let right = corner == 1u || corner == 3u || corner == 4u;
-    let bottom = corner == 2u || corner == 4u || corner == 5u;
-    let placement = placement_of(index);
-    let offset = vec2<f32>(placement.offset.xy);
-    var at = vec2<f32>(select(quad.x, quad.z, right), select(quad.y, quad.w, bottom)) + offset;
-    if (placement.clips.z != 0u) {
-        at = clamp(at, floor(placement.clip_bounds.xy), ceil(placement.clip_bounds.zw));
-    }
-    let paint_x = instance_paint_x(index);
-    let local_at = vec3<f32>(at - offset, 1.0);
-    let clip = at / constants.viewport * 2.0 - vec2<f32>(1.0);
-    let position = vec4<f32>(clip * vec2<f32>(1.0, -CLIP_Y_OF_ROW_ZERO), 0.0, 1.0);
-    let clips = instance_clips(index);
+    let base = quad_vertex(corner, drawn);
+    let offset = vec2<f32>(base.placement.offset.xy);
+    let clips = instance_clips(base.index);
     let has_local_clip = clips.z != 0u;
-    let has_placement_clip = placement.clips.z != 0u;
-    let local_in_device = instance_clip_bounds(index) + vec4<f32>(offset, offset);
+    let has_placement_clip = base.placement.clips.z != 0u;
+    let local_in_device = instance_clip_bounds(base.index) + vec4<f32>(offset, offset);
     let box_clip_bounds = select(
         local_in_device,
         select(
-            placement.clip_bounds,
-            intersect_rects(local_in_device, placement.clip_bounds),
+            base.placement.clip_bounds,
+            intersect_rects(local_in_device, base.placement.clip_bounds),
             has_local_clip,
         ),
         has_placement_clip,
     );
     return InstanceVertex(
-        index,
-        position,
-        local_at,
-        vec4<f32>(offset, paint_x.w, select(0.0, 1.0, has_local_clip || has_placement_clip)),
-        instance_shape(index),
+        base.index,
+        base.position,
+        base.local_at,
+        vec4<f32>(offset, base.paint_x.w, select(0.0, 1.0, has_local_clip || has_placement_clip)),
+        base.shape,
         box_clip_bounds,
         clips,
-        placement.clips,
-        paint_x,
+        base.placement.clips,
+        base.paint_x,
     );
 }
 

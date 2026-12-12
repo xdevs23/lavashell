@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod outside_and_exact_clip;
 
+use super::direct_srgb::{
+    DIRECT_SRGB_OUTPUT, MAX_EIGHT_BIT_DIFF, assert_parity, draw_on_sampled_target,
+};
 use super::images::{brush, patterned_image};
-use super::pack_support::pack_specialized;
+use super::pack_support::pack_specialized_in_space;
 use super::parity::solid;
 use super::programs::{ProgramInput, ProgramsByInput};
 use super::{
@@ -12,11 +15,11 @@ use super::{
 use lavashell_draw::{
     AffineTransform, BlendMode, CornerRadii, CornerRadius, DrawError, FramePlanner, FrameSession,
     GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, HuePath,
-    ImageSampling, InterpolationSpace, NonNegativeScalar, Paint, PixelExtent, PixelRect,
-    PositiveScalar, RetainedLeaf, RoundedRect, RoundedRectShape, RoundedShadow, ShadowInterior,
-    UnitInterval, VectorPoint, WorkingColor,
+    ImageSampling, InterpolationSpace, NonNegativeScalar, OutputColorSpace, Paint, PixelExtent,
+    PixelRect, PositiveScalar, RetainedLeaf, RoundedRect, RoundedRectShape, RoundedShadow,
+    ShadowInterior, UnitInterval, VectorPoint, WorkingColor,
 };
-use lavashell_draw_gpu::{Shading, Step};
+use lavashell_draw_gpu::{Shading, Step, WorkingSpace};
 use lavashell_draw_shaders::{Brushing, MenuGroup};
 use std::sync::Arc;
 
@@ -351,11 +354,12 @@ fn vulkan_nearest_sampled_image_at_two_to_one_scale_matches_reference()
     Ok(())
 }
 
-fn built_groups(
+fn built_groups_in(
     scene: lavashell_draw::FrameSceneRef<'_>,
+    working_space: WorkingSpace,
 ) -> Result<Vec<(Brushing, lavashell_draw_shaders::ShaderGroup)>, VulkanTestFailure> {
     let plan = FramePlanner::default().plan(scene)?;
-    Ok(pack_specialized(&plan)?
+    Ok(pack_specialized_in_space(&plan, working_space)?
         .steps
         .iter()
         .flat_map(Step::runs)
@@ -416,16 +420,32 @@ fn vulkan_zero_edge_radial_circle_uses_full_cover_rects() -> Result<(), VulkanTe
             leaf.fill_rounded_rect(inset_orb, decal_paint);
         });
     });
-    let smooth_groups = built_groups(smooth_scene)?;
+    let srgb_groups = built_groups_in(smooth_scene, WorkingSpace::LinearSrgb)?;
     assert!(
-        !smooth_groups.is_empty()
-            && smooth_groups
+        !srgb_groups.is_empty()
+            && srgb_groups
                 .iter()
                 .all(|&(brushing, group)| brushing == Brushing::Ramp
                     && group == MenuGroup::Rects.group()),
-        "expected Ramp+Rects only, got {smooth_groups:?}"
+        "expected sRGB Ramp+Rects only, got {srgb_groups:?}"
     );
-    parity_with_reference(smooth_scene)?.assert_within_bounds("zero-edge radial circles");
+    let hdr_groups = built_groups_in(smooth_scene, WorkingSpace::LinearRec2020)?;
+    assert!(
+        hdr_groups
+            .iter()
+            .any(|&(.., group)| group == MenuGroup::AxisRounded.group()),
+        "expected flush smooth orb in HDR to keep AxisRounded, got {hdr_groups:?}"
+    );
+    let plan = FramePlanner::default().plan(smooth_scene)?;
+    let srgb_pixels = draw_on_sampled_target(DIRECT_SRGB_OUTPUT, &plan)?.1;
+    assert_parity(
+        &srgb_pixels,
+        smooth_scene,
+        OutputColorSpace::SrgbRgba8EncodedOnWrite,
+        MAX_EIGHT_BIT_DIFF,
+        "direct srgb zero-edge radial circles",
+    )?;
+    parity_with_reference(smooth_scene)?.assert_within_bounds("hdr zero-edge radial circles");
     Ok(())
 }
 
@@ -458,11 +478,11 @@ fn vulkan_sharp_edge_radial_circle_keeps_axis_rounded() -> Result<(), VulkanTest
             leaf.fill_rounded_rect(sharp_orb, sharp_paint);
         });
     });
-    let sharp_groups = built_groups(sharp_scene)?;
+    let sharp_groups = built_groups_in(sharp_scene, WorkingSpace::LinearSrgb)?;
     assert!(
         sharp_groups
             .iter()
-            .any(|&(_, group)| group == MenuGroup::AxisRounded.group()),
+            .any(|&(.., group)| group == MenuGroup::AxisRounded.group()),
         "expected sharp radial circle to keep AxisRounded, got {sharp_groups:?}"
     );
     parity_with_reference(sharp_scene)?.assert_within_bounds("sharp-edge radial circle");

@@ -163,7 +163,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 let glyph_clip = self.clip_within(Some(clip_stack), ClipRegion::rect(quad))?;
                 Ok((
                     record_with_clip(draw.template, glyph_clip),
-                    draw.paint_needs.and(glyph_clip.coverage_needs()),
+                    draw.paint_needs.and(glyph_clip.needs),
                 ))
             }
             None => Ok((draw.template, draw.op_needs)),
@@ -178,6 +178,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         record: InstanceRecord,
         needs: PieceNeeds,
     ) -> Result<(), GpuDrawError> {
+        let needs = needs.and(PieceNeeds::for_instance(record.shape, record.clips));
         if let Some(pending) = &draw.pending
             && (pending.page != page || pending.needs != needs || quad.overlaps(pending.bounds))
         {
@@ -251,17 +252,15 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             ],
             ..record_template
         };
-        let instances = self.pack_instances([record])?;
-        draw.pieces.push(OpPiece {
-            range: self.target,
-            drawn: DrawnQuads::One(quad),
-            coverage: Coverage::Shared,
-            mask: None,
-            image: draw.image.clone(),
-            instances,
-            needs: glyph_needs.and(PieceNeeds::regions(ShaderFeature::Paths, 1)),
-            axis_placement: AxisPlacementDependence::None,
-        });
+        let piece = self.records_piece(
+            DrawnQuads::One(quad),
+            None,
+            draw.image.clone(),
+            vec![record],
+            glyph_needs.and(PieceNeeds::regions(ShaderFeature::Paths, 1)),
+            AxisPlacementDependence::None,
+        )?;
+        draw.pieces.push(piece);
         Ok(())
     }
 

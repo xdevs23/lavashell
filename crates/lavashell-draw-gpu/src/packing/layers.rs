@@ -145,7 +145,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         surface: BackdropSurface,
     ) -> Result<Vec<DrawRun<Sampling>>, GpuDrawError> {
         if domain.clip.needs == PieceNeeds::default()
-            && !domain.placement_needs.has_curved_clips()
+            && domain.placement_needs.is_only_box_coverage()
             && let Some(axis_geometry) = domain.axis
             && let Some((record, is_sharp)) = axis_geometry.record()?
         {
@@ -165,8 +165,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let shape = region.filled_within(&[domain.local_quad])?;
         let needs = region
             .fill_needs()
-            .and(PieceNeeds::for_rect_shape(shape))
-            .and(domain.clip.coverage_needs())
+            .and(domain.clip.needs)
             .and(domain.placement_needs);
         Ok(vec![self.layer_run(
             &[domain.local_quad],
@@ -204,7 +203,10 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             })
             .collect::<Result<Vec<_>, GpuDrawError>>()?;
         let instances = self.push_instances(records)?;
-        let shading = self.routed_layer(spec.route, spec.needs, &scissor);
+        let needs = spec
+            .needs
+            .and(PieceNeeds::for_instance(spec.shape, spec.clip.words));
+        let shading = self.routed_layer(spec.route, needs, &scissor);
         Ok(DrawRun {
             shading,
             mode: BlendMode::Src,
@@ -303,11 +305,12 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             None => PieceNeeds::default(),
         };
         let opacity = group.opacity().get();
+        let shape = [ShapeKind::InsideClips.code(), 0, 0, 0];
         let instances = self.push_instances([InstanceRecord {
             quad: narrow_to_f32(local)?,
             clip_bounds: clip.bounds,
             color: [0.0; 4],
-            shape: [ShapeKind::InsideClips.code(), 0, 0, 0],
+            shape,
             clips: clip.words,
             paint: [
                 BrushKind::Layer.code(),
@@ -328,7 +331,11 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         };
         let route = self.dual_source.route(mode, Coverage::Shared);
         let reads = route.reads_destination().then(|| bounds.clone());
-        let shading = self.routed_layer(route, clip.coverage_needs().and(placement_needs), &bounds);
+        let needs = clip
+            .needs
+            .and(placement_needs)
+            .and(PieceNeeds::for_instance(shape, clip.words));
+        let shading = self.routed_layer(route, needs, &bounds);
         self.data.steps.push(Step::Composite {
             source: composite.source().slot(),
             destination: composite.destination().slot(),

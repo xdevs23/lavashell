@@ -2,7 +2,7 @@
 use super::VulkanTestFailure;
 use lavashell_draw::{
     AtlasFormat, ExecutionPlan, ExternalImageId, FramesInFlight, GlyphAtlas, GlyphAtlasHost,
-    OutputHeadroom, ProgramId,
+    OutputColorSpace, OutputHeadroom, ProgramId,
 };
 use lavashell_draw_gpu::{
     BoundExternalImages, FrameData, FrameShading, InstanceSpace, MaskStaging, PathTileCache,
@@ -66,6 +66,13 @@ pub(super) fn mask_staging() -> Result<MaskStaging, VulkanTestFailure> {
 pub(super) fn pack_specialized(
     plan: &ExecutionPlan,
 ) -> Result<FrameData<StandInSampling>, VulkanTestFailure> {
+    pack_specialized_in_space(plan, WorkingSpace::LinearRec2020)
+}
+
+pub(super) fn pack_specialized_in_space(
+    plan: &ExecutionPlan,
+    working_space: WorkingSpace,
+) -> Result<FrameData<StandInSampling>, VulkanTestFailure> {
     let host = TestAtlasHost;
     let mut atlas = GlyphAtlas::new(&host);
     atlas.start_frame(&host);
@@ -73,6 +80,18 @@ pub(super) fn pack_specialized(
     space.start_frame();
     let mut path_tiles = PathTileCache::default();
     let mut frame = FrameData::new(mask_staging()?);
+    if working_space == WorkingSpace::LinearSrgb {
+        let prepared = frame
+            .prepare_working_space(
+                plan,
+                OutputColorSpace::SrgbRgba8EncodedOnWrite,
+                RootStart::Planned,
+                &atlas,
+            )
+            .map_err(VulkanDrawError::from)?;
+        assert_eq!(prepared, WorkingSpace::LinearSrgb);
+        assert!(frame.try_place_prepared_ramps(&mut atlas));
+    }
     let partition = Partition::specialized();
     frame
         .pack_in_space(
@@ -96,7 +115,7 @@ pub(super) fn pack_specialized(
                 path_tiles: &mut path_tiles,
             },
             FramesInFlight::default(),
-            WorkingSpace::LinearRec2020,
+            working_space,
         )
         .map_err(VulkanDrawError::from)?;
     Ok(frame)

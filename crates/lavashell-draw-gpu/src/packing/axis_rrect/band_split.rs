@@ -10,9 +10,9 @@ use crate::packing::needs::PieceNeeds;
 use crate::packing::outlines::{PackedClip, rect_shape_words_for};
 use crate::word_space::{narrow_to_f32, rect_edges};
 use lavashell_draw::{DrawError, PixelRect, PrimitiveOp, ShapeId, narrow_f64_to_f32};
+use lavashell_draw_shaders::ShaderFeature;
 use lavashell_draw_shaders::records::{AxisRrectRecord, InstanceRecord};
 use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
-use lavashell_draw_shaders::{Coverage, ShaderFeature};
 
 pub(super) struct BandStrip {
     pub(super) bounds: [f32; 4],
@@ -334,11 +334,10 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let template = self.instance_template(op, clip)?;
         let mut strip_records = Vec::new();
         let mut strip_quads = Vec::new();
-        let mut strip_needs = template.needs;
+        let strip_needs = template.needs;
         for strip in &split.strips {
             let at = self.range().words.push(&strip.bounds)?;
             let shape = rect_shape_words_for(at, strip.bounds, &strip.quads)?;
-            strip_needs = strip_needs.and(PieceNeeds::for_rect_shape(shape));
             for &quad in &strip.quads {
                 strip_records.push(InstanceRecord {
                     quad: narrow_to_f32(rect_edges(quad))?,
@@ -380,35 +379,26 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             if drawn.bounds().is_none() {
                 return Ok(Vec::new());
             }
-            let instances = self.pack_instances(records)?;
-            return Ok(vec![OpPiece {
-                range: self.target,
-                drawn,
-                coverage: Coverage::Shared,
-                mask: None,
-                image: template.image,
-                instances,
-                needs: if corner_shape.is_some() {
-                    corner_needs
-                } else {
-                    strip_needs
-                },
-                axis_placement: dependence,
-            }]);
+            let needs = if corner_shape.is_some() {
+                corner_needs
+            } else {
+                strip_needs
+            };
+            let piece =
+                self.records_piece(drawn, None, template.image, records, needs, dependence)?;
+            return Ok(vec![piece]);
         }
         let mut pieces = Vec::with_capacity(2);
         if !strip_records.is_empty() {
-            let instances = self.pack_instances(strip_records)?;
-            pieces.push(OpPiece {
-                range: self.target,
-                drawn: DrawnQuads::from_slice(&strip_quads),
-                coverage: Coverage::Shared,
-                mask: None,
-                image: template.image.clone(),
-                instances,
-                needs: strip_needs,
-                axis_placement: dependence,
-            });
+            let piece = self.records_piece(
+                DrawnQuads::from_slice(&strip_quads),
+                None,
+                template.image.clone(),
+                strip_records,
+                strip_needs,
+                dependence,
+            )?;
+            pieces.push(piece);
         }
         if let Some(corner_shape) = corner_shape
             && let Some(piece) = self.shape_piece(

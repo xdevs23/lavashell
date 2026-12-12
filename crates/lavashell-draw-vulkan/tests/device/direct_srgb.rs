@@ -21,7 +21,7 @@ use lavashell_test_vulkan_readback::{ImageContents, ReadableImageRequest, Target
 use lavashell_vulkan::{ColorFormat, RenderTarget};
 use std::sync::Arc;
 
-const DIRECT_SRGB_OUTPUT: TargetOutput = TargetOutput {
+pub(super) const DIRECT_SRGB_OUTPUT: TargetOutput = TargetOutput {
     format: ColorFormat::R8G8B8A8Srgb,
     color_space: vk::ColorSpaceKHR::SRGB_NONLINEAR,
 };
@@ -31,7 +31,7 @@ const UNORM_OUTPUT: TargetOutput = TargetOutput {
     color_space: vk::ColorSpaceKHR::SRGB_NONLINEAR,
 };
 
-const MAX_EIGHT_BIT_DIFF: u8 = 2;
+pub(super) const MAX_EIGHT_BIT_DIFF: u8 = 2;
 
 fn point(x: f64, y: f64) -> Result<VectorPoint, DrawError> {
     Ok(VectorPoint::new(x, y)?)
@@ -56,7 +56,7 @@ fn max_rgba8_diff(actual: &PixelBuffer, expected: &PixelBuffer) -> Result<u8, Vu
     Ok(worst)
 }
 
-fn assert_parity(
+pub(super) fn assert_parity(
     actual: &PixelBuffer,
     scene: FrameSceneRef<'_>,
     space: OutputColorSpace,
@@ -69,7 +69,7 @@ fn assert_parity(
     Ok(())
 }
 
-fn draw_on_sampled_target(
+pub(super) fn draw_on_sampled_target(
     output: TargetOutput,
     plan: &ExecutionPlan,
 ) -> Result<(CompletedFrame, PixelBuffer), VulkanTestFailure> {

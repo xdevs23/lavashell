@@ -230,7 +230,7 @@ fn non_axis_rounded_groups_omit_axis_rrect_wgsl_and_axis_rounded_keeps_lean_vary
             .module()
             .functions
             .iter()
-            .filter_map(|(_handle, function)| function.name.as_deref())
+            .filter_map(|pair| pair.1.name.as_deref())
             .collect();
         assert!(
             !fs_names.contains(&"frame_word"),
@@ -258,20 +258,17 @@ fn non_axis_rounded_groups_omit_axis_rrect_wgsl_and_axis_rounded_keeps_lean_vary
             .module()
             .functions
             .iter()
-            .filter_map(|(_handle, function)| function.name.as_deref())
+            .filter_map(|pair| pair.1.name.as_deref())
             .collect();
         assert!(!fs_names.contains(&"mask_bilinear"), "{brushing:?}");
         assert!(!fs_names.contains(&"mask_affine_bilinear"), "{brushing:?}");
-        assert!(
-            fs_names.contains(&"mask_coverage_interpolated"),
-            "{brushing:?}"
-        );
+        assert!(fs_names.contains(&"mask_coverage_at"), "{brushing:?}");
         let vs = axis_program.entry_point(brushing.vertex_entry())?;
         let vs_names: Vec<_> = vs
             .module()
             .functions
             .iter()
-            .filter_map(|(_handle, function)| function.name.as_deref())
+            .filter_map(|pair| pair.1.name.as_deref())
             .collect();
         assert!(vs_names.contains(&"mask_vertex"), "{brushing:?}");
     }

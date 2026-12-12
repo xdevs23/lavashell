@@ -64,4 +64,21 @@ fn paint_and_shadow_features_join_the_shape_needs_without_regions() {
         partial.shader_features(),
         ShaderFeatures::new([PartialCoverage])
     );
+    assert!(partial.is_only_box_coverage());
+    assert!(PieceNeeds::default().is_only_box_coverage());
+    assert!(!PieceNeeds::feature(AxisRounded).is_only_box_coverage());
+    assert!(!PieceNeeds::regions(Edges, 1).is_only_box_coverage());
+
+    assert_eq!(
+        PieceNeeds::for_instance([ShapeKind::Rect.code(), 0, 1, 0], [0; 4]),
+        PieceNeeds::default()
+    );
+    assert_eq!(
+        PieceNeeds::for_instance([ShapeKind::Rect.code(), 0, 0, 0], [0; 4]),
+        partial
+    );
+    assert_eq!(
+        PieceNeeds::for_instance([ShapeKind::Rect.code(), 0, 1, 0], [0, 0, 1, 0]),
+        partial
+    );
 }

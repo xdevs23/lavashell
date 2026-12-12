@@ -423,6 +423,29 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         Ok(pieces)
     }
 
+    pub(super) fn records_piece(
+        &mut self,
+        drawn: DrawnQuads,
+        mask: Option<AtlasPage>,
+        image: Option<ImageTexture<Sampling>>,
+        records: Vec<InstanceRecord>,
+        needs: PieceNeeds,
+        axis_placement: AxisPlacementDependence,
+    ) -> Result<OpPiece<Sampling>, GpuDrawError> {
+        let needs = needs.and(PieceNeeds::for_records(&records));
+        let instances = self.pack_instances(records)?;
+        Ok(OpPiece {
+            range: self.target,
+            drawn,
+            coverage: Coverage::Shared,
+            mask,
+            image,
+            instances,
+            needs,
+            axis_placement,
+        })
+    }
+
     pub(super) fn shape_piece(
         &mut self,
         shape: Words,
@@ -436,6 +459,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         if drawn.bounds().is_none() {
             return Ok(None);
         }
+        let needs = needs.and(PieceNeeds::for_instance(shape, record.clips));
         let instances = self.shape_instances(shape, record, quads)?;
         Ok(Some(OpPiece {
             range: self.target,

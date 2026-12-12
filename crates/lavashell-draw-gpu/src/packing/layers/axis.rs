@@ -6,13 +6,12 @@ use crate::packing::Packing;
 use crate::packing::axis_rrect::{AxisRrectGeometry, split_axis_quads_for};
 use crate::packing::geometry::{quads_bounds, quads_bounds_f32};
 use crate::packing::needs::PieceNeeds;
-use crate::packing::outlines::{rect_is_integer_covered, rect_shape_words_for};
+use crate::packing::outlines::{
+    box_clip_cuts_quads, rect_is_integer_covered, rect_shape_words_for,
+};
 use crate::pixel_ranges::non_empty_overlap;
 use crate::steps::DrawRun;
-use crate::word_space::{narrow_to_f32, rect_edges};
-use lavashell_draw::{
-    BackdropBlurPass, BlendMode, DrawError, PixelExtent, PixelRange, PixelRect, Placement,
-};
+use lavashell_draw::{BackdropBlurPass, BlendMode, PixelExtent, PixelRange, PixelRect, Placement};
 use lavashell_draw_shaders::records::AxisRrectRecord;
 use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
 use lavashell_draw_shaders::{BlendRoute, Coverage, ShaderFeature};
@@ -22,12 +21,6 @@ pub(super) struct AxisBackdropShape {
     pub(super) geometry: AxisRrectGeometry,
     pub(super) record: AxisRrectRecord,
     pub(super) is_sharp: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum OverwriteCoverage {
-    Full,
-    Partial,
 }
 
 impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
@@ -56,8 +49,11 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             let rect_shape = rect_shape_words_for(packed.at, shape.record.bounds, &interior)?;
             let overwrite = rect_is_integer_covered(rect_shape)
                 && !interior_clip.has_box_clip()
-                && placement_clip_coverage(backdrop.placement(), &interior)?
-                    == OverwriteCoverage::Full;
+                && !box_clip_cuts_quads(
+                    backdrop.placement().clip(),
+                    backdrop.placement().offset(),
+                    &interior,
+                )?;
             let route = if overwrite {
                 BlendRoute::Overwrite
             } else {
@@ -66,9 +62,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             let interior_needs = if overwrite {
                 PieceNeeds::default()
             } else {
-                PieceNeeds::for_rect_shape(rect_shape)
-                    .and(interior_clip.coverage_needs())
-                    .and(domain.placement_needs)
+                domain.placement_needs
             };
             Some(self.layer_run(
                 &interior,
@@ -122,32 +116,4 @@ fn placed_range(
     let placed = placement.visible(bounds)?;
     let range = placed.pixel_range(extent)?;
     non_empty_overlap(&range, written)
-}
-
-fn placement_clip_coverage(
-    placement: Placement,
-    interior: &[PixelRect],
-) -> Result<OverwriteCoverage, DrawError> {
-    let Some(bounds) = placement.clip().and_then(|clip| clip.bounds()) else {
-        return Ok(OverwriteCoverage::Full);
-    };
-    let clip_bounds = narrow_to_f32(rect_edges(bounds))?;
-    if clip_bounds[0] < clip_bounds[2]
-        && clip_bounds[1] < clip_bounds[3]
-        && clip_bounds.iter().all(|edge| edge.fract() == 0.0)
-    {
-        return Ok(OverwriteCoverage::Full);
-    }
-    let [dx, dy] = placement.offset().map(f64::from);
-    for &quad in interior {
-        let [min_x, min_y, max_x, max_y] = rect_edges(quad);
-        if f64::from(clip_bounds[0]) > min_x + dx
-            || f64::from(clip_bounds[1]) > min_y + dy
-            || f64::from(clip_bounds[2]) < max_x + dx
-            || f64::from(clip_bounds[3]) < max_y + dy
-        {
-            return Ok(OverwriteCoverage::Partial);
-        }
-    }
-    Ok(OverwriteCoverage::Full)
 }

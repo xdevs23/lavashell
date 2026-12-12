@@ -169,7 +169,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 None,
                 template.image.clone(),
                 &unclipped_interior,
-                template.paint_needs.and(PieceNeeds::for_rect_shape(shape)),
+                template.paint_needs,
             )? {
                 pieces.push(piece);
             }
@@ -221,9 +221,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                         shape,
                         clip: q_clip,
                         quad,
-                        needs: paint
-                            .and(q_clip.coverage_needs())
-                            .and(PieceNeeds::for_rect_shape(shape)),
+                        needs: paint,
                         dependence: AxisPlacementDependence::None,
                     },
                     pieces,
@@ -263,10 +261,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 shape,
                 clip: q_clip,
                 quad,
-                needs: q_clip
-                    .coverage_needs()
-                    .and(paint)
-                    .and(PieceNeeds::for_rect_shape(shape)),
+                needs: q_clip.needs.and(paint),
                 dependence,
             },
             pieces,
@@ -294,10 +289,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 shape,
                 clip,
                 quad,
-                needs: clip
-                    .coverage_needs()
-                    .and(paint)
-                    .and(PieceNeeds::for_rect_shape(shape)),
+                needs: clip.needs.and(paint),
                 dependence: AxisPlacementDependence::None,
             }
         } else if q_clip.needs == PieceNeeds::default()

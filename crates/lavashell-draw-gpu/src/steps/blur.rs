@@ -79,26 +79,19 @@ struct PyramidPlan {
     convolve_2d: bool,
 }
 
-fn expand_range(range: &PixelRange, [width, height]: [u32; 2], radius: u32) -> PixelRange {
+fn expand_range(
+    range: &PixelRange,
+    [width, height]: [u32; 2],
+    [radius_x, radius_y]: [u32; 2],
+) -> PixelRange {
     if covers_no_pixels(range) {
         return range.clone();
     }
     PixelRange {
-        columns: range.columns.start.saturating_sub(radius)
-            ..range.columns.end.saturating_add(radius).min(width),
-        rows: range.rows.start.saturating_sub(radius)
-            ..range.rows.end.saturating_add(radius).min(height),
-    }
-}
-
-fn convolve_rows_written(need: &PixelRange, height: u32, radius: u32) -> PixelRange {
-    if covers_no_pixels(need) {
-        return need.clone();
-    }
-    PixelRange {
-        columns: need.columns.clone(),
-        rows: need.rows.start.saturating_sub(radius)
-            ..need.rows.end.saturating_add(radius).min(height),
+        columns: range.columns.start.saturating_sub(radius_x)
+            ..range.columns.end.saturating_add(radius_x).min(width),
+        rows: range.rows.start.saturating_sub(radius_y)
+            ..range.rows.end.saturating_add(radius_y).min(height),
     }
 }
 
@@ -208,8 +201,11 @@ impl BlurJob {
             step_count
         ];
         if step_count > 0 {
-            downsample_written[step_count - 1] =
-                expand_range(&needed[step_count], sizes[step_count], self.radius);
+            downsample_written[step_count - 1] = expand_range(
+                &needed[step_count],
+                sizes[step_count],
+                [self.radius, self.radius],
+            );
             for level in (1..step_count).rev() {
                 downsample_written[level - 1] =
                     scales[level].downsample_source_range(&downsample_written[level], sizes[level]);
@@ -260,7 +256,7 @@ impl BlurJob {
                 BlurPass {
                     step: BlurStep::ConvolveRows,
                     size: coarsest,
-                    written: convolve_rows_written(coarsest_need, coarsest[1], self.radius),
+                    written: expand_range(coarsest_need, coarsest, [0, self.radius]),
                 },
                 BlurPass {
                     step: BlurStep::ConvolveColumns,

@@ -71,6 +71,33 @@ fn placement_of(index: u32) -> Placement {
     return Placement(bitcast<vec4<i32>>(frame_word(at)), frame_word(at + 1u), frame_floats_at(at + 2u));
 }
 
+struct QuadVertex {
+    index: u32,
+    position: vec4<f32>,
+    local_at: vec3<f32>,
+    placement: Placement,
+    shape: vec4<u32>,
+    paint_x: vec4<f32>,
+};
+
+fn quad_vertex(corner: u32, drawn: u32) -> QuadVertex {
+    let index = drawn_instance(drawn);
+    let quad = instance_quad(index);
+    let right = corner == 1u || corner == 3u || corner == 4u;
+    let bottom = corner == 2u || corner == 4u || corner == 5u;
+    let placement = placement_of(index);
+    let offset = vec2<f32>(placement.offset.xy);
+    var at = vec2<f32>(select(quad.x, quad.z, right), select(quad.y, quad.w, bottom)) + offset;
+    if (placement.clips.z != 0u) {
+        at = clamp(at, floor(placement.clip_bounds.xy), ceil(placement.clip_bounds.zw));
+    }
+    let paint_x = instance_paint_x(index);
+    let local_at = vec3<f32>(at - offset, 1.0);
+    let clip = at / constants.viewport * 2.0 - vec2<f32>(1.0);
+    let position = vec4<f32>(clip * vec2<f32>(1.0, -CLIP_Y_OF_ROW_ZERO), 0.0, 1.0);
+    return QuadVertex(index, position, local_at, placement, instance_shape(index), paint_x);
+}
+
 struct Shaded {
     coverage: vec4<f32>,
     source: vec4<f32>,

@@ -54,10 +54,6 @@ const SLICES: &[Slice] = &[
         source: include_str!("shaders/draw.wgsl"),
     },
     Slice {
-        included: without_partial_coverage,
-        source: include_str!("shaders/full_cover.wgsl"),
-    },
-    Slice {
         included: with_partial_coverage,
         source: include_str!("shaders/coverage.wgsl"),
     },

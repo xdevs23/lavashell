@@ -61,7 +61,12 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         };
         let target = ClipRegion::with_axis_shape(effective, region.axis_shape);
         let needs = self.with_clip_lists(clip, |lists| lists.needs_within(target))??;
-        let box_needs = PieceNeeds::for_box_clip(placement_box_clip_is_partial(clip, region.quad)?);
+        let box_needs = if box_clip_cuts_quads(Some(clip), [0, 0], &[region.quad.covered_pixels()])?
+        {
+            PieceNeeds::partial_coverage()
+        } else {
+            PieceNeeds::default()
+        };
         Ok(needs.and(box_needs))
     }
 
@@ -168,8 +173,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         {
             return Ok(None);
         }
-        let packed = edge_free_clip(clip, quad, || Ok(lists.at[1]), PieceNeeds::default())?;
-        Ok((!packed.has_box_clip()).then_some(packed))
+        edge_free_clip(clip, quad, || Ok(lists.at[1]), PieceNeeds::default()).map(Some)
     }
 
     pub(in crate::packing) fn clip_within(
@@ -357,8 +361,12 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
     }
 }
 
-fn placement_box_clip_is_partial(clip: ClipStack, quad: PixelRect) -> Result<bool, DrawError> {
-    let Some(bounds) = clip.bounds() else {
+pub(in crate::packing) fn box_clip_cuts_quads(
+    clip: Option<ClipStack>,
+    offset: [i32; 2],
+    quads: &[PixelRect],
+) -> Result<bool, DrawError> {
+    let Some(bounds) = clip.and_then(|stack| stack.bounds()) else {
         return Ok(false);
     };
     let clip_bounds = narrow_to_f32(rect_edges(bounds))?;
@@ -368,9 +376,12 @@ fn placement_box_clip_is_partial(clip: ClipStack, quad: PixelRect) -> Result<boo
     {
         return Ok(false);
     }
-    let covered = rect_edges(quad.covered_pixels());
-    Ok(f64::from(clip_bounds[0]) > covered[0]
-        || f64::from(clip_bounds[1]) > covered[1]
-        || f64::from(clip_bounds[2]) < covered[2]
-        || f64::from(clip_bounds[3]) < covered[3])
+    let [dx, dy] = offset.map(f64::from);
+    Ok(quads.iter().any(|&quad| {
+        let [min_x, min_y, max_x, max_y] = rect_edges(quad);
+        f64::from(clip_bounds[0]) > min_x + dx
+            || f64::from(clip_bounds[1]) > min_y + dy
+            || f64::from(clip_bounds[2]) < max_x + dx
+            || f64::from(clip_bounds[3]) < max_y + dy
+    }))
 }

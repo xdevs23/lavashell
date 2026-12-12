@@ -8,6 +8,7 @@ use lavashell_enum_values::FlagSet;
 use std::fmt;
 
 struct FragmentInterface {
+    mode: &'static CoverageMode,
     has_partial_coverage: bool,
     has_clips: bool,
     has_gradient: bool,
@@ -18,6 +19,22 @@ struct VaryingField {
     flat: bool,
     name: &'static str,
     wgsl_type: &'static str,
+}
+
+struct CoverageMode {
+    base: &'static [VaryingField],
+    indexed_base: &'static [VaryingField],
+    mask: &'static [VaryingField],
+    layer: &'static [VaryingField],
+    vertex_setup: &'static str,
+    color_assign: &'static str,
+    layer_assign: &'static str,
+    layer_tint: &'static str,
+    layer_group: &'static str,
+    layer_opacity: &'static str,
+    mask_extra_assign: &'static str,
+    mask_call_args: &'static str,
+    indexed_extra_assign: &'static str,
 }
 
 const OFFSET_OPACITY_CLIP_FIELD: VaryingField = VaryingField {
@@ -32,6 +49,24 @@ const SHAPE_FIELD: VaryingField = VaryingField {
     wgsl_type: "vec4<u32>",
 };
 
+const COLOR_FIELD: VaryingField = VaryingField {
+    flat: true,
+    name: "color",
+    wgsl_type: "vec4<f32>",
+};
+
+const MASK_UV_FIELD: VaryingField = VaryingField {
+    flat: false,
+    name: "mask_uv",
+    wgsl_type: "vec2<f32>",
+};
+
+const MASK_BOUNDS_FIELD: VaryingField = VaryingField {
+    flat: true,
+    name: "mask_bounds",
+    wgsl_type: "vec4<f32>",
+};
+
 const BASE_FIELDS: &[VaryingField] = &[
     OFFSET_OPACITY_CLIP_FIELD,
     SHAPE_FIELD,
@@ -43,12 +78,6 @@ const BASE_FIELDS: &[VaryingField] = &[
 ];
 
 const FULL_COVER_INDEXED_BASE_FIELDS: &[VaryingField] = &[OFFSET_OPACITY_CLIP_FIELD, SHAPE_FIELD];
-
-const COLOR_FIELD: VaryingField = VaryingField {
-    flat: true,
-    name: "color",
-    wgsl_type: "vec4<f32>",
-};
 
 const SOLID_SHAPE_FIELDS: &[VaryingField] = &[COLOR_FIELD];
 
@@ -104,22 +133,11 @@ const INDEXED_FIELDS: &[VaryingField] = &[VaryingField {
     wgsl_type: "vec2<u32>",
 }];
 
-const MASK_FIELDS: &[VaryingField] = &[
-    VaryingField {
-        flat: false,
-        name: "mask_uv",
-        wgsl_type: "vec2<f32>",
-    },
-    VaryingField {
-        flat: true,
-        name: "mask_bounds",
-        wgsl_type: "vec4<f32>",
-    },
-];
+const MASK_FIELDS: &[VaryingField] = &[MASK_UV_FIELD, MASK_BOUNDS_FIELD];
 
 const FULL_COVER_MASK_FIELDS: &[VaryingField] = &[
-    MASK_FIELDS[0],
-    MASK_FIELDS[1],
+    MASK_UV_FIELD,
+    MASK_BOUNDS_FIELD,
     VaryingField {
         flat: true,
         name: "mask_meta",
@@ -139,6 +157,45 @@ const CLIP_FIELDS: &[VaryingField] = &[
         wgsl_type: "vec4<u32>",
     },
 ];
+
+const FULL_COVER_MODE: CoverageMode = CoverageMode {
+    base: &[],
+    indexed_base: FULL_COVER_INDEXED_BASE_FIELDS,
+    mask: FULL_COVER_MASK_FIELDS,
+    layer: FULL_COVER_LAYER_FIELDS,
+    vertex_setup: "    let v = quad_vertex(corner, drawn);\n",
+    color_assign: "    out.color = instance_color(v.index) * v.paint_x.w;\n",
+    layer_assign: "    let mode = instance_paint(v.index).zw;\n    \
+         out.layer_meta = vec4<u32>(mode.x, mode.y, bitcast<u32>(v.paint_x.w), 0u);\n",
+    layer_tint: "fragment.layer_meta.x",
+    layer_group: "fragment.layer_meta.y",
+    layer_opacity: "bitcast<f32>(fragment.layer_meta.z)",
+    mask_extra_assign: "    let texel_offset = bitcast<vec2<i32>>(v.shape.yz) - v.placement.offset.xy;\n    \
+         out.mask_meta = vec4<u32>(v.shape.w, bitcast<u32>(texel_offset.x), bitcast<u32>(texel_offset.y), 0u);\n",
+    mask_call_args: "        fragment.mask_meta.x,\n        \
+         bitcast<vec2<i32>>(fragment.mask_meta.yz),\n        \
+         pixel_of(fragment.position),\n",
+    indexed_extra_assign: "    out.offset_opacity_clip = vec4<f32>(vec2<f32>(v.placement.offset.xy), v.paint_x.w, 0.0);\n    \
+         out.shape = v.shape;\n",
+};
+
+const PARTIAL_COVERAGE_MODE: CoverageMode = CoverageMode {
+    base: BASE_FIELDS,
+    indexed_base: BASE_FIELDS,
+    mask: MASK_FIELDS,
+    layer: LAYER_FIELDS,
+    vertex_setup: "    let v = instance_vertex(corner, drawn);\n",
+    color_assign: "    out.color = instance_color(v.index);\n",
+    layer_assign: "    out.layer_mode = instance_paint(v.index).zw;\n",
+    layer_tint: "fragment.layer_mode.x",
+    layer_group: "fragment.layer_mode.y",
+    layer_opacity: "fragment.offset_opacity_clip.z",
+    mask_extra_assign: "",
+    mask_call_args: "        fragment.shape.w,\n        \
+         bitcast<vec2<i32>>(fragment.shape.yz),\n        \
+         vec2<i32>(floor(local_position(fragment.position, fragment.offset_opacity_clip.xy))),\n",
+    indexed_extra_assign: "",
+};
 
 fn write_fragment_struct(
     out: &mut fmt::Formatter<'_>,
@@ -172,23 +229,6 @@ fn write_fragment_struct(
     writeln!(out, "}};\n")
 }
 
-fn write_mask_assigns(out: &mut fmt::Formatter<'_>, full_cover: bool) -> fmt::Result {
-    writeln!(out, "    let mask = mask_vertex(v.shape, v.local_at);")?;
-    writeln!(out, "    out.mask_uv = mask.uv;")?;
-    writeln!(out, "    out.mask_bounds = mask.bounds;")?;
-    if full_cover {
-        writeln!(
-            out,
-            "    let texel_offset = bitcast<vec2<i32>>(v.shape.yz) - v.offset;"
-        )?;
-        writeln!(
-            out,
-            "    out.mask_meta = vec4<u32>(v.shape.w, bitcast<u32>(texel_offset.x), bitcast<u32>(texel_offset.y), 0u);"
-        )?;
-    }
-    Ok(())
-}
-
 fn write_clip_assigns(out: &mut fmt::Formatter<'_>, has_clips: bool) -> fmt::Result {
     if has_clips {
         writeln!(out, "    out.clips = v.clips;")?;
@@ -197,97 +237,34 @@ fn write_clip_assigns(out: &mut fmt::Formatter<'_>, has_clips: bool) -> fmt::Res
     Ok(())
 }
 
-fn write_vertex_header(
-    out: &mut fmt::Formatter<'_>,
-    entry_name: &str,
-    struct_name: &str,
-    has_partial_coverage: bool,
-) -> fmt::Result {
-    writeln!(out, "@vertex")?;
-    writeln!(
-        out,
-        "fn {entry_name}(@builtin(vertex_index) corner: u32, @builtin(instance_index) drawn: u32) -> {struct_name} {{"
-    )?;
-    if has_partial_coverage {
-        writeln!(out, "    let v = instance_vertex(corner, drawn);")?;
+impl FragmentInterface {
+    fn write_vertex_header(
+        &self,
+        out: &mut fmt::Formatter<'_>,
+        entry_name: &str,
+        struct_name: &str,
+    ) -> fmt::Result {
+        writeln!(out, "@vertex")?;
+        writeln!(
+            out,
+            "fn {entry_name}(@builtin(vertex_index) corner: u32, @builtin(instance_index) drawn: u32) -> {struct_name} {{"
+        )?;
+        write!(out, "{}", self.mode.vertex_setup)?;
         writeln!(out, "    var out: {struct_name};")?;
         writeln!(out, "    out.position = v.position;")?;
-        writeln!(out, "    out.offset_opacity_clip = v.offset_opacity_clip;")?;
-        writeln!(out, "    out.shape = v.shape;")?;
-        writeln!(out, "    out.box_clip_bounds = v.box_clip_bounds;")
-    } else {
-        writeln!(out, "    let v = full_cover_vertex(corner, drawn);")?;
-        writeln!(out, "    var out: {struct_name};")?;
-        writeln!(out, "    out.position = v.position;")
+        for field in self.mode.base {
+            writeln!(out, "    out.{0} = v.{0};", field.name)?;
+        }
+        Ok(())
     }
-}
 
-fn write_coverage_fn(
-    out: &mut fmt::Formatter<'_>,
-    fn_name: &str,
-    struct_name: &str,
-    has_partial_coverage: bool,
-    has_clips: bool,
-) -> fmt::Result {
-    if !has_partial_coverage {
-        return writeln!(
-            out,
-            "fn {fn_name}(fragment: {struct_name}) -> f32 {{\n    return 1.0;\n}}\n"
-        );
+    fn write_mask_assigns(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(out, "    let mask = mask_vertex(v.shape, v.local_at);")?;
+        writeln!(out, "    out.mask_uv = mask.uv;")?;
+        writeln!(out, "    out.mask_bounds = mask.bounds;")?;
+        write!(out, "{}", self.mode.mask_extra_assign)
     }
-    let clips = if has_clips {
-        ", fragment.clips, fragment.placement_clips"
-    } else {
-        ""
-    };
-    writeln!(
-        out,
-        "fn {fn_name}(fragment: {struct_name}) -> f32 {{\n    \
-         return clamp(pixel_coverage(CoverageInput(\n        \
-             fragment.position.xy,\n        \
-             fragment.offset_opacity_clip.xy,\n        \
-             fragment.offset_opacity_clip.w != 0.0,\n        \
-             fragment.shape,\n        \
-             fragment.box_clip_bounds{clips},\n    \
-         )), 0.0, 1.0);\n\
-         }}\n"
-    )
-}
 
-fn write_mask_coverage_fn(
-    out: &mut fmt::Formatter<'_>,
-    fn_name: &str,
-    struct_name: &str,
-    has_partial_coverage: bool,
-) -> fmt::Result {
-    if has_partial_coverage {
-        writeln!(
-            out,
-            "fn {fn_name}(fragment: {struct_name}) -> vec4<f32> {{\n    \
-             return mask_coverage_interpolated(\n        \
-                 fragment.shape,\n        \
-                 local_position(fragment.position, fragment.offset_opacity_clip.xy),\n        \
-                 fragment.mask_uv,\n        \
-                 fragment.mask_bounds,\n    \
-             );\n\
-             }}\n"
-        )
-    } else {
-        writeln!(
-            out,
-            "fn {fn_name}(fragment: {struct_name}) -> vec4<f32> {{\n    \
-             return mask_coverage_full_cover(\n        \
-                 fragment.mask_meta,\n        \
-                 pixel_of(fragment.position),\n        \
-                 fragment.mask_uv,\n        \
-                 fragment.mask_bounds,\n    \
-             );\n\
-             }}\n"
-        )
-    }
-}
-
-impl FragmentInterface {
     fn write_coverage_input(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         if !self.has_partial_coverage {
             return Ok(());
@@ -307,41 +284,18 @@ impl FragmentInterface {
             out,
             "fn make_regions(input: CoverageInput, origin: vec2<f32>, device_origin: vec2<f32>) -> Regions {{"
         )?;
-        if self.has_clips {
-            writeln!(
-                out,
-                "    return Regions(input.shape, input.clips, input.placement_clips, origin, device_origin, mask_capacity(input.shape));"
-            )?;
+        let clip_args = if self.has_clips {
+            "input.clips, input.placement_clips"
         } else {
-            writeln!(
-                out,
-                "    return Regions(input.shape, vec4<u32>(0u), vec4<u32>(0u), origin, device_origin, mask_capacity(input.shape));"
-            )?;
-        }
-        writeln!(out, "}}\n")
+            "vec4<u32>(0u), vec4<u32>(0u)"
+        };
+        writeln!(
+            out,
+            "    return Regions(input.shape, {clip_args}, origin, device_origin, mask_capacity(input.shape));\n}}\n"
+        )
     }
 
     fn write_fragment_structs(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let base: &[VaryingField] = if self.has_partial_coverage {
-            BASE_FIELDS
-        } else {
-            &[]
-        };
-        let indexed_base = if self.has_partial_coverage {
-            BASE_FIELDS
-        } else {
-            FULL_COVER_INDEXED_BASE_FIELDS
-        };
-        let mask_fields = if self.has_partial_coverage {
-            MASK_FIELDS
-        } else {
-            FULL_COVER_MASK_FIELDS
-        };
-        let layer_fields = if self.has_partial_coverage {
-            LAYER_FIELDS
-        } else {
-            FULL_COVER_LAYER_FIELDS
-        };
         let shape_fields = if self.has_gradient {
             GRADIENT_SHAPE_FIELDS
         } else {
@@ -349,12 +303,27 @@ impl FragmentInterface {
         };
         let empty: &[VaryingField] = &[];
         let specs = [
-            ("ShapeFragment", base, shape_fields, empty),
-            ("GlyphFragment", base, shape_fields, mask_fields),
-            ("LayerFragment", base, layer_fields, empty),
-            ("RampFragment", base, RAMP_FIELDS, empty),
-            ("GlyphRampFragment", base, RAMP_FIELDS, mask_fields),
-            ("IndexedFragment", indexed_base, INDEXED_FIELDS, empty),
+            ("ShapeFragment", self.mode.base, shape_fields, empty),
+            (
+                "GlyphFragment",
+                self.mode.base,
+                shape_fields,
+                self.mode.mask,
+            ),
+            ("LayerFragment", self.mode.base, self.mode.layer, empty),
+            ("RampFragment", self.mode.base, RAMP_FIELDS, empty),
+            (
+                "GlyphRampFragment",
+                self.mode.base,
+                RAMP_FIELDS,
+                self.mode.mask,
+            ),
+            (
+                "IndexedFragment",
+                self.mode.indexed_base,
+                INDEXED_FIELDS,
+                empty,
+            ),
         ];
         for (name, struct_base, extra, mask) in specs {
             write_fragment_struct(out, name, struct_base, extra, mask, self.has_clips)?;
@@ -363,14 +332,7 @@ impl FragmentInterface {
     }
 
     fn write_shape_paint_assigns(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.has_partial_coverage {
-            writeln!(out, "    out.color = instance_color(v.index);")?;
-        } else {
-            writeln!(
-                out,
-                "    out.color = instance_color(v.index) * v.paint_x.w;"
-            )?;
-        }
+        write!(out, "{}", self.mode.color_assign)?;
         if self.has_gradient {
             writeln!(out, "    out.paint = instance_paint(v.index).xy;")?;
             writeln!(out, "    let paint_y = instance_paint_y(v.index);")?;
@@ -396,51 +358,36 @@ impl FragmentInterface {
     }
 
     fn write_vertex_entries(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let partial = self.has_partial_coverage;
-        write_vertex_header(out, VS_SHAPE_ENTRY, "ShapeFragment", partial)?;
+        self.write_vertex_header(out, VS_SHAPE_ENTRY, "ShapeFragment")?;
         self.write_shape_paint_assigns(out)?;
         write_clip_assigns(out, self.has_clips)?;
         writeln!(out, "    return out;\n}}\n")?;
 
-        write_vertex_header(out, VS_GLYPH_ENTRY, "GlyphFragment", partial)?;
+        self.write_vertex_header(out, VS_GLYPH_ENTRY, "GlyphFragment")?;
         self.write_shape_paint_assigns(out)?;
-        write_mask_assigns(out, !partial)?;
+        self.write_mask_assigns(out)?;
         write_clip_assigns(out, self.has_clips)?;
         writeln!(out, "    return out;\n}}\n")?;
 
-        write_vertex_header(out, VS_LAYER_ENTRY, "LayerFragment", partial)?;
+        self.write_vertex_header(out, VS_LAYER_ENTRY, "LayerFragment")?;
         writeln!(out, "    out.color = instance_color(v.index);")?;
-        if partial {
-            writeln!(out, "    out.layer_mode = instance_paint(v.index).zw;")?;
-        } else {
-            writeln!(out, "    let mode = instance_paint(v.index).zw;")?;
-            writeln!(
-                out,
-                "    out.layer_meta = vec4<u32>(mode.x, mode.y, bitcast<u32>(v.paint_x.w), 0u);"
-            )?;
-        }
+        write!(out, "{}", self.mode.layer_assign)?;
         write_clip_assigns(out, self.has_clips)?;
         writeln!(out, "    return out;\n}}\n")?;
 
-        write_vertex_header(out, VS_RAMP_ENTRY, "RampFragment", partial)?;
+        self.write_vertex_header(out, VS_RAMP_ENTRY, "RampFragment")?;
         Self::write_ramp_paint_assigns(out)?;
         write_clip_assigns(out, self.has_clips)?;
         writeln!(out, "    return out;\n}}\n")?;
 
-        write_vertex_header(out, VS_GLYPH_RAMP_ENTRY, "GlyphRampFragment", partial)?;
+        self.write_vertex_header(out, VS_GLYPH_RAMP_ENTRY, "GlyphRampFragment")?;
         Self::write_ramp_paint_assigns(out)?;
-        write_mask_assigns(out, !partial)?;
+        self.write_mask_assigns(out)?;
         write_clip_assigns(out, self.has_clips)?;
         writeln!(out, "    return out;\n}}\n")?;
 
-        write_vertex_header(out, VS_INDEXED_ENTRY, "IndexedFragment", partial)?;
-        if !partial {
-            writeln!(
-                out,
-                "    out.offset_opacity_clip = vec4<f32>(vec2<f32>(v.offset), v.paint_x.w, 0.0);"
-            )?;
-            writeln!(out, "    out.shape = v.shape;")?;
-        }
+        self.write_vertex_header(out, VS_INDEXED_ENTRY, "IndexedFragment")?;
+        write!(out, "{}", self.mode.indexed_extra_assign)?;
         writeln!(
             out,
             "    out.paint_index = vec2<u32>(instance_paint(v.index).y, v.index);"
@@ -450,42 +397,73 @@ impl FragmentInterface {
     }
 
     fn write_layer_accessors(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (tint, group, opacity) = if self.has_partial_coverage {
-            (
-                "fragment.layer_mode.x",
-                "fragment.layer_mode.y",
-                "fragment.offset_opacity_clip.z",
-            )
+        writeln!(
+            out,
+            "fn layer_tint_mode(fragment: LayerFragment) -> u32 {{\n    return {};\n}}\n\n\
+             fn layer_group_mode(fragment: LayerFragment) -> u32 {{\n    return {};\n}}\n\n\
+             fn layer_opacity(fragment: LayerFragment) -> f32 {{\n    return {};\n}}\n",
+            self.mode.layer_tint, self.mode.layer_group, self.mode.layer_opacity
+        )
+    }
+
+    fn write_mask_coverage_fn(
+        &self,
+        out: &mut fmt::Formatter<'_>,
+        fn_name: &str,
+        struct_name: &str,
+    ) -> fmt::Result {
+        writeln!(
+            out,
+            "fn {fn_name}(fragment: {struct_name}) -> vec4<f32> {{\n    \
+             return mask_coverage_at(\n{}\
+                 fragment.mask_uv,\n        \
+                 fragment.mask_bounds,\n    \
+             );\n\
+             }}\n",
+            self.mode.mask_call_args
+        )
+    }
+
+    fn write_coverage_fn(
+        &self,
+        out: &mut fmt::Formatter<'_>,
+        fn_name: &str,
+        struct_name: &str,
+    ) -> fmt::Result {
+        if !self.has_partial_coverage {
+            return writeln!(
+                out,
+                "fn {fn_name}(fragment: {struct_name}) -> f32 {{\n    return 1.0;\n}}\n"
+            );
+        }
+        let clips = if self.has_clips {
+            ", fragment.clips, fragment.placement_clips"
         } else {
-            (
-                "fragment.layer_meta.x",
-                "fragment.layer_meta.y",
-                "bitcast<f32>(fragment.layer_meta.z)",
-            )
+            ""
         };
         writeln!(
             out,
-            "fn layer_tint_mode(fragment: LayerFragment) -> u32 {{\n    return {tint};\n}}\n\n\
-             fn layer_group_mode(fragment: LayerFragment) -> u32 {{\n    return {group};\n}}\n\n\
-             fn layer_opacity(fragment: LayerFragment) -> f32 {{\n    return {opacity};\n}}\n"
+            "fn {fn_name}(fragment: {struct_name}) -> f32 {{\n    \
+             return clamp(pixel_coverage(CoverageInput(\n        \
+                 fragment.position.xy,\n        \
+                 fragment.offset_opacity_clip.xy,\n        \
+                 fragment.offset_opacity_clip.w != 0.0,\n        \
+                 fragment.shape,\n        \
+                 fragment.box_clip_bounds{clips},\n    \
+             )), 0.0, 1.0);\n\
+             }}\n"
         )
     }
 }
 
 impl fmt::Display for FragmentInterface {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let partial = self.has_partial_coverage;
         self.write_coverage_input(out)?;
         self.write_fragment_structs(out)?;
         self.write_vertex_entries(out)?;
         self.write_layer_accessors(out)?;
-        write_mask_coverage_fn(out, "glyph_mask_coverage", "GlyphFragment", partial)?;
-        write_mask_coverage_fn(
-            out,
-            "glyph_ramp_mask_coverage",
-            "GlyphRampFragment",
-            partial,
-        )?;
+        self.write_mask_coverage_fn(out, "glyph_mask_coverage", "GlyphFragment")?;
+        self.write_mask_coverage_fn(out, "glyph_ramp_mask_coverage", "GlyphRampFragment")?;
         for (fn_name, struct_name) in [
             ("shape_coverage", "ShapeFragment"),
             ("glyph_coverage", "GlyphFragment"),
@@ -494,15 +472,21 @@ impl fmt::Display for FragmentInterface {
             ("glyph_ramp_coverage", "GlyphRampFragment"),
             ("indexed_coverage", "IndexedFragment"),
         ] {
-            write_coverage_fn(out, fn_name, struct_name, partial, self.has_clips)?;
+            self.write_coverage_fn(out, fn_name, struct_name)?;
         }
         Ok(())
     }
 }
 
 pub(crate) fn fragment_interface_wgsl(features: ShaderFeatures) -> String {
+    let has_partial_coverage = features.contains(ShaderFeature::PartialCoverage);
     FragmentInterface {
-        has_partial_coverage: features.contains(ShaderFeature::PartialCoverage),
+        mode: if has_partial_coverage {
+            &PARTIAL_COVERAGE_MODE
+        } else {
+            &FULL_COVER_MODE
+        },
+        has_partial_coverage,
         has_clips: features.contains(ShaderFeature::Clips),
         has_gradient: features.contains(ShaderFeature::Gradient),
     }

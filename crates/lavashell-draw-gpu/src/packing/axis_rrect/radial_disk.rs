@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::geometry::AxisRrectGeometry;
 use super::split::{fragment_quad_count, trim_outside};
+use crate::WorkingSpace;
 use lavashell_draw::{
     BlendMode, Brush, DrawError, GradientExtend, GradientKind, GradientSpec, GradientStop, Paint,
     PixelRect, PrimitiveOp, PrimitivePaint, RAMP_SAMPLES, UnitInterval, WorkingColor,
 };
-use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
+use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
 const SRGB_LINEAR_SLOPE: f64 = 12.92;
 const SRGB_HALF_LSB: f64 = 0.5 / 255.0;
 const STRAIGHT_EDGE_PEAK_D_UNCOVERED: f64 = 1.0 / 16.0;
 const SIMILARITY_TOLERANCE: f64 = 16.0 * f64::EPSILON;
-const SLAB_HALF_CUTS: usize = 4;
-const SLAB_BANDS_PER_HALF: u32 = 5;
+const FRAGMENT_QUAD_PIXELS: f64 = 4.0;
+const MIN_ABSOLUTE_QUAD_SAVING: f64 = 16.0;
+const MIN_RELATIVE_QUAD_SAVING: f64 = 1.0 / 256.0;
 
 #[derive(Clone, Copy)]
 pub(super) struct LocalRadialDisk {
@@ -137,6 +139,7 @@ fn boundary_error_invisible(
     group_opacity: f64,
     r_grad: f64,
     r_inscribed: f64,
+    working_space: WorkingSpace,
 ) -> bool {
     let stops: Vec<GradientStop> = spec.stops().iter().collect();
     let Some(&last) = stops.last() else {
@@ -149,7 +152,7 @@ fn boundary_error_invisible(
     if r_inscribed - FRAC_1_SQRT_2 > r_grad + f32_margin {
         return true;
     }
-    if last.color().alpha() != UnitInterval::ZERO {
+    if working_space != WorkingSpace::LinearSrgb || last.color().alpha() != UnitInterval::ZERO {
         return false;
     }
     let t_edge = ((r_inscribed - FRAC_1_SQRT_2) / r_grad).max(0.0);
@@ -202,6 +205,7 @@ pub(super) fn zero_edge_radial_disk(
     op: &PrimitiveOp,
     geometry: &AxisRrectGeometry,
     narrowed: &AxisRrectGeometry,
+    working_space: WorkingSpace,
 ) -> Option<LocalRadialDisk> {
     if op.blend() != BlendMode::SrcOver {
         return None;
@@ -250,54 +254,80 @@ pub(super) fn zero_edge_radial_disk(
     let r_inscribed = inscribed_disk_radius(geometry, gx, gy, r_grad)
         .min(inscribed_disk_radius(narrowed, gx, gy, r_grad));
     let group_opacity = op.group_opacity().map_or(1.0, UnitInterval::get);
-    boundary_error_invisible(spec, group_opacity, r_grad, r_inscribed).then_some(disk)
+    boundary_error_invisible(spec, group_opacity, r_grad, r_inscribed, working_space)
+        .then_some(disk)
+}
+
+fn push_merged_band(bands: &mut Vec<PixelRect>, tight: PixelRect) {
+    if let Some(previous) = bands.last_mut()
+        && previous.max_y().total_cmp(&tight.min_y()).is_eq()
+    {
+        let merged = previous.union(tight);
+        if fragment_quad_count(merged)
+            <= fragment_quad_count(*previous) + fragment_quad_count(tight)
+        {
+            *previous = merged;
+            return;
+        }
+    }
+    bands.push(tight);
+}
+
+fn subdivide_monotonic_band(
+    geometry: &AxisRrectGeometry,
+    band: PixelRect,
+    min_saved_quads: f64,
+    out: &mut Vec<PixelRect>,
+) -> Result<(), DrawError> {
+    let mid_y = f64::midpoint(band.min_y(), band.max_y()).round();
+    if mid_y > band.min_y() && mid_y < band.max_y() {
+        let top_raw = PixelRect::from_edges(band.min_x(), band.min_y(), band.max_x(), mid_y)?;
+        let bottom_raw = PixelRect::from_edges(band.min_x(), mid_y, band.max_x(), band.max_y())?;
+        let top = trim_outside(geometry, top_raw)?;
+        let bottom = trim_outside(geometry, bottom_raw)?;
+        let split_quads =
+            top.map_or(0.0, fragment_quad_count) + bottom.map_or(0.0, fragment_quad_count);
+        if fragment_quad_count(band) - split_quads >= min_saved_quads {
+            if let Some(top) = top {
+                subdivide_monotonic_band(geometry, top, min_saved_quads, out)?;
+            }
+            if let Some(bottom) = bottom {
+                subdivide_monotonic_band(geometry, bottom, min_saved_quads, out)?;
+            }
+            return Ok(());
+        }
+    }
+    push_merged_band(out, band);
+    Ok(())
 }
 
 pub(super) fn cover_disk_with_rects(
     disk: LocalRadialDisk,
     quads: &[PixelRect],
 ) -> Result<Vec<PixelRect>, DrawError> {
-    let gy = disk.center[1];
-    let r = disk.radius;
-    let mut raw_cuts = [0.0_f64; SLAB_HALF_CUTS * 2];
-    for (index, step) in [1_u32, 2, 3, 4].into_iter().enumerate() {
-        let offset = r * (f64::from(step) * FRAC_PI_2 / f64::from(SLAB_BANDS_PER_HALF)).sin();
-        raw_cuts[SLAB_HALF_CUTS - 1 - index] = (gy - offset).round();
-        raw_cuts[SLAB_HALF_CUTS + index] = (gy + offset).round();
-    }
+    let disk_quads = (PI * disk.radius * disk.radius) / FRAGMENT_QUAD_PIXELS;
+    let min_saved_quads = (disk_quads * MIN_RELATIVE_QUAD_SAVING).max(MIN_ABSOLUTE_QUAD_SAVING);
+    let equator = disk.center[1].round();
 
     let mut covered = Vec::new();
     for &quad in quads {
         let Some(trimmed) = trim_outside(&disk.geometry, quad)? else {
             continue;
         };
-        let mut cuts = Vec::with_capacity(10);
-        cuts.push(trimmed.min_y());
-        for cut in raw_cuts {
-            if cut > cuts[cuts.len() - 1] && cut < trimmed.max_y() {
-                cuts.push(cut);
+        let mut bands = Vec::new();
+        if equator > trimmed.min_y() && equator < trimmed.max_y() {
+            let upper =
+                PixelRect::from_edges(trimmed.min_x(), trimmed.min_y(), trimmed.max_x(), equator)?;
+            let lower =
+                PixelRect::from_edges(trimmed.min_x(), equator, trimmed.max_x(), trimmed.max_y())?;
+            if let Some(upper) = trim_outside(&disk.geometry, upper)? {
+                subdivide_monotonic_band(&disk.geometry, upper, min_saved_quads, &mut bands)?;
             }
-        }
-        cuts.push(trimmed.max_y());
-
-        let mut bands: Vec<PixelRect> = Vec::with_capacity(cuts.len().saturating_sub(1));
-        for pair in cuts.windows(2) {
-            let band = PixelRect::from_edges(trimmed.min_x(), pair[0], trimmed.max_x(), pair[1])?;
-            let Some(tight) = trim_outside(&disk.geometry, band)? else {
-                continue;
-            };
-            if let Some(previous) = bands.last_mut()
-                && previous.max_y().total_cmp(&tight.min_y()).is_eq()
-            {
-                let merged = previous.union(tight);
-                if fragment_quad_count(merged)
-                    <= fragment_quad_count(*previous) + fragment_quad_count(tight)
-                {
-                    *previous = merged;
-                    continue;
-                }
+            if let Some(lower) = trim_outside(&disk.geometry, lower)? {
+                subdivide_monotonic_band(&disk.geometry, lower, min_saved_quads, &mut bands)?;
             }
-            bands.push(tight);
+        } else {
+            subdivide_monotonic_band(&disk.geometry, trimmed, min_saved_quads, &mut bands)?;
         }
         covered.extend(bands);
     }

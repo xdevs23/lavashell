@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_draw_shaders::records::Words;
+use lavashell_draw_shaders::records::{InstanceRecord, Words};
 use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
 use lavashell_draw_shaders::{ShaderFeature, ShaderFeatures};
 use lavashell_enum_values::FlagSet;
@@ -26,25 +26,30 @@ impl PieceNeeds {
         Self::feature(ShaderFeature::PartialCoverage)
     }
 
-    pub(super) fn for_box_clip(has_box_clip: bool) -> Self {
-        if has_box_clip {
+    pub(super) fn for_instance(shape: Words, clips: Words) -> Self {
+        let partial_rect = shape[0] == ShapeKind::Rect.code() && shape[2] == 0;
+        let has_box_clip = clips[2] != 0;
+        if partial_rect || has_box_clip {
             Self::partial_coverage()
         } else {
             Self::default()
         }
     }
 
-    pub(super) fn for_rect_shape(shape: Words) -> Self {
-        if shape[0] == ShapeKind::Rect.code() && shape[2] == 0 {
+    pub(super) fn for_records(records: &[InstanceRecord]) -> Self {
+        if records
+            .iter()
+            .any(|record| Self::for_instance(record.shape, record.clips) != Self::default())
+        {
             Self::partial_coverage()
         } else {
             Self::default()
         }
     }
 
-    pub(super) fn has_curved_clips(self) -> bool {
-        self.regions > 0
-            || self.features.without(ShaderFeature::PartialCoverage) != ShaderFeatures::default()
+    pub(super) fn is_only_box_coverage(self) -> bool {
+        self.regions == 0
+            && self.features.without(ShaderFeature::PartialCoverage) == ShaderFeatures::default()
     }
 
     pub(super) fn and(self, other: Self) -> Self {

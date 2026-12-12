@@ -184,7 +184,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 shape,
                 &quads,
                 domain.clip,
-                PieceNeeds::for_rect_shape(shape),
+                PieceNeeds::default(),
                 dependence,
             )?;
             return Ok(AxisPackOutcome::Packed(pieces));
@@ -201,7 +201,9 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let clip = domain.clip.without_redundant_box_clip(record.bounds);
         let dependence = AxisPlacementDependence::RequiresBoxPlacementClip(region);
         let narrowed = AxisRrectGeometry::from_record(record);
-        if let Some(disk) = radial_disk::zero_edge_radial_disk(op, &geometry, &narrowed) {
+        if let Some(disk) =
+            radial_disk::zero_edge_radial_disk(op, &geometry, &narrowed, self.working_space)
+        {
             let cover = radial_disk::cover_disk_with_rects(disk, &quads)?;
             if cover.is_empty() {
                 return Ok(AxisPackOutcome::Packed(Vec::new()));
@@ -267,9 +269,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let rect_shape = (!split.interior.is_empty())
             .then(|| rect_shape_words_for(packed.at, record.bounds, &split.interior))
             .transpose()?;
-        let rect_needs = template
-            .needs
-            .and(rect_shape.map_or(PieceNeeds::default(), PieceNeeds::for_rect_shape));
+        let rect_needs = template.needs;
         let rim_shape = [ShapeKind::AxisRoundedRect.code(), packed.at, 0, 0];
         let rim_needs = template
             .needs
@@ -292,21 +292,14 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                     ..template.record
                 });
             }
-            let instances = self.pack_instances(records)?;
-            return Ok(vec![OpPiece {
-                range: self.target,
-                drawn: all_quads,
-                coverage: Coverage::Shared,
-                mask: None,
-                image: template.image,
-                instances,
-                needs: if split.rim.is_empty() {
-                    rect_needs
-                } else {
-                    rim_needs
-                },
-                axis_placement: dependence,
-            }]);
+            let needs = if split.rim.is_empty() {
+                rect_needs
+            } else {
+                rim_needs
+            };
+            let piece =
+                self.records_piece(all_quads, None, template.image, records, needs, dependence)?;
+            return Ok(vec![piece]);
         }
         let mut pieces = Vec::with_capacity(2);
         if let Some(rect_shape) = rect_shape

@@ -129,6 +129,16 @@ impl SurfacePacker {
         self.atlas_host.frames = progress;
         self.atlas.start_frame(&self.atlas_host);
         self.space.start_frame();
+        if working_space == crate::WorkingSpace::LinearSrgb {
+            let prepared = self.frame.prepare_working_space(
+                plan,
+                OutputColorSpace::SrgbRgba8EncodedOnWrite,
+                RootStart::Planned,
+                &self.atlas,
+            )?;
+            assert_eq!(prepared, crate::WorkingSpace::LinearSrgb);
+            assert!(self.frame.try_place_prepared_ramps(&mut self.atlas));
+        }
         self.frame.pack_in_space(
             plan,
             FrameShading {
