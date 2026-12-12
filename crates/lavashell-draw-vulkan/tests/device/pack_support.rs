@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::VulkanTestFailure;
-use lavashell_draw::{AtlasFormat, ExternalImageId, FramesInFlight, GlyphAtlasHost, ProgramId};
-use lavashell_draw_gpu::{
-    BoundExternalImages, MaskStaging, ProgramSupport, SampledExternal, TexelStaging,
+use lavashell_draw::{
+    AtlasFormat, ExecutionPlan, ExternalImageId, FramesInFlight, GlyphAtlas, GlyphAtlasHost,
+    OutputHeadroom, ProgramId,
 };
+use lavashell_draw_gpu::{
+    BoundExternalImages, FrameData, FrameShading, InstanceSpace, MaskStaging, PathTileCache,
+    PieceRouting, ProgramSupport, RootInputs, RootStart, SampledExternal, SurfacePacking,
+    TexelStaging, WorkingSpace,
+};
+use lavashell_draw_shaders::{DualSource, Partition};
+use lavashell_draw_vulkan::VulkanDrawError;
 use lavashell_test_draw_gpu::StandInSampling;
 use std::num::NonZeroUsize;
 
@@ -54,4 +61,43 @@ pub(super) fn mask_staging() -> Result<MaskStaging, VulkanTestFailure> {
             offset_alignment: texel_bytes,
         })
     })
+}
+
+pub(super) fn pack_specialized(
+    plan: &ExecutionPlan,
+) -> Result<FrameData<StandInSampling>, VulkanTestFailure> {
+    let host = TestAtlasHost;
+    let mut atlas = GlyphAtlas::new(&host);
+    atlas.start_frame(&host);
+    let mut space = InstanceSpace::new(());
+    space.start_frame();
+    let mut path_tiles = PathTileCache::default();
+    let mut frame = FrameData::new(mask_staging()?);
+    let partition = Partition::specialized();
+    frame
+        .pack_in_space(
+            plan,
+            FrameShading {
+                dual_source: DualSource::Supported,
+                programs: &NoPrograms,
+                routing: PieceRouting {
+                    partition: &partition,
+                    workload: None,
+                },
+            },
+            RootInputs {
+                external: &NoExternals,
+                start: RootStart::Planned,
+                output_headroom: OutputHeadroom::Unbounded,
+            },
+            SurfacePacking {
+                atlas: &mut atlas,
+                space: &mut space,
+                path_tiles: &mut path_tiles,
+            },
+            FramesInFlight::default(),
+            WorkingSpace::LinearRec2020,
+        )
+        .map_err(VulkanDrawError::from)?;
+    Ok(frame)
 }

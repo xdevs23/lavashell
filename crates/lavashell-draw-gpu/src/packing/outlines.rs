@@ -164,6 +164,10 @@ pub(super) fn rect_shape_words_for(
     Ok([ShapeKind::Rect.code(), at, u32::from(full_pixel), 0])
 }
 
+pub(super) fn rect_is_integer_covered(shape: Words) -> bool {
+    shape[0] == ShapeKind::Rect.code() && shape[2] != 0
+}
+
 pub(super) fn encloses(outer: PixelRect, inner: PixelRect) -> bool {
     outer.min_x() <= inner.min_x()
         && outer.min_y() <= inner.min_y()

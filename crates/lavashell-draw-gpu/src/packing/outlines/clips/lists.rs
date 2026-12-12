@@ -103,11 +103,15 @@ pub(in crate::packing) struct PackedClip {
 }
 
 impl PackedClip {
+    pub(in crate::packing) const fn has_box_clip(&self) -> bool {
+        self.words[2] != 0
+    }
+
     pub(in crate::packing) fn without_redundant_box_clip(self, bounds: [f32; 4]) -> Self {
         let is_box_only = self.needs == PieceNeeds::default()
             && self.words[0] == 0
             && self.words[1] == 0
-            && self.words[2] == 1;
+            && self.has_box_clip();
         let encloses_bounds = self.bounds[0] <= bounds[0]
             && self.bounds[1] <= bounds[1]
             && bounds[2] <= self.bounds[2]

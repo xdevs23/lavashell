@@ -161,8 +161,8 @@ fn brushing_routes(
     brushing: Brushing,
     base: &[BlendRoute],
 ) -> impl Iterator<Item = BlendRoute> + '_ {
-    let overwrite =
-        matches!(brushing, Brushing::Shape | Brushing::Ramp).then_some(BlendRoute::Overwrite);
+    let overwrite = matches!(brushing, Brushing::Shape | Brushing::Ramp | Brushing::Layer)
+        .then_some(BlendRoute::Overwrite);
     base.iter().copied().chain(overwrite)
 }
 
@@ -289,5 +289,27 @@ impl WebGpuPipelines {
 impl ProgramSupport for WebGpuPipelines {
     fn draws_program(&self, program: ProgramId) -> bool {
         self.registered.contains(&program)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PipelineKey, blend_routes, brushing_routes, every_key};
+    use lavashell_draw::ProgramLayer;
+    use lavashell_draw_shaders::{BlendRoute, Brushing, DualSource, Partition, ShaderGroup};
+
+    #[test]
+    fn layer_brushing_precompiles_overwrite_pipeline_keys() {
+        let base = blend_routes(DualSource::Supported);
+        let layer_routes: Vec<BlendRoute> = brushing_routes(Brushing::Layer, &base).collect();
+        assert!(layer_routes.contains(&BlendRoute::Overwrite));
+
+        let partition = Partition::full();
+        let keys = every_key(DualSource::Supported, &partition, &ProgramLayer::default());
+        assert!(keys.contains(&PipelineKey::Draw(
+            Brushing::Layer,
+            BlendRoute::Overwrite,
+            ShaderGroup::full(),
+        )));
     }
 }

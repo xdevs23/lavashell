@@ -85,7 +85,7 @@ fn blurring_columns_and_rows(columns: u32, rows: u32) -> TestStep {
                 radius: 1,
                 kernel_at: 0,
             },
-            run: blended(),
+            runs: vec![blended()],
         }),
         following: Vec::new(),
     }
@@ -239,7 +239,7 @@ fn batched_multilevel_backdrops_size_scratch_from_their_packed_half_scale_envelo
                     radius: 2,
                     kernel_at: 0,
                 },
-                run: blended(),
+                runs: vec![blended()],
             },
             more: vec![BackdropDraw {
                 written: dock.clone(),
@@ -252,7 +252,7 @@ fn batched_multilevel_backdrops_size_scratch_from_their_packed_half_scale_envelo
                     radius: 2,
                     kernel_at: 0,
                 },
-                run: blended(),
+                runs: vec![blended()],
             }],
         },
         following: Vec::new(),

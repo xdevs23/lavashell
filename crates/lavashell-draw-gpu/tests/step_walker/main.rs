@@ -248,7 +248,7 @@ fn blurred(read: PixelRange) -> TestStep {
                 radius: 1,
                 kernel_at: 0,
             },
-            run: numbered(7..8, blended()),
+            runs: vec![numbered(7..8, blended())],
         }),
         following: Vec::new(),
     }

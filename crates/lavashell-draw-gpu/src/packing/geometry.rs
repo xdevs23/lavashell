@@ -28,7 +28,8 @@ use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
 use lavashell_draw_shaders::{Coverage, ShaderFeature};
 pub(super) use paint::{InstanceTemplate, PackedPaint};
 pub(super) use quads::{
-    INSET_OF_THE_ARC_MIDPOINT_PER_RADIUS, covered_hole, edge_quads, instance_quads, rect_area,
+    INSET_OF_THE_ARC_MIDPOINT_PER_RADIUS, covered_hole, edge_quads, instance_quads, quads_bounds,
+    quads_bounds_f32, rect_area,
 };
 use std::ops::Range;
 

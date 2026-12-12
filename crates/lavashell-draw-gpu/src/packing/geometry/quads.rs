@@ -1,11 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_draw::{PixelRect, RoundedRectShape};
+use crate::word_space::{narrow_to_f32, rect_edges};
+use lavashell_draw::{DrawError, PixelRect, RoundedRectShape};
 use std::f64::consts::FRAC_1_SQRT_2;
 
 pub(crate) const INSET_OF_THE_ARC_MIDPOINT_PER_RADIUS: f64 = 1.0 - FRAC_1_SQRT_2;
 
 pub(crate) fn rect_area(rect: PixelRect) -> f64 {
     rect.width() * rect.height()
+}
+
+pub(in crate::packing) fn quads_bounds(
+    quads: impl IntoIterator<Item = PixelRect>,
+) -> Option<PixelRect> {
+    quads.into_iter().reduce(PixelRect::union)
+}
+
+pub(in crate::packing) fn quads_bounds_f32(
+    quads: impl IntoIterator<Item = PixelRect>,
+) -> Result<Option<[f32; 4]>, DrawError> {
+    quads_bounds(quads)
+        .map(|bounds| narrow_to_f32(rect_edges(bounds)))
+        .transpose()
 }
 
 pub(crate) fn instance_quads(

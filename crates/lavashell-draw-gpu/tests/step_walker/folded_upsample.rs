@@ -18,7 +18,7 @@ fn a_multilevel_blur_folds_its_final_upsample_into_the_sampled_layer_window()
                 radius: 1,
                 kernel_at: 0,
             },
-            run: numbered(7..8, blended()),
+            runs: vec![numbered(7..8, blended())],
         }),
         following: Vec::new(),
     };
@@ -187,10 +187,10 @@ fn two_disjoint_four_x_backdrops_emit_six_blur_passes_and_quarter_scale_sampled_
             radius: 2,
             kernel_at: 0,
         },
-        run: DrawRun {
+        runs: vec![DrawRun {
             scissor: area,
             ..numbered(instances, blended())
-        },
+        }],
     };
     let step = Step::Backdrop {
         target: 0,

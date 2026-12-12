@@ -107,7 +107,14 @@ pub enum RootStart {
 pub struct BackdropDraw<Sampling> {
     pub written: PixelRange,
     pub blur: BlurJob,
-    pub run: DrawRun<Sampling>,
+    pub runs: Vec<DrawRun<Sampling>>,
+}
+
+impl<Sampling> BackdropDraw<Sampling> {
+    #[must_use]
+    pub fn reads_destination(&self) -> bool {
+        self.runs.iter().any(|run| run.reads.is_some())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -284,7 +291,7 @@ impl<Sampling> Step<Sampling> {
                 following,
                 ..
             } => fade_mixes(fades)
-                .chain(blurs.iter().map(|backdrop| &backdrop.run))
+                .chain(blurs.iter().flat_map(|backdrop| backdrop.runs.iter()))
                 .chain(following.iter().flat_map(GeometryRun::runs))
                 .collect(),
             Self::Composite { filter, run, .. } => filter.iter().chain([run]).collect(),
@@ -302,7 +309,11 @@ impl<Sampling> Step<Sampling> {
                 following,
                 ..
             } => fade_mixes_mut(fades)
-                .chain(blurs.iter_mut().map(|backdrop| &mut backdrop.run))
+                .chain(
+                    blurs
+                        .iter_mut()
+                        .flat_map(|backdrop| backdrop.runs.iter_mut()),
+                )
                 .chain(following.iter_mut().flat_map(GeometryRun::runs_mut))
                 .collect(),
             Self::Composite { filter, run, .. } => filter.iter_mut().chain([run]).collect(),

@@ -70,6 +70,7 @@ pub(crate) fn mask_staging() -> Result<MaskStaging, GpuDrawError> {
 pub(super) struct SurfacePacker {
     pub(super) frame: FrameData<StandInSampling>,
     partition: Partition,
+    pub(super) dual_source: DualSource,
     atlas_host: UnlimitedAtlasHost,
     pub(super) atlas: GlyphAtlas,
     pub(super) space: InstanceSpace<StandInSampling, ()>,
@@ -91,6 +92,7 @@ impl SurfacePacker {
         Ok(Self {
             frame: FrameData::new(mask_staging()?),
             partition,
+            dual_source: DualSource::Supported,
             atlas_host,
             atlas,
             space: InstanceSpace::new(()),
@@ -130,7 +132,7 @@ impl SurfacePacker {
         self.frame.pack_in_space(
             plan,
             FrameShading {
-                dual_source: DualSource::Supported,
+                dual_source: self.dual_source,
                 programs: &NoPrograms,
                 routing: PieceRouting {
                     partition: &self.partition,
@@ -257,8 +259,10 @@ pub(super) fn pack_specialized_in_space(
                 blurs, following, ..
             } => {
                 for backdrop in blurs.iter() {
-                    if let Shading::Built(.., group) = backdrop.run.shading {
-                        backdrop_groups.push(group);
+                    for run in &backdrop.runs {
+                        if let Shading::Built(.., group) = run.shading {
+                            backdrop_groups.push(group);
+                        }
                     }
                 }
                 collect_geometry_runs(following, &packer.frame, &space_bytes, &mut runs);

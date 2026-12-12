@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
+mod axis_backdrop;
 mod axis_band_split;
 mod axis_rrect;
 mod blur_pyramid;

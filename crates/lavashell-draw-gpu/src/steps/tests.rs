@@ -276,7 +276,7 @@ fn runs_mut_visits_and_updates_every_run_across_geometry_backdrop_and_composite_
             blurs: BackdropBatch::one(BackdropDraw {
                 written: range.clone(),
                 blur: job(1),
-                run: draw_run(rects, 5),
+                runs: vec![draw_run(rects, 5)],
             }),
             following: vec![
                 GeometryRun::Draw(draw_run(rects, 6)),
@@ -335,4 +335,28 @@ fn runs_mut_visits_and_updates_every_run_across_geometry_backdrop_and_composite_
             full, full, full, external, full, full, full, full, full, external, full, full
         ]
     );
+}
+
+#[test]
+fn backdrop_draw_reads_destination_checks_every_run() {
+    let range = PixelRange {
+        columns: 0..16,
+        rows: 0..16,
+    };
+    let rects = Shading::Built(Brushing::Layer, MenuGroup::Rects.group());
+    let non_reading = BackdropDraw {
+        written: range.clone(),
+        blur: job(1),
+        runs: vec![draw_run(rects, 0), draw_run(rects, 1)],
+    };
+    assert!(!non_reading.reads_destination());
+
+    let mut reading_run = draw_run(rects, 2);
+    reading_run.reads = Some(range.clone());
+    let mixed = BackdropDraw {
+        written: range,
+        blur: job(1),
+        runs: vec![draw_run(rects, 0), reading_run],
+    };
+    assert!(mixed.reads_destination());
 }

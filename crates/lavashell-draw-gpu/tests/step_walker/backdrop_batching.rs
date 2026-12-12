@@ -29,10 +29,10 @@ fn backdrop_draw(
             radius: 2,
             kernel_at: 0,
         },
-        run: DrawRun {
+        runs: vec![DrawRun {
             scissor: area,
             ..numbered(instances, blended())
-        },
+        }],
     }
 }
 
@@ -440,11 +440,11 @@ fn destination_reading_backdrop_in_multi_entry_step_stays_unbatched() -> Result<
     let top = pixels(0..400, 0..100);
     let bottom = pixels(0..400, 700..800);
     let mut reading_bottom = backdrop_draw(bottom.clone(), 1, 2..3);
-    reading_bottom.run = DrawRun {
+    reading_bottom.runs = vec![DrawRun {
         scissor: bottom.clone(),
         reads: Some(bottom),
         ..numbered(2..3, reading_its_destination(blended()))
-    };
+    }];
     let step = Step::Backdrop {
         target: 0,
         fades: Vec::new(),

@@ -288,7 +288,11 @@ fn backdrop_blur_and_composite_strictly_inside_a_rounded_clips_inscribed_band_dr
     })?;
     assert_eq!(
         packed.backdrop_groups,
-        [MenuGroup::Curves.group(), MenuGroup::Clipped.group()]
+        [
+            MenuGroup::Rects.group(),
+            MenuGroup::AxisRounded.group(),
+            MenuGroup::Clipped.group(),
+        ]
     );
     assert_eq!(
         packed.composite_groups,

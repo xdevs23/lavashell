@@ -121,7 +121,7 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
         let jobs: Vec<&BlurJob> = blurs.iter().map(|backdrop| &backdrop.blur).collect();
         if blurs.count() > 1
             && fades.is_empty()
-            && blurs.iter().all(|backdrop| backdrop.run.reads.is_none())
+            && blurs.iter().all(|backdrop| !backdrop.reads_destination())
             && let Some(shelves) = plan_blur_batch(&jobs, surface)
         {
             let seen = self.recorder.view_of(image);
@@ -141,8 +141,17 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
                 .iter()
                 .zip(std::iter::once(batch.first).chain(batch.more))
             {
-                if let Some(draw) = self.prepare_draw(&backdrop.run, Some((&batch.view, window)))? {
-                    clusters.push_backdrop(draw, backdrop.run.scissor.clone());
+                let mut draws = Vec::with_capacity(backdrop.runs.len());
+                for run in &backdrop.runs {
+                    if let Some(draw) = self.prepare_draw(run, Some((&batch.view, window)))? {
+                        draws.push((draw, run.scissor.clone()));
+                    }
+                }
+                if draws.len() > 1 {
+                    clusters.seed_backdrop(backdrop.written.clone());
+                }
+                for (draw, scissor) in draws {
+                    clusters.push_backdrop(draw, scissor);
                 }
             }
             return self.record_clustered_runs(target, image, clusters, following);
@@ -154,17 +163,33 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
         if let Some((first, middle)) = earlier {
             for backdrop in std::iter::once(first).chain(middle) {
                 let layer = self.backdrop_layer(target, fades, &backdrop.blur)?;
-                self.draw_over(image, &backdrop.run, Some(&layer))?;
+                let mut pending = Pending::new();
+                self.queue_backdrop_runs(image, &mut pending, &backdrop.runs, &layer)?;
+                self.flush(image, &mut pending, &mut None)?;
             }
         }
         let layer = self.backdrop_layer(target, fades, &last.blur)?;
-        if last.run.reads.is_some() {
-            self.draw_over(image, &last.run, Some(&layer))?;
-            return self.record_geometry_runs(target, image, Pending::new(), None, following);
-        }
         let mut pending = Pending::new();
-        self.prepare_into(&mut pending, &last.run, Some((&layer.view, layer.window)))?;
+        self.queue_backdrop_runs(image, &mut pending, &last.runs, &layer)?;
         self.record_geometry_runs(target, image, pending, None, following)
+    }
+
+    fn queue_backdrop_runs(
+        &mut self,
+        image: Recorder::Image,
+        pending: &mut Pending<Recorder::Draw>,
+        runs: &[DrawRun<Recorder::Sampling>],
+        layer: &SampledLayer<Recorder::View>,
+    ) -> Result<(), Recorder::Error> {
+        for run in runs {
+            if run.reads.is_some() {
+                self.flush(image, pending, &mut None)?;
+                self.draw_over(image, run, Some(layer))?;
+            } else {
+                self.prepare_into(pending, run, Some((&layer.view, layer.window)))?;
+            }
+        }
+        Ok(())
     }
 
     fn backdrop_layer(

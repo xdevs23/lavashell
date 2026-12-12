@@ -15,7 +15,7 @@ use super::outlines::{ClipRegion, PackedClip, PlacementClipShape, rect_shape_wor
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::word_space::{narrow_to_f32, rect_edges};
-use lavashell_draw::{PixelRect, PrimitiveOp, PrimitivePaint, PrimitiveShape, ShapeId};
+use lavashell_draw::{DrawError, PixelRect, PrimitiveOp, PrimitivePaint, PrimitiveShape, ShapeId};
 use lavashell_draw_shaders::records::{AxisRrectRecord, InstanceRecord, Words};
 use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
 use lavashell_draw_shaders::{Coverage, ShaderFeature};
@@ -45,6 +45,24 @@ pub(super) struct AxisPieceDomain<'clip> {
 pub(super) struct PackedAxisRrect {
     pub(super) at: u32,
     pub(super) is_sharp: bool,
+}
+
+pub(super) struct AxisQuadSplit {
+    pub(super) interior: Vec<PixelRect>,
+    pub(super) rim: Vec<PixelRect>,
+}
+
+pub(super) fn split_axis_quads_for(
+    geometry: &AxisRrectGeometry,
+    record: AxisRrectRecord,
+    quads: &[PixelRect],
+) -> Result<AxisQuadSplit, DrawError> {
+    let narrowed = AxisRrectGeometry::from_record(record);
+    let split = split::split_axis_quads(geometry, &narrowed, quads)?;
+    Ok(AxisQuadSplit {
+        interior: split.interior,
+        rim: split.rim,
+    })
 }
 
 impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
@@ -122,8 +140,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         if quads.is_empty() {
             return Ok(AxisPackOutcome::Packed(Vec::new()));
         }
-        let narrowed = AxisRrectGeometry::from_record(record);
-        let split = split::split_axis_quads(&geometry, &narrowed, &quads)?;
+        let split = split_axis_quads_for(&geometry, record, &quads)?;
         let clip = domain.clip.without_redundant_box_clip(record.bounds);
         let pieces = self.pack_split_axis_pieces(
             op,
@@ -149,7 +166,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         op: &PrimitiveOp,
         packed: PackedAxisRrect,
         record: AxisRrectRecord,
-        split: &split::SplitAxisQuads,
+        split: &AxisQuadSplit,
         clip: PackedClip,
         dependence: AxisPlacementDependence,
     ) -> Result<Vec<OpPiece<Sampling>>, GpuDrawError> {

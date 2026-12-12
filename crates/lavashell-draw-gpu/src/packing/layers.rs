@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod axis;
+
+use super::axis_rrect::AxisRrectGeometry;
 use super::needs::PieceNeeds;
-use super::outlines::ClipRegion;
+use super::outlines::{ClipRegion, PackedClip};
 use super::{Packing, local_edges, premultiplied_in, range_edges};
 use crate::error::{CountedValue, GpuDrawError};
 use crate::frame_inputs::ExternalSamplingKey;
@@ -9,15 +12,39 @@ use crate::scratch_size::plan_blur_batch;
 use crate::steps::{
     BackdropBatch, BackdropDraw, BlurJob, DrawRun, FadeBelow, GeometryRun, Shading, Step,
 };
-use crate::word_space::narrow_to_f32;
+use crate::word_space::{narrow_to_f32, rect_edges};
 use crate::workload::DrawnShading;
 use lavashell_draw::{
     BackdropBlurPass, BlendMode, BlurPyramidPlan, CompositePass, GroupLayer, OpenedGroup,
     PixelRange, PixelRect, Placement, TimingLabel, UnitInterval,
 };
-use lavashell_draw_shaders::records::InstanceRecord;
+use lavashell_draw_shaders::records::{InstanceRecord, Words};
 use lavashell_draw_shaders::shader_codes::{BrushKind, LayerTint, ShaderCode, ShapeKind};
 use lavashell_draw_shaders::{BlendRoute, Brushing, Coverage};
+
+#[derive(Clone, Copy)]
+struct BackdropSurface {
+    tint: LayerTint,
+    color: [f32; 4],
+    placement: [u32; 4],
+}
+
+#[derive(Clone, Copy)]
+struct BackdropDomain<'written> {
+    written: &'written PixelRange,
+    local_quad: PixelRect,
+    axis: Option<AxisRrectGeometry>,
+    clip: PackedClip,
+    placement_needs: PieceNeeds,
+}
+
+#[derive(Clone, Copy)]
+struct LayerRunSpec {
+    shape: Words,
+    clip: PackedClip,
+    route: BlendRoute,
+    needs: PieceNeeds,
+}
 
 pub(super) enum BackdropFold<Sampling> {
     Folded,
@@ -33,10 +60,10 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let Some(written) = backdrop.written().pixel_range(self.extent) else {
             return Ok(());
         };
-        let region = self.outline(backdrop.region())?;
+        let axis = AxisRrectGeometry::of(&self.shape(backdrop.region()));
         let local = local_edges(&written, backdrop.placement());
         let local_quad = PixelRect::from_edges(local[0], local[1], local[2], local[3])?;
-        let local_region = ClipRegion::with_axis_shape(local_quad, region.axis);
+        let local_region = ClipRegion::with_axis_shape(local_quad, axis);
         let clip = self.clip_within(backdrop.clip(), local_region)?;
         let placement = self.placement(backdrop.placement())?;
         let placement_needs = match local_region.placed_by(backdrop.placement()) {
@@ -50,38 +77,31 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             ),
             None => (LayerTint::Plain, [0.0; 4]),
         };
-        let instances = self.push_instances([InstanceRecord {
-            quad: narrow_to_f32(local)?,
-            clip_bounds: clip.bounds,
+        let surface = BackdropSurface {
+            tint,
             color,
-            shape: region.filled_within(&[local_quad])?,
-            clips: clip.words,
-            paint: [BrushKind::Layer.code(), 0, tint.code(), 0],
-            paint_x: [0.0, 0.0, 0.0, 1.0],
-            paint_y: [0.0; 4],
             placement,
-        }])?;
+        };
+        let domain = BackdropDomain {
+            written: &written,
+            local_quad,
+            axis,
+            clip,
+            placement_needs,
+        };
+        let runs = self.backdrop_runs(backdrop, domain, surface)?;
+        if runs.is_empty() {
+            return Ok(());
+        }
         let blur = self.blur(backdrop.plan(), &written)?;
         let fades = self.fades_read_through(backdrop.enclosing_groups(), &blur.read)?;
-        let route = self.dual_source.route(BlendMode::Src, Coverage::Shared);
-        let needs = region.fill_needs().and(clip.needs).and(placement_needs);
-        let shading = self.routed_layer(route, needs, &written);
         let target = backdrop.target().slot();
         let draw = BackdropDraw {
-            written: written.clone(),
+            written,
             blur,
-            run: DrawRun {
-                shading,
-                mode: BlendMode::Src,
-                route,
-                instances,
-                reads: route.reads_destination().then(|| written.clone()),
-                scissor: written,
-                mask: None,
-                image: None,
-            },
+            runs,
         };
-        if fades.is_empty() && draw.run.reads.is_none() && self.last_step_matches_timing(timed) {
+        if fades.is_empty() && !draw.reads_destination() && self.last_step_matches_timing(timed) {
             let surface = [self.extent.width(), self.extent.height()];
             if let Some(Step::Backdrop {
                 target: backdrop_target,
@@ -93,7 +113,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 && existing_fades.is_empty()
                 && following.is_empty()
                 && blurs.iter().all(|earlier| {
-                    earlier.run.reads.is_none()
+                    !earlier.reads_destination()
                         && covers_no_pixels(&overlap(&earlier.written, &draw.blur.read))
                         && covers_no_pixels(&overlap(&earlier.written, &draw.written))
                 })
@@ -116,6 +136,83 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             following: Vec::new(),
         });
         Ok(())
+    }
+
+    fn backdrop_runs(
+        &mut self,
+        backdrop: &BackdropBlurPass,
+        domain: BackdropDomain<'_>,
+        surface: BackdropSurface,
+    ) -> Result<Vec<DrawRun<Sampling>>, GpuDrawError> {
+        if domain.clip.needs == PieceNeeds::default()
+            && domain.placement_needs == PieceNeeds::default()
+            && let Some(axis_geometry) = domain.axis
+            && let Some((record, is_sharp)) = axis_geometry.record()?
+        {
+            return self.axis_backdrop_runs(
+                backdrop,
+                domain,
+                axis::AxisBackdropShape {
+                    geometry: axis_geometry,
+                    record,
+                    is_sharp,
+                },
+                surface,
+            );
+        }
+        let region = self.outline(backdrop.region())?;
+        let route = self.dual_source.route(BlendMode::Src, Coverage::Shared);
+        let needs = region
+            .fill_needs()
+            .and(domain.clip.needs)
+            .and(domain.placement_needs);
+        Ok(vec![self.layer_run(
+            &[domain.local_quad],
+            surface,
+            LayerRunSpec {
+                shape: region.filled_within(&[domain.local_quad])?,
+                clip: domain.clip,
+                route,
+                needs,
+            },
+            domain.written.clone(),
+        )?])
+    }
+
+    fn layer_run(
+        &mut self,
+        quads: &[PixelRect],
+        surface: BackdropSurface,
+        spec: LayerRunSpec,
+        scissor: PixelRange,
+    ) -> Result<DrawRun<Sampling>, GpuDrawError> {
+        let records = (quads.iter())
+            .map(|&quad| {
+                Ok(InstanceRecord {
+                    quad: narrow_to_f32(rect_edges(quad))?,
+                    clip_bounds: spec.clip.bounds,
+                    color: surface.color,
+                    shape: spec.shape,
+                    clips: spec.clip.words,
+                    paint: [BrushKind::Layer.code(), 0, surface.tint.code(), 0],
+                    paint_x: [0.0, 0.0, 0.0, 1.0],
+                    paint_y: [0.0; 4],
+                    placement: surface.placement,
+                })
+            })
+            .collect::<Result<Vec<_>, GpuDrawError>>()?;
+        let instances = self.push_instances(records)?;
+        let shading = self.routed_layer(spec.route, spec.needs, &scissor);
+        Ok(DrawRun {
+            shading,
+            mode: BlendMode::Src,
+            route: spec.route,
+            instances,
+            reads: spec.route.reads_destination().then(|| scissor.clone()),
+            scissor,
+            mask: None,
+            image: None,
+        })
     }
 
     pub(super) fn folding_backdrop_regions(
@@ -141,7 +238,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         Some(
             blurs
                 .iter()
-                .map(|backdrop| backdrop.run.scissor.clone())
+                .map(|backdrop| backdrop.written.clone())
                 .collect(),
         )
     }
@@ -357,7 +454,7 @@ fn is_foldable_backdrop<Sampling>(
 ) -> bool {
     backdrop_target == target
         && following.is_empty()
-        && blurs.iter().all(|backdrop| backdrop.run.reads.is_none())
+        && blurs.iter().all(|backdrop| !backdrop.reads_destination())
 }
 
 fn symmetric_kernel(plan: BlurPyramidPlan) -> Result<Vec<[f32; 4]>, GpuDrawError> {

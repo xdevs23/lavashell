@@ -129,7 +129,7 @@ pub fn backdrop<Sampling>(
         blurs: BackdropBatch::one(BackdropDraw {
             written: range(),
             blur: blur_job(),
-            run,
+            runs: vec![run],
         }),
         following: Vec::new(),
     }

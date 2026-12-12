@@ -4,13 +4,38 @@ mod following_split;
 use crate::error::GpuDrawError;
 use crate::packing::FrameData;
 use crate::packing::test_support::{NoExternalImages, SurfacePacker};
-use crate::steps::Step;
+use crate::steps::{Shading, Step};
 use lavashell_draw::{
-    BackdropBlur, BlurEdgeMode, FramePlanner, FrameSession, Group, LeafDraft, OutputColorSpace,
-    Paint, PixelExtent, PixelRect, PositiveScalar, RoundedRect, TimingLabel, UnitInterval,
-    WorkingColor,
+    AffineTransform, BackdropBlur, BlendMode, BlurEdgeMode, CornerRadii, FramePlanner,
+    FrameSession, Group, LeafDraft, OutputColorSpace, Paint, PixelExtent, PixelRect,
+    PositiveScalar, RetainedLeaf, RoundedRect, TimingLabel, UnitInterval, WorkingColor,
 };
+use lavashell_draw_shaders::{BlendRoute, Brushing, DualSource, MenuGroup, Partition};
 use lavashell_test_draw_gpu::StandInSampling;
+
+fn pack_specialized_frame(
+    width: u32,
+    height: u32,
+    dual_source: DualSource,
+    record: impl FnOnce(&mut LeafDraft) -> Result<(), GpuDrawError>,
+) -> Result<FrameData<StandInSampling>, GpuDrawError> {
+    let extent = PixelExtent::new(width, height)?;
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(extent);
+    let mut drawn = Ok(());
+    draft.draw(|leaf| drawn = record(leaf));
+    drawn?;
+    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+    let mut packer = SurfacePacker::with_partition(width.max(height), Partition::specialized())?;
+    packer.dual_source = dual_source;
+    packer.pack_plan(
+        &plan,
+        &NoExternalImages,
+        OutputColorSpace::SrgbRgba8.headroom(),
+        true,
+    )?;
+    Ok(packer.frame)
+}
 
 fn pack_frame(
     width: u32,
@@ -162,5 +187,160 @@ fn backdrops_stay_separate_when_packed_scratch_exceeds_capacity() -> Result<(), 
         Ok(())
     })?;
     assert_eq!(backdrop_steps(&steps), [(1, 0), (1, 0)]);
+    Ok(())
+}
+
+#[test]
+fn axis_rounded_backdrop_splits_interior_to_overwrite_rects_and_rim_to_axis_rounded()
+-> Result<(), GpuDrawError> {
+    let paint = Paint::solid(WorkingColor::from_srgb_u8(180, 200, 230, 255));
+    let dock = RoundedRect::new(
+        PixelRect::from_edges(40.0, 200.0, 360.0, 320.0)?,
+        CornerRadii::uniform(24.0)?,
+    );
+    let sharp = sharp_rect(0.0, 0.0, 400.0, 100.0)?;
+    let frame = pack_specialized_frame(400, 400, DualSource::Supported, |leaf| {
+        leaf.fill_rounded_rect(sharp_rect(0.0, 0.0, 400.0, 400.0)?, paint);
+        leaf.backdrop_blur(blur_box(sharp, 8.0)?);
+        leaf.backdrop_blur(blur_box(dock, 8.0)?);
+        Ok(())
+    })?;
+    let mut blur_runs = Vec::new();
+    for step in &frame.steps {
+        if let Step::Backdrop { blurs, .. } = step {
+            for draw in blurs.iter() {
+                let summary: Vec<_> = draw
+                    .runs
+                    .iter()
+                    .map(|run| (run.shading, run.route))
+                    .collect();
+                blur_runs.push(summary);
+            }
+        }
+    }
+    let rects = Shading::Built(Brushing::Layer, MenuGroup::Rects.group());
+    let axis = Shading::Built(Brushing::Layer, MenuGroup::AxisRounded.group());
+    let dual_src = BlendRoute::DualSource(BlendMode::Src);
+    assert_eq!(
+        blur_runs,
+        [
+            vec![(rects, BlendRoute::Overwrite)],
+            vec![(rects, BlendRoute::Overwrite), (axis, dual_src)],
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn fractional_clip_disables_backdrop_overwrite_while_enclosing_fractional_clip_keeps_it()
+-> Result<(), GpuDrawError> {
+    let paint = Paint::solid(WorkingColor::from_srgb_u8(180, 200, 230, 255));
+    let glass = RoundedRect::new(
+        PixelRect::from_edges(40.0, 40.0, 200.0, 160.0)?,
+        CornerRadii::uniform(16.0)?,
+    );
+    let blur = blur_box(glass, 6.0)?;
+    let leaf = RetainedLeaf::record(|recorded| {
+        recorded.backdrop_blur(blur);
+    })?;
+    let cutting_clip = sharp_rect(60.5, 40.0, 200.0, 160.0)?;
+    let cut_frame = pack_specialized_frame(256, 256, DualSource::Supported, |root| {
+        root.fill_rounded_rect(sharp_rect(0.0, 0.0, 256.0, 256.0)?, paint.clone());
+        root.clipped(cutting_clip, |clipped| {
+            clipped.place_retained(&leaf);
+        });
+        Ok(())
+    })?;
+    let cut_routes: Vec<_> = cut_frame
+        .steps
+        .iter()
+        .flat_map(Step::runs)
+        .filter(|run| matches!(run.shading, Shading::Built(Brushing::Layer, _)))
+        .map(|run| (run.shading, run.route))
+        .collect();
+    let rects = Shading::Built(Brushing::Layer, MenuGroup::Rects.group());
+    let axis = Shading::Built(Brushing::Layer, MenuGroup::AxisRounded.group());
+    let dual_src = BlendRoute::DualSource(BlendMode::Src);
+    assert_eq!(cut_routes, [(rects, dual_src), (axis, dual_src)]);
+
+    let enclosing_clip = sharp_rect(20.5, 20.5, 220.5, 220.5)?;
+    let enclosed_frame = pack_specialized_frame(256, 256, DualSource::Supported, |root| {
+        root.fill_rounded_rect(sharp_rect(0.0, 0.0, 256.0, 256.0)?, paint.clone());
+        root.clipped(enclosing_clip, |clipped| {
+            clipped.place_retained(&leaf);
+        });
+        Ok(())
+    })?;
+    let enclosed_routes: Vec<_> = enclosed_frame
+        .steps
+        .iter()
+        .flat_map(Step::runs)
+        .filter(|run| matches!(run.shading, Shading::Built(Brushing::Layer, _)))
+        .map(|run| (run.shading, run.route))
+        .collect();
+    assert_eq!(
+        enclosed_routes,
+        [(rects, BlendRoute::Overwrite), (axis, dual_src)]
+    );
+
+    let rotated_frame = pack_specialized_frame(256, 256, DualSource::Supported, |root| {
+        root.fill_rounded_rect(sharp_rect(0.0, 0.0, 256.0, 256.0)?, paint);
+        root.transformed(AffineTransform::rotation(0.25)?, |rotated| {
+            rotated.backdrop_blur(blur);
+        });
+        Ok(())
+    })?;
+    let rotated_routes: Vec<_> = rotated_frame
+        .steps
+        .iter()
+        .flat_map(Step::runs)
+        .filter(|run| matches!(run.shading, Shading::Built(Brushing::Layer, _)))
+        .map(|run| (run.shading, run.route))
+        .collect();
+    assert_eq!(
+        rotated_routes,
+        [(
+            Shading::Built(Brushing::Layer, MenuGroup::Curves.group()),
+            dual_src
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn axis_rounded_backdrop_without_dual_source_orders_destination_reading_rim_before_overwrite_interior()
+-> Result<(), GpuDrawError> {
+    let paint = Paint::solid(WorkingColor::from_srgb_u8(180, 200, 230, 255));
+    let dock = RoundedRect::new(
+        PixelRect::from_edges(40.0, 200.0, 360.0, 320.0)?,
+        CornerRadii::uniform(24.0)?,
+    );
+    let frame = pack_specialized_frame(400, 400, DualSource::Unsupported, |leaf| {
+        leaf.fill_rounded_rect(sharp_rect(0.0, 0.0, 400.0, 400.0)?, paint);
+        leaf.backdrop_blur(blur_box(dock, 8.0)?);
+        Ok(())
+    })?;
+    let layer_runs: Vec<_> = frame
+        .steps
+        .iter()
+        .flat_map(Step::runs)
+        .filter(|run| matches!(run.shading, Shading::Built(Brushing::Layer, _)))
+        .map(|run| (run.shading, run.route, run.reads.is_some()))
+        .collect();
+    assert_eq!(
+        layer_runs,
+        [
+            (
+                Shading::Built(Brushing::Layer, MenuGroup::AxisRounded.group()),
+                BlendRoute::DestinationRead,
+                true,
+            ),
+            (
+                Shading::Built(Brushing::Layer, MenuGroup::Rects.group()),
+                BlendRoute::Overwrite,
+                false,
+            ),
+        ]
+    );
     Ok(())
 }
