@@ -5,13 +5,14 @@ mod canvas_tests;
 mod shown;
 
 pub(super) use canvas::{Canvas, Scope};
-pub(super) use shown::{Shown, ShownFrame};
+pub(super) use shown::Shown;
 
+use super::retained::RetainedCanvases;
 use crate::geometry::Point;
 use crate::scene::tree::{Group, GroupValues, ImageLeaf, NamespaceId, Slot, StreamLeaf};
 use crate::scene::{Affine, DrawCommand};
 use crate::ui::NodeId;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 pub(super) enum Painted {
@@ -46,8 +47,9 @@ impl ComponentSlots {
     }
 
     pub fn insert(&mut self, id: NodeId, placed: PlacedComponent) {
-        let _previous_slot_in_same_frame = self.placed.insert(id, placed);
-        self.order.push(id);
+        if self.placed.insert(id, placed).is_none() {
+            self.order.push(id);
+        }
     }
 
     pub fn get(&self, id: NodeId) -> Option<&PlacedComponent> {
@@ -68,6 +70,16 @@ pub(super) enum PaintedLeaf {
     Image(ImageLeaf),
     Stream(StreamLeaf),
     Graft(NamespaceId),
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::view) struct ShownFrame<'a> {
+    pub items: &'a [Painted],
+    pub followed: &'a BTreeMap<GroupId, Slot<Affine>>,
+    pub presented: &'a [(GroupId, GroupSlots)],
+    pub component_slots: &'a ComponentSlots,
+    pub canvases: &'a RetainedCanvases,
+    pub dirty_canvases: &'a [NodeId],
 }
 
 #[derive(Clone, PartialEq)]

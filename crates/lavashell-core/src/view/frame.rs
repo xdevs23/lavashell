@@ -12,7 +12,7 @@ use crate::keyboard::Shortcut;
 use crate::local::{LocalReader, LocalScope};
 use crate::reactive::Phase;
 use crate::scene::{ChangeSink, SinkId, Transform};
-use crate::ui::{Action, NodeId, NodeKind, Ui, ViewHandles};
+use crate::ui::{Action, NodeId, Ui, ViewHandles};
 use crate::view::layout::{Layout, Visibility};
 use crate::view::moving::Moving;
 use lavashell_enum_values::FlagSet;
@@ -236,7 +236,6 @@ impl View {
             }
         };
         self.transitions.end_first_frame();
-        self.painting.has_painted = true;
         self.followers.refresh(&mut self.routing.moving);
         self.routing.moving.present(self.motion.now());
         self.sample_accessibility_metadata();
@@ -268,8 +267,7 @@ impl View {
     }
 
     fn can_update_canvases_only(&self, sink: SinkId) -> bool {
-        self.painting.has_painted
-            && self.painting.shown.is_shown_to(sink)
+        self.painting.shown.is_shown_to(sink)
             && !self.has_non_canvas_unframed_changes()
             && !self.motion.rest_due()
             && !self.followers.needs_frame()
@@ -294,21 +292,7 @@ impl View {
         let dirty = self.retained.canvases.dirty_ids();
         let mut updated = Vec::with_capacity(dirty.len());
         for id in dirty {
-            let Some(index) = self.tree_index.index_of(id) else {
-                continue;
-            };
-            let NodeKind::Canvas {
-                draw, draw_context, ..
-            } = &self.nodes[index].kind
-            else {
-                continue;
-            };
-            let (draw, draw_context) = (std::rc::Rc::clone(draw), draw_context.clone());
-            if self
-                .retained
-                .canvases
-                .refresh_dirty(id, &draw, &draw_context)
-            {
+            if self.refresh_canvas_node(id, None) {
                 updated.push(id);
             }
         }
@@ -454,7 +438,6 @@ impl View {
 
 impl PaintOutput {
     fn restart_sink<S: ChangeSink>(&mut self, sink: &mut S) -> Result<(), FrameError<S::Error>> {
-        self.has_painted = false;
         self.shown.retarget(None);
         sink.restart().map_err(FrameError::Sink)?;
         self.shown.retarget(Some(sink.id()));

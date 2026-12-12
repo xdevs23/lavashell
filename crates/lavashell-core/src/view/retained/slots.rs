@@ -38,6 +38,7 @@ pub(super) struct ChildSlot {
     pub moving_group: Option<GroupId>,
     pub follower_group: Option<GroupId>,
     pub scroll_covers: Vec<(GroupId, Sweep)>,
+    pub above_index: usize,
 }
 
 pub(super) enum HitSegment {
@@ -78,6 +79,15 @@ impl View {
         }
     }
 
+    pub(super) fn node_is_capturable_slot(&self, index: usize, id: NodeId) -> bool {
+        let node = &self.nodes[index];
+        node.component.is_some()
+            && self.crossings.is_empty()
+            && !self.transitions.paints_above(id)
+            && node.transition.is_none()
+            && matches!(node.identity, Identity::InParent)
+    }
+
     pub(super) fn can_capture_child_slot(
         &self,
         index: usize,
@@ -87,10 +97,7 @@ impl View {
         !self.painting.captures.is_empty()
             && self.painting.inline_depth == 0
             && source == paint::Source::Composition
-            && self.crossings.crossed(index).is_none()
-            && !self.transitions.paints_above(id)
-            && self.nodes[index].transition.is_none()
-            && matches!(self.nodes[index].identity, Identity::InParent)
+            && self.node_is_capturable_slot(index, id)
     }
 
     pub(super) fn capture_child_slot(
@@ -124,6 +131,7 @@ impl View {
             .iter()
             .filter_map(|&(group, covers)| Some((group, covers?)))
             .collect();
+        let above_index = self.painting.above.len();
         capture.child_slots.push(ChildSlot {
             id,
             index,
@@ -139,6 +147,7 @@ impl View {
             moving_group: self.routing.moving.current,
             follower_group: self.routing.moving.current_follower,
             scroll_covers,
+            above_index,
         });
         self.painting.canvas.nest(Painted::ComponentSlot(id));
     }

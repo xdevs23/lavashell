@@ -177,9 +177,10 @@ impl View {
     ) {
         let group = GroupId::Content(self.nodes[index].id);
         let outside = std::mem::take(&mut self.painting.culled);
+        let depth = self.painting.scroll_cullings.len();
         self.painting.scroll_cullings.push((group, covers));
         self.paint_children(index, start, inner, inherited, text);
-        let _closed_scroll_culling = self.painting.scroll_cullings.pop();
+        self.painting.scroll_cullings.truncate(depth);
         let culled = std::mem::replace(&mut self.painting.culled, outside);
         self.painting.culled |= culled;
         if culled && let Some(covers) = covers {

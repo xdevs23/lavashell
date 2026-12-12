@@ -86,7 +86,7 @@ impl View {
             let reads = (self.graph.read_into(&indices))
                 .filter_map(|(source, part)| self.outside_read(source, part))
                 .collect();
-            let _layout_of_the_previous_frame = self.retained.layouts.insert(
+            self.retained.layouts.extend([(
                 self.nodes[index].id,
                 Measured {
                     constraints,
@@ -94,7 +94,7 @@ impl View {
                     result: self.layout[index].size,
                     nodes,
                 },
-            );
+            )]);
             self.stats.measured_components += 1;
         }
     }

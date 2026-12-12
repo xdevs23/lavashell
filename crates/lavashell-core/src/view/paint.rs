@@ -73,7 +73,6 @@ pub(super) struct PaintOutput {
     pub inline_depth: usize,
     pub capturing_slot: Option<NodeId>,
     pub dirty_canvases: Vec<NodeId>,
-    pub has_painted: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

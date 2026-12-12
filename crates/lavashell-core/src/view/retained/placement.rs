@@ -4,17 +4,19 @@ use super::slots::push_placed_hits;
 use super::{
     ChildSlot, HitSegment, Painting, PaintingPlace, PlacementInput, RetainedHits, SlotCulling,
 };
-use crate::geometry::Scale;
+use crate::geometry::{Point, Scale};
 use crate::scene::Transform;
-use crate::ui::{NodeId, NodeKind};
+use crate::ui::NodeId;
 use crate::view::accessibility::AccessibilityExport;
 use crate::view::input::InputRouting;
 use crate::view::layout::ShownBounds;
 use crate::view::output::{GroupId, Painted, PlacedComponent, placed_at};
-use crate::view::paint::{Above, Detached, Inherited, PaintOutput, Reprojected, Source};
+use crate::view::paint::{Above, Culling, Detached, Inherited, PaintOutput, Reprojected, Source};
 use crate::view::parents::ROOT;
 use crate::view::scroll_followers::ScrollFollowers;
 use crate::view::{HitClip, PaintedHit, TextMeasurer, TextTarget, View};
+use std::borrow::Cow;
+use std::sync::Arc;
 
 impl View {
     pub(super) fn reproject_painting(
@@ -39,7 +41,7 @@ impl View {
         let reprojected = leaving_shared_unmoved
             .then(|| self.reproject_shared(&painting.shared, &painting.moving, &painting_move))
             .flatten();
-        let _no_painting_while_it_was_taken = self.retained.paintings.insert(id, painting);
+        self.retained.paintings.extend([(id, painting)]);
         reprojected
     }
 
@@ -53,12 +55,7 @@ impl View {
         if placement.has_frames() {
             let geometry: Vec<_> = (painting.geometry.iter())
                 .filter_map(|&entry| {
-                    let index = self
-                        .nodes
-                        .get(entry.index)
-                        .is_some_and(|n| n.id == entry.node)
-                        .then_some(entry.index)
-                        .or_else(|| self.tree_index.index_of(entry.node))?;
+                    let index = self.resolve_node_index(entry.index, entry.node)?;
                     let shown = entry.shown_bounds.map(|bounds| ShownBounds {
                         rect: moved.rect(bounds.rect),
                         group: bounds.group.or(around_moving),
@@ -78,13 +75,7 @@ impl View {
             }
         } else {
             for &entry in &painting.geometry {
-                let index = self
-                    .nodes
-                    .get(entry.index)
-                    .is_some_and(|n| n.id == entry.node)
-                    .then_some(entry.index)
-                    .or_else(|| self.tree_index.index_of(entry.node));
-                if let Some(index) = index {
+                if let Some(index) = self.resolve_node_index(entry.index, entry.node) {
                     self.layout[index].rect = moved.rect(entry.rect);
                     self.layout[index].painted_group = entry.painted_group.or(around_follower);
                     self.layout[index].shown_bounds =
@@ -158,27 +149,21 @@ impl View {
                 return;
             };
             self.place_taken_painting(&painting, &target, placement, text);
-            let _no_painting_while_it_was_taken =
-                self.retained.paintings.insert(target.id, painting);
+            self.retained.paintings.extend([(target.id, painting)]);
             return;
         }
         let Some(painting) = self.retained.paintings.get(&target.id) else {
             return;
         };
         let around = self.routing.moving.current;
-        let above: Vec<_> = (painting.above.iter())
-            .map(|above| above.moved_by(placement.around(self, above.node())))
-            .collect();
-        let flown: Vec<_> = (painting.flown.iter())
-            .map(|(node, flown)| (*node, flown.moved_by(placement.around(self, *node))))
-            .collect();
         let moved = placement.moved;
+        let detached = self.move_detached(painting, &placement);
         apply_painting_fields(
             painting,
             target.clips,
             &mut placement,
             around,
-            MovedDetached { above, flown },
+            detached.flown,
             &mut PlacementTargets {
                 painting: &mut self.painting,
                 routing: &mut self.routing,
@@ -186,6 +171,7 @@ impl View {
                 accessibility: &mut self.accessibility,
             },
         );
+        self.painting.above.extend(detached.above);
         if let RetainedHits::Flat(hits) = &painting.hits {
             push_placed_hits(
                 &mut self.routing.painted_hits,
@@ -195,7 +181,14 @@ impl View {
                 around,
             );
         }
-        let items = painting.items.clone();
+        if !target.target_slot
+            && let Some(parent_capture) = self.painting.captures.last_mut()
+        {
+            parent_capture
+                .canvases
+                .extend_from_slice(&painting.canvases);
+        }
+        let items = Arc::clone(&painting.items);
         self.emit_component_items(target.id, target.position, items, target.target_slot);
     }
 
@@ -208,18 +201,13 @@ impl View {
     ) {
         let around = self.routing.moving.current;
         let around_follower = self.routing.moving.current_follower;
-        let above: Vec<_> = (painting.above.iter())
-            .map(|above| above.moved_by(placement.around(self, above.node())))
-            .collect();
-        let flown: Vec<_> = (painting.flown.iter())
-            .map(|(node, flown)| (*node, flown.moved_by(placement.around(self, *node))))
-            .collect();
+        let detached = self.move_detached(painting, &placement);
         apply_painting_fields(
             painting,
             target.clips,
             &mut placement,
             around,
-            MovedDetached { above, flown },
+            detached.flown,
             &mut PlacementTargets {
                 painting: &mut self.painting,
                 routing: &mut self.routing,
@@ -234,6 +222,8 @@ impl View {
             around,
             around_follower,
         };
+        let mut above = detached.above.into_iter();
+        let mut emitted_above = 0;
         match &painting.hits {
             RetainedHits::Flat(hits) => {
                 push_placed_hits(
@@ -259,6 +249,9 @@ impl View {
                         HitSegment::ModalCutoff => self.shut_off_hits_below_modal(),
                         HitSegment::Child(slot_index) => {
                             if let Some(slot) = painting.child_slots.get(*slot_index) {
+                                let count = slot.above_index.saturating_sub(emitted_above);
+                                self.painting.above.extend(above.by_ref().take(count));
+                                emitted_above = slot.above_index;
                                 self.paint_child_slot(slot, &child_context, text);
                             }
                         }
@@ -266,40 +259,37 @@ impl View {
                 }
             }
         }
+        self.painting.above.extend(above);
         self.refresh_painting_canvases(&painting.canvases);
+        if !target.target_slot
+            && let Some(parent_capture) = self.painting.captures.last_mut()
+        {
+            parent_capture
+                .canvases
+                .extend_from_slice(&painting.canvases);
+        }
         self.emit_component_items(
             target.id,
             target.position,
-            painting.items.clone(),
+            Arc::clone(&painting.items),
             target.target_slot,
         );
     }
 
+    fn move_detached(&self, painting: &Painting, placement: &Reprojected) -> MovedDetached {
+        let above = (painting.above.iter())
+            .map(|above| above.moved_by(placement.around(self, above.node())))
+            .collect();
+        let flown = (painting.flown.iter())
+            .map(|(node, flown)| (*node, flown.moved_by(placement.around(self, *node))))
+            .collect();
+        MovedDetached { above, flown }
+    }
+
     fn refresh_painting_canvases(&mut self, canvases: &[PaintedCanvas]) {
         for &canvas in canvases {
-            if !self.retained.canvases.is_dirty(canvas.id) {
-                continue;
-            }
-            let Some(index) = self
-                .nodes
-                .get(canvas.index)
-                .is_some_and(|node| node.id == canvas.id)
-                .then_some(canvas.index)
-                .or_else(|| self.tree_index.index_of(canvas.id))
-            else {
-                continue;
-            };
-            let NodeKind::Canvas {
-                draw, draw_context, ..
-            } = &self.nodes[index].kind
-            else {
-                continue;
-            };
-            let (draw, draw_context) = (std::rc::Rc::clone(draw), draw_context.clone());
-            if self
-                .retained
-                .canvases
-                .refresh_dirty(canvas.id, &draw, &draw_context)
+            if self.retained.canvases.is_dirty(canvas.id)
+                && self.refresh_canvas_node(canvas.id, Some(canvas.index))
             {
                 self.painting.dirty_canvases.push(canvas.id);
             }
@@ -312,21 +302,11 @@ impl View {
         context: &ChildPlacementContext<'_>,
         text: &mut impl TextMeasurer,
     ) {
-        let Some(child_index) = self
-            .nodes
-            .get(slot.index)
-            .is_some_and(|node| node.id == slot.id)
-            .then_some(slot.index)
-            .or_else(|| self.tree_index.index_of(slot.id))
-        else {
+        let Some(child_index) = self.resolve_node_index(slot.index, slot.id) else {
             return;
         };
         let composed_parent = self
-            .nodes
-            .get(slot.composed_parent_index)
-            .is_some_and(|node| node.id == slot.composed_parent)
-            .then_some(slot.composed_parent_index)
-            .or_else(|| self.tree_index.index_of(slot.composed_parent))
+            .resolve_node_index(slot.composed_parent_index, slot.composed_parent)
             .unwrap_or(ROOT);
         let child_moved = if context.placement.has_frames() {
             context.placement.inside(self, slot.id)
@@ -336,7 +316,7 @@ impl View {
         let child_transform = child_moved.then(slot.transform);
         let child_culling = match slot.culling {
             SlotCulling::Inherited => context.target.culling,
-            SlotCulling::Off => crate::view::paint::Culling::Off,
+            SlotCulling::Off => Culling::Off,
             SlotCulling::Scoped(culling) => culling.shown_from(child_moved),
         };
         let child_laid_out = slot
@@ -351,51 +331,38 @@ impl View {
         let identity_clips = context.target.clips.is_empty()
             && child_moved == Transform::IDENTITY
             && context.around.is_none();
-        if identity_clips {
-            let inherited = Inherited {
-                clips: &slot.clips,
-                content_colors: &slot.content_colors,
-                source: Source::Composition,
-                composed_parent,
-                laid_out: child_laid_out,
-                culling: child_culling,
-            };
-            self.paint(
-                child_index,
-                slot.position,
-                slot.origin,
-                child_transform,
-                inherited,
-                text,
-            );
+        let child_clips: Cow<'_, [HitClip]> = if identity_clips {
+            Cow::Borrowed(&slot.clips)
         } else {
-            let child_clips: Vec<HitClip> = context
-                .target
-                .clips
-                .iter()
-                .copied()
-                .chain(slot.clips.iter().map(|clip| {
-                    let clip = clip.mapped(child_moved);
-                    clip.in_group(clip.group.or(context.around))
-                }))
-                .collect();
-            let inherited = Inherited {
-                clips: &child_clips,
-                content_colors: &slot.content_colors,
-                source: Source::Composition,
-                composed_parent,
-                laid_out: child_laid_out,
-                culling: child_culling,
-            };
-            self.paint(
-                child_index,
-                slot.position,
-                slot.origin,
-                child_transform,
-                inherited,
-                text,
-            );
-        }
+            Cow::Owned(
+                context
+                    .target
+                    .clips
+                    .iter()
+                    .copied()
+                    .chain(slot.clips.iter().map(|clip| {
+                        let clip = clip.mapped(child_moved);
+                        clip.in_group(clip.group.or(context.around))
+                    }))
+                    .collect(),
+            )
+        };
+        let inherited = Inherited {
+            clips: &child_clips,
+            content_colors: &slot.content_colors,
+            source: Source::Composition,
+            composed_parent,
+            laid_out: child_laid_out,
+            culling: child_culling,
+        };
+        self.paint(
+            child_index,
+            slot.position,
+            slot.origin,
+            child_transform,
+            inherited,
+            text,
+        );
         self.painting.capturing_slot = previous_slot;
         let child_culled = std::mem::replace(&mut self.painting.culled, outside_culled);
         self.painting.culled |= child_culled;
@@ -411,8 +378,8 @@ impl View {
     fn emit_component_items(
         &mut self,
         id: NodeId,
-        position: crate::geometry::Point,
-        items: std::sync::Arc<[Painted]>,
+        position: Point,
+        items: Arc<[Painted]>,
         target_slot: bool,
     ) {
         let group = placed_at(position);
@@ -447,7 +414,7 @@ fn apply_painting_fields(
     clips: &[HitClip],
     placement: &mut Reprojected,
     around: Option<GroupId>,
-    detached: MovedDetached,
+    flown: Vec<(NodeId, Detached)>,
     targets: &mut PlacementTargets<'_>,
 ) {
     let moved = placement.moved;
@@ -471,14 +438,13 @@ fn apply_painting_fields(
         Vec::new()
     };
     for &(node, geometry) in &painting.scroll_geometry {
-        let _geometry_of_the_previous_frame = targets
+        targets
             .painting
             .scroll_geometry
-            .insert(node, geometry.placed(moved, around));
+            .extend([(node, geometry.placed(moved, around))]);
     }
     targets.followers.extend(painting.followers.iter().cloned());
-    targets.painting.above.extend(detached.above);
-    targets.painting.flown.extend(detached.flown);
+    targets.painting.flown.extend(flown);
     (targets.painting.shared).extend(
         (std::mem::take(&mut placement.shared).into_iter()).map(|shared| shared.inside(around)),
     );
@@ -488,7 +454,7 @@ fn apply_painting_fields(
         .presented
         .extend(std::mem::take(&mut placement.presented));
     for (node, geometry) in accessibility {
-        let _geometry_of_the_previous_frame = targets.accessibility.geometry.insert(node, geometry);
+        targets.accessibility.geometry.extend([(node, geometry)]);
     }
 }
 

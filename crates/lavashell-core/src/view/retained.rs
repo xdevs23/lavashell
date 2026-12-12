@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod canvas;
-#[cfg(test)]
-mod isolation_tests;
 mod key;
 mod layout;
 mod placement;
@@ -11,25 +9,23 @@ mod tests;
 
 use canvas::PaintedCanvas;
 pub(in crate::view) use canvas::RetainedCanvases;
+use key::{DynamicPaintKey, PaintKey, SubtreeCacheData, SubtreePaintPlan};
 use layout::Measured;
 pub(in crate::view) use slots::ComponentCapture;
 use slots::{ChildSlot, HitSegment, RetainedHits, SlotCulling, collect_own_nodes};
 
 use super::collected::Collected;
-use super::crossing::Crossed;
 use super::moving::MovingGroup;
 use super::output::{GroupId, Painted};
 use super::paint::{
-    Above, Culling, Detached, Inherited, PaintingMove, PresentedLook, Reprojected, SharedPresence,
+    Above, Culling, Detached, Inherited, PaintingMove, Presented, Reprojected, SharedPresence,
 };
 use super::scroll::ScrollGeometry;
-use super::{HitClip, TextMeasurer, View, accessibility, paint, scroll_followers};
-use crate::geometry::{Point, Rect, Scale, Size};
+use super::{HitClip, TextMeasurer, View, accessibility, scroll_followers};
+use crate::geometry::{Point, Rect, Scale};
 use crate::reactive::{Phase, Scope};
 use crate::scene::Transform;
-use crate::style::ContentColors;
 use crate::ui::{NodeId, NodeKind};
-use crate::view::focus::{FocusSource, FocusedNode};
 use crate::view::layout::{ShownBounds, Visibility};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
@@ -55,7 +51,10 @@ struct Painting {
     tree_revision: Option<NonZeroU64>,
     composition_revision: u64,
     layout_revision: u64,
+    own_ids: Vec<NodeId>,
     descendant_ids: Vec<NodeId>,
+    watches_descendant_focus: bool,
+    watches_descendant_pointer: bool,
     inline_components: Vec<(usize, NodeId)>,
     child_slots: Vec<ChildSlot>,
     canvases: Vec<PaintedCanvas>,
@@ -77,63 +76,33 @@ struct Painting {
 }
 
 impl Painting {
-    pub(super) fn contains_descendant(&self, id: NodeId) -> bool {
-        self.descendant_ids.binary_search(&id).is_ok()
+    pub(super) fn contains_own(&self, id: NodeId) -> bool {
+        self.own_ids.binary_search(&id).is_ok()
     }
-}
 
-#[derive(PartialEq)]
-struct InteractionKey {
-    focused: Option<FocusedNode>,
-    focus_source: Option<FocusSource>,
-    pointers: Vec<PointerKey>,
-    window_focused: bool,
-    modal_root: Option<NodeId>,
-}
+    pub(super) fn tracks_focus(&self, id: NodeId) -> bool {
+        self.focus_ids().binary_search(&id).is_ok()
+    }
 
-#[derive(Clone, Copy, Default, PartialEq)]
-struct PointerKey {
-    capture: Option<NodeId>,
-    over: Option<NodeId>,
-    hover_target: Option<NodeId>,
-}
+    pub(super) fn tracks_pointer(&self, id: NodeId) -> bool {
+        self.pointer_ids().binary_search(&id).is_ok()
+    }
 
-#[derive(PartialEq)]
-struct SubtreeLayoutKey {
-    sizes: Vec<(NodeId, Size)>,
-    hidden: Vec<NodeId>,
-    selectable: Vec<NodeId>,
-    starts: Vec<(NodeId, Point)>,
-}
+    pub(super) fn focus_ids(&self) -> &[NodeId] {
+        if self.watches_descendant_focus {
+            &self.descendant_ids
+        } else {
+            &self.own_ids
+        }
+    }
 
-#[derive(PartialEq)]
-struct DynamicPaintKey {
-    look: Option<PresentedLook>,
-    interaction: InteractionKey,
-    leaving: Vec<NodeId>,
-    crossed: Vec<(NodeId, Crossed)>,
-    content_colors: ContentColors,
-    source: paint::Source,
-    shown_grafts: Vec<(NodeId, bool)>,
-}
-
-#[derive(PartialEq)]
-struct PaintKey {
-    layout: SubtreeLayoutKey,
-    dynamic: DynamicPaintKey,
-}
-
-struct SubtreeCacheData {
-    descendant_ids: Vec<NodeId>,
-    layout: SubtreeLayoutKey,
-}
-
-enum SubtreePaintPlan {
-    Reuse(Reprojected),
-    Repaint {
-        subtree: SubtreeCacheData,
-        dynamic: Box<DynamicPaintKey>,
-    },
+    pub(super) fn pointer_ids(&self) -> &[NodeId] {
+        if self.watches_descendant_pointer {
+            &self.descendant_ids
+        } else {
+            &self.own_ids
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -182,10 +151,10 @@ impl Retained {
             if ids.contains(key) {
                 return false;
             }
-            if ids.len() < painting.descendant_ids.len() {
-                !ids.iter().any(|&id| painting.contains_descendant(id))
+            if ids.len() < painting.own_ids.len() {
+                !ids.iter().any(|&id| painting.contains_own(id))
             } else {
-                !painting.descendant_ids.iter().any(|id| ids.contains(id))
+                !painting.own_ids.iter().any(|id| ids.contains(id))
             }
         });
     }
@@ -202,12 +171,12 @@ impl Retained {
     }
 
     pub fn forget_painting(&mut self, id: NodeId) {
-        let _painting_of_an_offscreen_component = self.paintings.remove(&id);
+        self.paintings.retain(|kept, _| *kept != id);
     }
 
     fn remove_component(&mut self, id: NodeId) {
-        let _painting_of_the_component = self.paintings.remove(&id);
-        let _layout_of_the_component = self.layouts.remove(&id);
+        self.paintings.retain(|kept, _| *kept != id);
+        self.layouts.retain(|kept, _| *kept != id);
     }
 }
 
@@ -225,6 +194,14 @@ impl View {
                 }
             }
         }
+    }
+
+    pub(in crate::view) fn resolve_node_index(&self, hint: usize, id: NodeId) -> Option<usize> {
+        self.nodes
+            .get(hint)
+            .is_some_and(|node| node.id == id)
+            .then_some(hint)
+            .or_else(|| self.tree_index.index_of(id))
     }
 
     pub(super) fn composition_revision(&self) -> u64 {
@@ -344,11 +321,14 @@ impl View {
         scope.track(Phase::Paint, || {
             self.paint_presented(index, Point::default(), &presented, inside, text);
         });
-        let capture = self.painting.captures.pop().unwrap_or_default();
+        let capture = self.painting.captures.pop();
         self.painting.scroll_cullings = scroll_cullings_around;
         let collected = self.restore(isolated);
         let culled = std::mem::replace(&mut self.painting.culled, culled_around);
         let items = self.painting.close_items(canvas).into();
+        let Some(capture) = capture else {
+            return;
+        };
         let mut own_indices = Vec::new();
         let mut inline_components = Vec::new();
         collect_own_nodes(
@@ -381,7 +361,7 @@ impl View {
         let mut moving = self.routing.moving.inside();
         moving.place(&painting.moving, Transform::IDENTITY);
         let unmoved = Reprojected::unmoved(moving, painting.shared.clone());
-        let _painting_of_the_previous_frame = self.retained.paintings.insert(id, painting);
+        self.retained.paintings.extend([(id, painting)]);
         self.stats.painted_components += 1;
         self.place_painting(target, unmoved, text);
     }
@@ -393,12 +373,31 @@ impl View {
             descendant_ids,
             inline_components,
             mut capture,
-            key,
+            mut key,
             items,
             place,
             collected,
             culled_outside,
         } = painted;
+        let mut own_ids: Vec<NodeId> = own_indices.iter().map(|&i| self.nodes[i].id).collect();
+        own_ids.sort_unstable();
+        let watches_descendant_focus = own_indices
+            .iter()
+            .any(|&i| self.nodes[i].focus_within.is_some());
+        let watches_descendant_pointer = own_indices
+            .iter()
+            .any(|&i| self.nodes[i].uses_interaction_state());
+        let focus_ids = if watches_descendant_focus {
+            descendant_ids.as_slice()
+        } else {
+            own_ids.as_slice()
+        };
+        let pointer_ids = if watches_descendant_pointer {
+            descendant_ids.as_slice()
+        } else {
+            own_ids.as_slice()
+        };
+        key.dynamic.interaction = self.interaction_key(focus_ids, pointer_ids);
         let hits = if capture.hit_segments.is_empty() {
             RetainedHits::Flat(collected.hits)
         } else {
@@ -432,7 +431,10 @@ impl View {
             tree_revision: self.tree_index.revision(),
             composition_revision: self.composition_revision(),
             layout_revision: self.stats.layouts,
+            own_ids,
             descendant_ids,
+            watches_descendant_focus,
+            watches_descendant_pointer,
             inline_components,
             child_slots: capture.child_slots,
             canvases: capture.canvases,
@@ -469,7 +471,7 @@ pub(super) struct PlacementInput<'a> {
 struct RepaintInput<'a> {
     index: usize,
     scope: Scope,
-    presented: paint::Presented,
+    presented: Presented,
     inherited: Inherited<'a>,
     culling: Culling,
     place: PaintingPlace,

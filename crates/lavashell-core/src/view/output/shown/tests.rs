@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::super::{ComponentSlots, PaintedLeaf, placed_at};
+use super::super::{ComponentSlots, PaintedLeaf, ShownFrame, placed_at};
 use super::*;
 use crate::geometry::{Color, Point, Rect, Size};
 use crate::image::{Image, ImageFit};

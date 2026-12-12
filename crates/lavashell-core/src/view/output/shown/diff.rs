@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::super::{ComponentSlots, GroupId, GroupSlots, Painted, PaintedLeaf};
+use super::super::{GroupId, PaintedLeaf};
 use crate::retained::UnbalancedRestore;
 use crate::scene::Affine;
 use crate::scene::tree::{
@@ -9,39 +9,7 @@ use crate::scene::tree::{
 use crate::shape::RoundedRect;
 use crate::ui::NodeId;
 use crate::view::retained::RetainedCanvases;
-use std::collections::BTreeMap;
 use std::sync::Arc;
-
-#[derive(Clone, Copy)]
-pub(in crate::view) struct ShownFrame<'a> {
-    pub items: &'a [Painted],
-    pub followed: &'a BTreeMap<GroupId, Slot<Affine>>,
-    pub presented: &'a [(GroupId, GroupSlots)],
-    pub component_slots: &'a ComponentSlots,
-    pub canvases: &'a RetainedCanvases,
-    pub dirty_canvases: &'a [NodeId],
-}
-
-pub(super) struct PlaceContext<'a, S> {
-    pub component_slots: &'a ComponentSlots,
-    pub canvases: &'a RetainedCanvases,
-    pub filled: &'a mut Vec<(Option<SceneNodeId>, usize)>,
-    pub sink: &'a mut S,
-}
-
-pub(super) enum PlacedItem {
-    Placed,
-    Empty,
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct GroupPlacement<'a> {
-    pub parent: Option<SceneNodeId>,
-    pub index: usize,
-    pub group_id: GroupId,
-    pub group: &'a Group,
-    pub items: &'a Arc<[Painted]>,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum NodeIdentity {

@@ -1,13 +1,68 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{
-    ChildSlot, DynamicPaintKey, InteractionKey, Painting, PaintingPlace, PointerKey,
-    SubtreeCacheData, SubtreeLayoutKey, SubtreePaintPlan,
-};
-use crate::ui::{Identity, NodeId};
+use super::{Painting, PaintingPlace};
+use crate::geometry::{Point, Size};
+use crate::style::ContentColors;
+use crate::ui::NodeId;
 use crate::view::View;
 use crate::view::component::collect_descendants_vec;
+use crate::view::crossing::Crossed;
+use crate::view::focus::{FocusSource, FocusedNode};
 use crate::view::layout::Visibility;
-use crate::view::paint::{self, Culling, Inherited, Presented};
+use crate::view::paint::{self, Culling, Inherited, Presented, PresentedLook, Reprojected};
+
+#[derive(PartialEq)]
+pub(super) struct InteractionKey {
+    pub focused: Option<FocusedNode>,
+    pub focus_source: Option<FocusSource>,
+    pub pointers: Vec<PointerKey>,
+    pub window_focused: bool,
+    pub modal_root: Option<NodeId>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) struct PointerKey {
+    pub capture: Option<NodeId>,
+    pub over: Option<NodeId>,
+    pub hover_target: Option<NodeId>,
+}
+
+#[derive(PartialEq)]
+pub(super) struct SubtreeLayoutKey {
+    pub sizes: Vec<(NodeId, Size)>,
+    pub hidden: Vec<NodeId>,
+    pub selectable: Vec<NodeId>,
+    pub starts: Vec<(NodeId, Point)>,
+}
+
+#[derive(PartialEq)]
+pub(super) struct DynamicPaintKey {
+    pub look: Option<PresentedLook>,
+    pub interaction: InteractionKey,
+    pub leaving: Vec<NodeId>,
+    pub crossed: Vec<(NodeId, Crossed)>,
+    pub content_colors: ContentColors,
+    pub source: paint::Source,
+    pub shown_grafts: Vec<(NodeId, bool)>,
+}
+
+#[derive(PartialEq)]
+pub(super) struct PaintKey {
+    pub layout: SubtreeLayoutKey,
+    pub dynamic: DynamicPaintKey,
+}
+
+pub(super) struct SubtreeCacheData {
+    pub descendant_ids: Vec<NodeId>,
+    pub layout: SubtreeLayoutKey,
+}
+
+pub(super) enum SubtreePaintPlan {
+    Reuse(Reprojected),
+    Repaint {
+        subtree: SubtreeCacheData,
+        dynamic: Box<DynamicPaintKey>,
+    },
+}
 
 impl View {
     pub(super) fn plan_component_paint(
@@ -32,15 +87,20 @@ impl View {
             })
         });
         if current_subtree && let Some(old) = self.retained.paintings.get(&id) {
-            let own_dirty = self.inline_components_dirty(old);
-            let dynamic = self.dynamic_paint_key(index, &old.descendant_ids, presented, inherited);
-            if !fast_matches && !own_dirty {
+            let compatible = self.painting_compatible(old);
+            let dynamic = self.dynamic_paint_key(
+                index,
+                &old.descendant_ids,
+                old.focus_ids(),
+                old.pointer_ids(),
+                presented,
+                inherited,
+            );
+            if !fast_matches && compatible {
                 let editing = (dynamic.interaction.focused)
                     .is_some_and(|focused| self.editing.edits.contains_key(&focused.node));
                 let current = old.key.dynamic == dynamic
-                    && (old.culled_outside).is_none_or(|painted| painted.covers(culling))
-                    && self.slots_still_capturable(old)
-                    && self.canvases_reusable(old);
+                    && (old.culled_outside).is_none_or(|painted| painted.covers(culling));
                 if !editing
                     && current
                     && let Some(reprojected) = self.reproject_painting(id, place)
@@ -64,15 +124,31 @@ impl View {
         let mut descendant_ids: Vec<NodeId> = indices.iter().map(|&i| self.nodes[i].id).collect();
         descendant_ids.sort_unstable();
         let layout = self.subtree_layout_key(&indices);
-        let dynamic = self.dynamic_paint_key(index, &descendant_ids, presented, inherited);
+        let dynamic = if let Some(old) = self.retained.paintings.get(&id) {
+            self.dynamic_paint_key(
+                index,
+                &descendant_ids,
+                old.focus_ids(),
+                old.pointer_ids(),
+                presented,
+                inherited,
+            )
+        } else {
+            self.dynamic_paint_key(
+                index,
+                &descendant_ids,
+                &descendant_ids,
+                &descendant_ids,
+                presented,
+                inherited,
+            )
+        };
         if !fast_matches {
             let editing = (dynamic.interaction.focused)
                 .is_some_and(|focused| self.editing.edits.contains_key(&focused.node));
             if !editing
                 && (self.retained.paintings.get(&id)).is_some_and(|painting| {
-                    !self.inline_components_dirty(painting)
-                        && self.slots_still_capturable(painting)
-                        && self.canvases_reusable(painting)
+                    self.painting_compatible(painting)
                         && painting.key.dynamic == dynamic
                         && painting.key.layout == layout
                         && (painting.culled_outside).is_none_or(|painted| painted.covers(culling))
@@ -117,17 +193,14 @@ impl View {
         }
     }
 
-    fn dynamic_paint_key(
+    pub(super) fn interaction_key(
         &self,
-        root: usize,
-        sorted_ids: &[NodeId],
-        presented: &Presented,
-        inherited: &Inherited,
-    ) -> DynamicPaintKey {
-        let contains_id = |id: NodeId| sorted_ids.binary_search(&id).is_ok();
-        let local = |id: Option<NodeId>| id.filter(|&id| contains_id(id));
-        let focused =
-            (self.routing.focus.focused_node()).filter(|focused| contains_id(focused.node));
+        focus_ids: &[NodeId],
+        pointer_ids: &[NodeId],
+    ) -> InteractionKey {
+        let focused = (self.routing.focus.focused_node())
+            .filter(|focused| focus_ids.binary_search(&focused.node).is_ok());
+        let local = |id: Option<NodeId>| id.filter(|id| pointer_ids.binary_search(id).is_ok());
         let pointers = if self.routing.pointers.is_empty() {
             Vec::new()
         } else {
@@ -140,10 +213,30 @@ impl View {
                 .filter(|pointer| *pointer != PointerKey::default())
                 .collect()
         };
+        InteractionKey {
+            focused,
+            focus_source: focused.and(self.routing.focus.source()),
+            pointers,
+            window_focused: self.window_focused,
+            modal_root: self.routing.modal_root,
+        }
+    }
+
+    fn dynamic_paint_key(
+        &self,
+        root: usize,
+        descendant_ids: &[NodeId],
+        focus_ids: &[NodeId],
+        pointer_ids: &[NodeId],
+        presented: &Presented,
+        inherited: &Inherited,
+    ) -> DynamicPaintKey {
+        let contains_id = |id: NodeId| descendant_ids.binary_search(&id).is_ok();
+        let interaction = self.interaction_key(focus_ids, pointer_ids);
         let leaving = if self.transitions.has_departures() {
             self.painting
                 .sibling_orders
-                .leaving_under(sorted_ids.iter().copied(), |id| {
+                .leaving_under(descendant_ids.iter().copied(), |id| {
                     self.transitions.is_leaving(id)
                 })
         } else {
@@ -175,13 +268,7 @@ impl View {
         };
         DynamicPaintKey {
             look: presented.look(),
-            interaction: InteractionKey {
-                focused,
-                focus_source: focused.and(self.routing.focus.source()),
-                pointers,
-                window_focused: self.window_focused,
-                modal_root: self.routing.modal_root,
-            },
+            interaction,
             leaving,
             crossed,
             content_colors: inherited.content_colors.clone(),
@@ -229,7 +316,7 @@ impl View {
             return false;
         }
         let focused = (self.routing.focus.focused_node())
-            .filter(|focused| painting.contains_descendant(focused.node));
+            .filter(|focused| painting.tracks_focus(focused.node));
         if focused != painting.key.dynamic.interaction.focused
             || focused.and(self.routing.focus.source())
                 != painting.key.dynamic.interaction.focus_source
@@ -242,7 +329,7 @@ impl View {
                 return false;
             }
         } else {
-            let local = |node: Option<NodeId>| node.filter(|&id| painting.contains_descendant(id));
+            let local = |node: Option<NodeId>| node.filter(|&id| painting.tracks_pointer(id));
             let pointers = (self.routing.pointers.values())
                 .map(|pointer| PointerKey {
                     capture: local(pointer.capture()),
@@ -254,7 +341,12 @@ impl View {
                 return false;
             }
         }
-        !self.inline_components_dirty(painting)
+        self.painting_compatible(painting)
+    }
+
+    fn painting_compatible(&self, painting: &Painting) -> bool {
+        (self.painting.inline_depth == 0 || painting.child_slots.is_empty())
+            && !self.inline_components_dirty(painting)
             && self.slots_still_capturable(painting)
             && self.canvases_reusable(painting)
     }
@@ -268,38 +360,15 @@ impl View {
 
     fn inline_components_dirty(&self, painting: &Painting) -> bool {
         painting.inline_components.iter().any(|&(index, id)| {
-            let resolved = self
-                .nodes
-                .get(index)
-                .is_some_and(|node| node.id == id)
-                .then_some(index)
-                .or_else(|| self.tree_index.index_of(id));
-            resolved.is_none_or(|i| self.nodes[i].component_is_dirty())
+            self.resolve_node_index(index, id)
+                .is_none_or(|i| self.nodes[i].component_is_dirty())
         })
     }
 
     fn slots_still_capturable(&self, painting: &Painting) -> bool {
-        painting
-            .child_slots
-            .iter()
-            .all(|slot| self.slot_still_capturable(slot))
-    }
-
-    fn slot_still_capturable(&self, slot: &ChildSlot) -> bool {
-        let Some(index) = self
-            .nodes
-            .get(slot.index)
-            .is_some_and(|node| node.id == slot.id)
-            .then_some(slot.index)
-            .or_else(|| self.tree_index.index_of(slot.id))
-        else {
-            return false;
-        };
-        let node = &self.nodes[index];
-        node.component.is_some()
-            && self.crossings.crossed(index).is_none()
-            && !self.transitions.paints_above(slot.id)
-            && node.transition.is_none()
-            && matches!(node.identity, Identity::InParent)
+        painting.child_slots.iter().all(|slot| {
+            self.resolve_node_index(slot.index, slot.id)
+                .is_some_and(|index| self.node_is_capturable_slot(index, slot.id))
+        })
     }
 }

@@ -137,11 +137,6 @@ impl Canvas {
     pub fn append(&mut self, items: Vec<Painted>) {
         for item in items {
             match item {
-                Painted::Leaf(PaintedLeaf::Commands(commands))
-                    if self.current().leaf.is_empty() =>
-                {
-                    self.nest(Painted::Leaf(PaintedLeaf::Commands(commands)));
-                }
                 Painted::Leaf(PaintedLeaf::Commands(commands)) => {
                     self.commands().extend(commands.iter().cloned());
                 }

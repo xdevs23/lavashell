@@ -10,6 +10,7 @@ use crate::view::field::{FieldFocus, TextMove};
 use crate::view::output::{Painted, PaintedLeaf};
 use crate::view::transition::TextBlend;
 use crate::view::{Hit, HitClip, PaintedHit, TextMeasurer, TextTarget, View};
+use std::rc::Rc;
 
 #[derive(Clone, Copy)]
 pub(super) struct KindInput {
@@ -67,27 +68,20 @@ impl View {
                 draw, draw_context, ..
             } => {
                 let id = self.nodes[index].id;
-                let (draw, draw_context) = (std::rc::Rc::clone(draw), draw_context.clone());
-                if inside.source == Source::Composition {
-                    let (commands, has_leaf) =
-                        self.retained.canvases.paint(id, rect, &draw, &draw_context);
-                    self.record_painted_canvas(id, index, has_leaf);
-                    if has_leaf {
-                        self.painting
-                            .canvas
-                            .nest(Painted::Leaf(PaintedLeaf::Canvas { node: id, commands }));
-                    }
+                let (draw, draw_context) = (Rc::clone(draw), draw_context.clone());
+                let commands = if inside.source == Source::Composition {
+                    let commands = self.retained.canvases.paint(id, rect, &draw, &draw_context);
+                    self.record_painted_canvas(id, index, !commands.is_empty());
+                    commands
                 } else {
                     let mut commands = Vec::new();
                     draw(&mut Drawing::new(&mut commands, rect, &draw_context));
-                    if !commands.is_empty() {
-                        self.painting
-                            .canvas
-                            .nest(Painted::Leaf(PaintedLeaf::Canvas {
-                                node: id,
-                                commands: commands.into(),
-                            }));
-                    }
+                    commands.into()
+                };
+                if !commands.is_empty() {
+                    self.painting
+                        .canvas
+                        .nest(Painted::Leaf(PaintedLeaf::Canvas { node: id, commands }));
                 }
             }
             NodeKind::Image {

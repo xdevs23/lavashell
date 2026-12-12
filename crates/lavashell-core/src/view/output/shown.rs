@@ -1,24 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod diff;
+mod groups;
 #[cfg(test)]
 mod tests;
 
-pub(in crate::view) use diff::ShownFrame;
-
-use super::{GroupId, Painted, PaintedLeaf};
+use super::{ComponentSlots, GroupId, Painted, PaintedLeaf, ShownFrame};
 use crate::scene::tree::{
-    ApplyError, Change, Content, Group, GroupValues, NamespaceId, Node, Packet, SceneNodeId,
-    SceneTree, Slot, SlotChange, TranslationAlignment,
+    Change, Content, Group, NamespaceId, Node, Packet, SceneNodeId, SceneTree, Slot, SlotChange,
 };
 use crate::scene::{Affine, ChangeSink, SinkId};
 use crate::ui::NodeId;
 use crate::view::FrameError;
 use crate::view::retained::RetainedCanvases;
-use diff::{
-    Counters, GroupPlacement, NodeIdentity, PlaceContext, PlacedItem, diff_group_slots,
-    mirrored_key, replacement,
-};
-use lavashell_ids::{IdCounter, IdsExhausted};
+use diff::{Counters, NodeIdentity, mirrored_key, replacement};
+use lavashell_ids::IdCounter;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -28,11 +23,33 @@ pub(in crate::view) struct Shown {
     tree: SceneTree,
     ids: HashMap<NodeIdentity, SceneNodeId>,
     identities: HashMap<SceneNodeId, NodeIdentity>,
-    canvas_ids: HashMap<NodeId, SceneNodeId>,
+    canvas_ids: HashMap<NodeId, Vec<SceneNodeId>>,
     items: HashMap<SceneNodeId, Arc<[Painted]>>,
     scene_ids: IdCounter,
     stand_ins: BTreeSet<NamespaceId>,
     filled: Vec<(Option<SceneNodeId>, usize)>,
+}
+
+struct PlaceContext<'a, S> {
+    component_slots: &'a ComponentSlots,
+    canvases: &'a RetainedCanvases,
+    filled: &'a mut Vec<(Option<SceneNodeId>, usize)>,
+    sink: &'a mut S,
+    missing_slot: bool,
+}
+
+enum PlacedItem {
+    Placed,
+    Empty,
+}
+
+#[derive(Clone, Copy)]
+struct GroupPlacement<'a> {
+    parent: Option<SceneNodeId>,
+    index: usize,
+    group_id: GroupId,
+    group: &'a Group,
+    items: &'a Arc<[Painted]>,
 }
 
 impl Shown {
@@ -48,7 +65,9 @@ impl Shown {
     }
 
     pub fn has_canvas(&self, node: NodeId) -> bool {
-        self.canvas_ids.contains_key(&node)
+        self.canvas_ids
+            .get(&node)
+            .is_some_and(|ids| !ids.is_empty())
     }
 
     fn forget_scene(&mut self) {
@@ -65,9 +84,7 @@ impl Shown {
         frame: ShownFrame<'_>,
         sink: &mut S,
     ) -> Result<(), FrameError<S::Error>> {
-        (self.send_changes(frame, sink))
-            .and_then(|()| sink.end_frame().map_err(FrameError::Sink))
-            .inspect_err(|_| self.forget_scene())
+        self.commit_frame(sink, |shown, sink| shown.send_changes(frame, sink))
     }
 
     pub fn update_canvases<S: ChangeSink>(
@@ -76,9 +93,9 @@ impl Shown {
         canvases: &RetainedCanvases,
         sink: &mut S,
     ) -> Result<(), FrameError<S::Error>> {
-        self.apply_dirty_canvases(dirty, canvases, sink)
-            .and_then(|()| sink.end_frame().map_err(FrameError::Sink))
-            .inspect_err(|_| self.forget_scene())
+        self.commit_frame(sink, |shown, sink| {
+            shown.apply_dirty_canvases(dirty, canvases, sink)
+        })
     }
 
     pub fn update_slots<S: ChangeSink>(
@@ -86,7 +103,15 @@ impl Shown {
         followed: &BTreeMap<GroupId, Slot<Affine>>,
         sink: &mut S,
     ) -> Result<(), FrameError<S::Error>> {
-        (self.send_followed(followed, sink))
+        self.commit_frame(sink, |shown, sink| shown.send_followed(followed, sink))
+    }
+
+    fn commit_frame<S: ChangeSink>(
+        &mut self,
+        sink: &mut S,
+        apply: impl FnOnce(&mut Self, &mut S) -> Result<(), FrameError<S::Error>>,
+    ) -> Result<(), FrameError<S::Error>> {
+        apply(self, sink)
             .and_then(|()| sink.end_frame().map_err(FrameError::Sink))
             .inspect_err(|_| self.forget_scene())
     }
@@ -103,6 +128,7 @@ impl Shown {
             canvases: frame.canvases,
             filled: &mut filled,
             sink,
+            missing_slot: false,
         };
         let result = self
             .place_children(None, frame.items, &mut Counters::default(), &mut place)
@@ -141,27 +167,29 @@ impl Shown {
         sink: &mut S,
     ) -> Result<(), FrameError<S::Error>> {
         for &node in dirty {
-            let Some(&id) = self.canvas_ids.get(&node) else {
+            let Some(ids) = self.canvas_ids.get(&node).cloned() else {
                 continue;
             };
             let Some(commands) = canvases.commands(node) else {
                 continue;
             };
-            let unchanged = matches!(
-                self.tree.content(mirrored_key(id)),
-                Some(Content::Packet(shown))
-                    if Arc::ptr_eq(shown.commands(), commands)
-                        || shown.commands()[..] == commands[..]
-            );
-            if !unchanged {
-                let packet = Packet::new(commands.clone()).map_err(FrameError::Packet)?;
-                self.change(
-                    Change::SetContent {
-                        id,
-                        content: Content::Packet(packet),
-                    },
-                    sink,
-                )?;
+            for id in ids {
+                let unchanged = matches!(
+                    self.tree.content(mirrored_key(id)),
+                    Some(Content::Packet(shown))
+                        if Arc::ptr_eq(shown.commands(), commands)
+                            || shown.commands()[..] == commands[..]
+                );
+                if !unchanged {
+                    let packet = Packet::new(commands.clone()).map_err(FrameError::Packet)?;
+                    self.change(
+                        Change::SetContent {
+                            id,
+                            content: Content::Packet(packet),
+                        },
+                        sink,
+                    )?;
+                }
             }
         }
         Ok(())
@@ -211,29 +239,6 @@ impl Shown {
         sink.change(change).map_err(FrameError::Sink)
     }
 
-    fn stand_in_for(&mut self, grafted: NamespaceId) -> Result<(), ApplyError> {
-        if self.tree.holds_namespace(grafted) {
-            return Ok(());
-        }
-        self.tree.create_namespace(grafted)?;
-        self.stand_ins.extend([grafted]);
-        Ok(())
-    }
-
-    fn remove_ungrafted_stand_ins(&mut self) -> Result<(), ApplyError> {
-        if self.stand_ins.is_empty() {
-            return Ok(());
-        }
-        let ungrafted: Vec<_> = (self.stand_ins.iter().copied())
-            .filter(|stand_in| !self.tree.is_grafted(*stand_in))
-            .collect();
-        for stand_in in ungrafted {
-            self.tree.remove_namespace(stand_in)?;
-            self.stand_ins.retain(|kept| *kept != stand_in);
-        }
-        Ok(())
-    }
-
     fn place_children<S: ChangeSink>(
         &mut self,
         parent: Option<SceneNodeId>,
@@ -274,9 +279,7 @@ impl Shown {
             {
                 continue;
             }
-            let _items_shown_before = self.items.insert(id, placed.items.clone());
-            let mut counters = Counters::within(group_id);
-            self.place_children(Some(id), &placed.items, &mut counters, place)?;
+            self.place_group_items(id, group_id, &placed.items, place)?;
         }
         Ok(())
     }
@@ -312,7 +315,10 @@ impl Shown {
                 let identity = counters.leaf_identity(painted);
                 let id = self.id(identity).map_err(FrameError::NumberSceneNode)?;
                 if let PaintedLeaf::Canvas { node, .. } = painted {
-                    let _previous_scene_id_of_moved_canvas = self.canvas_ids.insert(*node, id);
+                    let ids = self.canvas_ids.entry(*node).or_default();
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
                 }
                 let shown = self.tree.content(mirrored_key(id));
                 let is_shown = shown.is_some();
@@ -353,6 +359,7 @@ impl Shown {
             }
             Painted::ComponentSlot(child) => {
                 let Some(placed) = place.component_slots.get(*child) else {
+                    place.missing_slot = true;
                     return Ok(PlacedItem::Empty);
                 };
                 let target = GroupPlacement {
@@ -383,166 +390,25 @@ impl Shown {
         {
             return Ok(());
         }
-        let _items_shown_before = self.items.insert(id, target.items.clone());
-        let mut counters = Counters::within(target.group_id);
-        self.place_children(Some(id), target.items, &mut counters, place)
+        self.place_group_items(id, target.group_id, target.items, place)
     }
 
-    fn update_group_slots<S: ChangeSink>(
+    fn place_group_items<S: ChangeSink>(
         &mut self,
         id: SceneNodeId,
-        group: &Group,
-        sink: &mut S,
+        group_id: GroupId,
+        items: &Arc<[Painted]>,
+        place: &mut PlaceContext<'_, S>,
     ) -> Result<(), FrameError<S::Error>> {
-        let Some(shown) = self.tree.group(mirrored_key(id)) else {
-            return Ok(());
-        };
-        let slots = diff_group_slots(
-            shown,
-            &group.transform,
-            &group.opacity,
-            group.clip.as_ref(),
-            group.scope.as_ref(),
-            group.translation_alignment,
-        );
-        for slot in slots {
-            self.change(Change::SetSlot { id, slot }, sink)?;
-        }
-        Ok(())
-    }
-
-    fn scope_group<S: ChangeSink>(
-        &mut self,
-        id: SceneNodeId,
-        parent: Option<SceneNodeId>,
-        index: usize,
-        values: &GroupValues,
-        sink: &mut S,
-    ) -> Result<(), FrameError<S::Error>> {
-        self.update_group(
-            id,
-            parent,
-            index,
-            || values.clone().into(),
-            |shown| {
-                let transform = Slot::Value(values.transform);
-                let opacity = Slot::Value(values.opacity);
-                let clip = values.clip.map(Slot::Value);
-                diff_group_slots(
-                    shown,
-                    &transform,
-                    &opacity,
-                    clip.as_ref(),
-                    values.scope.as_ref(),
-                    TranslationAlignment::Exact,
-                )
-            },
-            sink,
-        )
-    }
-
-    fn group<S: ChangeSink>(
-        &mut self,
-        id: SceneNodeId,
-        parent: Option<SceneNodeId>,
-        index: usize,
-        group: &Group,
-        sink: &mut S,
-    ) -> Result<(), FrameError<S::Error>> {
-        self.update_group(
-            id,
-            parent,
-            index,
-            || group.clone(),
-            |shown| {
-                diff_group_slots(
-                    shown,
-                    &group.transform,
-                    &group.opacity,
-                    group.clip.as_ref(),
-                    group.scope.as_ref(),
-                    group.translation_alignment,
-                )
-            },
-            sink,
-        )
-    }
-
-    fn update_group<S: ChangeSink>(
-        &mut self,
-        id: SceneNodeId,
-        parent: Option<SceneNodeId>,
-        index: usize,
-        build: impl FnOnce() -> Group,
-        diff: impl FnOnce(&Group) -> Vec<SlotChange>,
-        sink: &mut S,
-    ) -> Result<(), FrameError<S::Error>> {
-        let Some(shown) = self.tree.group(mirrored_key(id)) else {
-            return self.insert(id, parent, index, Node::Group(build()), sink);
-        };
-        for slot in diff(shown) {
-            self.change(Change::SetSlot { id, slot }, sink)?;
-        }
-        self.position(id, parent, index, sink)
-    }
-
-    fn insert<S: ChangeSink>(
-        &mut self,
-        id: SceneNodeId,
-        parent: Option<SceneNodeId>,
-        index: usize,
-        node: Node,
-        sink: &mut S,
-    ) -> Result<(), FrameError<S::Error>> {
-        let insert = Change::Insert {
-            id,
-            parent,
-            index: u32::try_from(index).map_err(FrameError::ChildIndex)?,
-            node,
-        };
-        self.change(insert, sink)
-    }
-
-    fn position<S: ChangeSink>(
-        &mut self,
-        id: SceneNodeId,
-        parent: Option<SceneNodeId>,
-        index: usize,
-        sink: &mut S,
-    ) -> Result<(), FrameError<S::Error>> {
-        let children = (self.tree.children(SceneTree::ROOT, parent)).map_err(FrameError::Mirror)?;
-        if children.get(index) == Some(&id) {
-            return Ok(());
-        }
-        let index = u32::try_from(index).map_err(FrameError::ChildIndex)?;
-        self.change(Change::Move { id, parent, index }, sink)
-    }
-
-    fn id(&mut self, identity: NodeIdentity) -> Result<SceneNodeId, IdsExhausted> {
-        if let Some(id) = self.ids.get(&identity) {
-            return Ok(*id);
-        }
-        let id = SceneNodeId(self.scene_ids.next_id()?);
-        let _none_for_a_new_identity = self.ids.insert(identity, id);
-        let _none_for_a_new_id = self.identities.insert(id, identity);
-        Ok(id)
-    }
-
-    fn forget(&mut self, id: SceneNodeId) -> Result<(), ApplyError> {
-        let mut below = vec![id];
-        while let Some(id) = below.pop() {
-            if let Some(identity) = self.identities.remove(&id) {
-                let _id_of_a_forgotten_node = self.ids.remove(&identity);
-                if let NodeIdentity::Canvas { node, .. } = identity
-                    && self.canvas_ids.get(&node) == Some(&id)
-                {
-                    let _forgotten_canvas = self.canvas_ids.remove(&node);
-                }
-            }
-            let _items_of_a_forgotten_node = self.items.remove(&id);
-            if self.tree.group(mirrored_key(id)).is_some() {
-                below.extend_from_slice(self.tree.children(SceneTree::ROOT, Some(id))?);
-            }
+        let outer_missing = std::mem::replace(&mut place.missing_slot, false);
+        let mut counters = Counters::within(group_id);
+        self.place_children(Some(id), items, &mut counters, place)?;
+        let missing = place.missing_slot;
+        place.missing_slot = outer_missing || missing;
+        if missing {
+            self.items.retain(|&kept, _| kept != id);
+        } else {
+            self.items.extend([(id, Arc::clone(items))]);
         }
         Ok(())
     }

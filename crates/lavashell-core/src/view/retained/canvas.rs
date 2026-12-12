@@ -2,7 +2,8 @@
 use crate::geometry::Rect;
 use crate::reactive::{Phase, Scope};
 use crate::scene::{DrawCommand, DrawContext, Drawing};
-use crate::ui::NodeId;
+use crate::ui::{NodeId, NodeKind};
+use crate::view::View;
 use lavashell_enum_values::FlagSet;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -23,7 +24,6 @@ struct RetainedCanvas {
     draw: DrawCallback,
     draw_context: DrawContext,
     commands: Arc<[DrawCommand]>,
-    has_leaf: bool,
 }
 
 #[derive(Default)]
@@ -62,7 +62,7 @@ impl RetainedCanvases {
         self.0
             .iter()
             .filter(|(_, canvas)| canvas.scope.dirty().contains(Phase::Paint))
-            .all(|(&id, canvas)| canvas.has_leaf && shown(id))
+            .all(|(&id, _)| shown(id))
     }
 
     pub fn forget(&mut self, id: NodeId) {
@@ -104,14 +104,14 @@ impl RetainedCanvases {
         rect: Rect,
         draw: &DrawCallback,
         draw_context: &DrawContext,
-    ) -> (Arc<[DrawCommand]>, bool) {
+    ) -> Arc<[DrawCommand]> {
         if let Some(cached) = self.0.get(&id)
             && !cached.scope.dirty().contains(Phase::Paint)
             && cached.rect == rect
             && Rc::ptr_eq(&cached.draw, draw)
             && cached.draw_context == *draw_context
         {
-            return (Arc::clone(&cached.commands), cached.has_leaf);
+            return Arc::clone(&cached.commands);
         }
         let scope = self
             .0
@@ -121,9 +121,8 @@ impl RetainedCanvases {
         scope.track(Phase::Paint, || {
             draw(&mut Drawing::new(&mut commands, rect, draw_context));
         });
-        let has_leaf = !commands.is_empty();
         let commands: Arc<[DrawCommand]> = commands.into();
-        let _previous_canvas = self.0.insert(
+        self.0.extend([(
             id,
             RetainedCanvas {
                 scope,
@@ -131,10 +130,9 @@ impl RetainedCanvases {
                 draw: Rc::clone(draw),
                 draw_context: draw_context.clone(),
                 commands: Arc::clone(&commands),
-                has_leaf,
             },
-        );
-        (commands, has_leaf)
+        )]);
+        commands
     }
 
     pub fn refresh_dirty(
@@ -161,5 +159,26 @@ impl RetainedCanvases {
         entry.draw_context = draw_context.clone();
         entry.commands = commands.into();
         true
+    }
+}
+
+impl View {
+    pub(in crate::view) fn refresh_canvas_node(&mut self, id: NodeId, hint: Option<usize>) -> bool {
+        let Some(index) = hint
+            .and_then(|hint| self.resolve_node_index(hint, id))
+            .or_else(|| self.tree_index.index_of(id))
+        else {
+            return false;
+        };
+        let NodeKind::Canvas {
+            draw, draw_context, ..
+        } = &self.nodes[index].kind
+        else {
+            return false;
+        };
+        let (draw, draw_context) = (Rc::clone(draw), draw_context.clone());
+        self.retained
+            .canvases
+            .refresh_dirty(id, &draw, &draw_context)
     }
 }
