@@ -6,9 +6,11 @@ use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use unsubmitted::UnsubmittedChanges;
 
+mod consolidation;
 mod pages;
 mod unsubmitted;
 
+use consolidation::{page_bytes, unclamped_side_for_area};
 use pages::{Cell, FormatPages};
 
 const SIDE_HOLDING_MANY_GLYPHS: u32 = 512;
@@ -76,6 +78,7 @@ pub struct GlyphAtlas {
     pages: HashMap<AtlasFormat, FormatPages>,
     slots: HashMap<AtlasMaskKey, ResidentMask>,
     by_last_use: HashMap<AtlasFormat, BTreeMap<UseOrder, UsedCell>>,
+    consolidated_side: HashMap<AtlasFormat, u32>,
     unsubmitted: UnsubmittedChanges,
 }
 
@@ -150,6 +153,7 @@ impl GlyphAtlas {
             pages: HashMap::new(),
             slots: HashMap::new(),
             by_last_use: HashMap::new(),
+            consolidated_side: HashMap::new(),
             unsubmitted: UnsubmittedChanges::default(),
         }
     }
@@ -176,17 +180,31 @@ impl GlyphAtlas {
         self.undo_unsubmitted_changes();
         self.frames = host.frames_in_flight();
         self.spare_memory_bytes = host.spare_memory_bytes();
+        if self
+            .last_submitted
+            .is_some_and(|submitted| self.frames.drawing() > submitted)
+        {
+            self.consolidate_fragmented_pages();
+        }
     }
 
     pub fn commit_frame(&mut self) {
         self.unsubmitted = UnsubmittedChanges::default();
         self.last_submitted = Some(self.frames.drawing());
         self.drop_pages_outside_the_working_set();
+        for format in AtlasFormat::ALL {
+            if self.page_count(format) <= 1 {
+                self.consolidated_side.retain(|&kept, _| kept != format);
+            }
+        }
+    }
+
+    pub(super) fn in_the_working_set_at(&self, last_used: u64) -> bool {
+        self.frames.may_still_read(last_used) || self.last_submitted == Some(last_used)
     }
 
     fn in_the_working_set(&self, resident: &ResidentMask) -> bool {
-        self.frames.may_still_read(resident.last_used)
-            || self.last_submitted == Some(resident.last_used)
+        self.in_the_working_set_at(resident.last_used)
     }
 
     fn drop_pages_outside_the_working_set(&mut self) {
@@ -217,18 +235,17 @@ impl GlyphAtlas {
         height: u32,
         spare_memory_bytes: Option<u64>,
     ) -> Option<u32> {
-        let working_area: u64 = (self.slots.values())
-            .filter(|resident| resident.slot.format == format && self.in_the_working_set(resident))
-            .map(|resident| resident.room.map(u64::from).iter().product::<u64>())
-            .sum::<u64>()
-            + u64::from(width) * u64::from(height);
+        let working_area = self.working_set_area(format) + u64::from(width) * u64::from(height);
         let smallest = width.max(height);
-        let root = working_area.isqrt();
-        let side_holding_the_area = root + u64::from(root * root < working_area);
-        let holding_the_working_set = u32::try_from(side_holding_the_area)
-            .map_or(u32::MAX, u32::next_power_of_two)
-            .max(SIDE_HOLDING_MANY_GLYPHS)
-            .clamp(smallest, self.largest_page_side);
+        let minimum_side = self
+            .consolidated_side
+            .get(&format)
+            .copied()
+            .unwrap_or(SIDE_HOLDING_MANY_GLYPHS);
+        let holding_the_working_set = unclamped_side_for_area(working_area, smallest, minimum_side)
+            .map_or(self.largest_page_side, |side| {
+                side.min(self.largest_page_side)
+            });
         let Some(spare_memory_bytes) = spare_memory_bytes else {
             return Some(holding_the_working_set);
         };
@@ -468,12 +485,6 @@ impl GlyphAtlas {
             spare_memory_bytes,
         }
     }
-}
-
-fn page_bytes(side: u32, format: AtlasFormat) -> u64 {
-    let side = u64::from(side);
-    side.saturating_mul(side)
-        .saturating_mul(format.bytes_per_pixel())
 }
 
 #[cfg(test)]

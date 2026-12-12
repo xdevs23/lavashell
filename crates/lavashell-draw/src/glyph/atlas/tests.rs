@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod consolidation;
 mod optional_masks;
 
 use super::*;
