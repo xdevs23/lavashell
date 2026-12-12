@@ -114,11 +114,14 @@ fn test_painter() -> Result<Painter, TestError> {
     )?)
 }
 
-fn first_leaf_op(plan: &ExecutionPlan) -> Result<(&PlannedLeaf, &PrimitiveOp), TestError> {
-    let leaf = plan
-        .leaves()
+fn first_planned_leaf(plan: &ExecutionPlan) -> Result<&PlannedLeaf, TestError> {
+    plan.leaves()
         .first()
-        .ok_or(TestError::Missing("planned leaf"))?;
+        .ok_or(TestError::Missing("planned leaf"))
+}
+
+fn first_leaf_op(plan: &ExecutionPlan) -> Result<(&PlannedLeaf, &PrimitiveOp), TestError> {
+    let leaf = first_planned_leaf(plan)?;
     let op = plan
         .ops()
         .get(leaf.ops().start)
@@ -296,7 +299,7 @@ fn repainted_packet_on_same_node_preserves_resident_id_while_updating_lowering()
         Affine::IDENTITY,
         0,
     )?;
-    let (first_leaf, _) = first_leaf_op(&first_plan)?;
+    let first_leaf = first_planned_leaf(&first_plan)?;
 
     let repeated_plan = paint_plan_at(
         &mut painter,
@@ -306,7 +309,7 @@ fn repainted_packet_on_same_node_preserves_resident_id_while_updating_lowering()
         Affine::IDENTITY,
         1,
     )?;
-    let (repeated_leaf, _) = first_leaf_op(&repeated_plan)?;
+    let repeated_leaf = first_planned_leaf(&repeated_plan)?;
     assert_eq!(repeated_leaf.resident_id(), first_leaf.resident_id());
     assert_eq!(repeated_leaf.id(), first_leaf.id());
     assert_eq!(repeated_leaf.lowering(), first_leaf.lowering());
@@ -328,7 +331,7 @@ fn repainted_packet_on_same_node_preserves_resident_id_while_updating_lowering()
         Affine::IDENTITY,
         2,
     )?;
-    let (updated_leaf, _) = first_leaf_op(&updated_plan)?;
+    let updated_leaf = first_planned_leaf(&updated_plan)?;
     assert_eq!(updated_leaf.resident_id(), first_leaf.resident_id());
     assert_ne!(updated_leaf.id(), first_leaf.id());
     assert_ne!(updated_leaf.lowering(), first_leaf.lowering());

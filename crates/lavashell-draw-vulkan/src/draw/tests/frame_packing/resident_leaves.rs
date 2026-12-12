@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{BAND_EDGE_QUADS, CARD_QUADS, INDEX_BYTES, PLACEMENT_BYTES};
+use super::{INDEX_BYTES, PLACEMENT_BYTES};
 use crate::VulkanDrawBackend;
 use crate::frame_slots::FRAMES_IN_FLIGHT;
 use crate::test_device::{DeviceTestFailure, create_render_target, open_test_device};
@@ -16,7 +16,10 @@ use lavashell_vulkan::PipelineCache;
 const RESTING_AT: [f64; 2] = [24.0, 24.0];
 const MOVING_FROM: [f64; 2] = [160.0, 24.0];
 const PLACED_CARDS: usize = 2;
-const INSTANCE_ORDER_BYTES: usize = PLACED_CARDS * (CARD_QUADS + BAND_EDGE_QUADS) * INDEX_BYTES;
+const AXIS_CARD_QUADS: usize = 3 + 4;
+const AXIS_BAND_QUADS: usize = 4 + 8;
+const INSTANCE_ORDER_BYTES: usize =
+    PLACED_CARDS * (AXIS_CARD_QUADS + AXIS_BAND_QUADS) * INDEX_BYTES;
 
 fn card(blue: u8) -> Result<RetainedLeaf, DrawError> {
     let card = RoundedRect::new(

@@ -110,8 +110,22 @@ fn nested_rounded_clips_strip_only_enclosing_clips_and_reuse_the_filtered_list()
 -> Result<(), GpuDrawError> {
     let outer = rounded_rect([10.0, 10.0, 230.0, 190.0], 16.0)?;
     let inner = rounded_rect([40.0, 40.0, 200.0, 160.0], 12.0)?;
-    let first = rounded_rect([40.0, 40.0, 100.0, 90.0], 4.0)?;
-    let second = rounded_rect([130.0, 40.0, 200.0, 90.0], 4.0)?;
+    let promoted_first = rounded_rect([40.0, 40.0, 100.0, 90.0], 4.0)?;
+    let promoted_second = rounded_rect([130.0, 40.0, 200.0, 90.0], 4.0)?;
+    let promoted = pack_scene(|leaf| {
+        leaf.clipped(outer, |outer_inside| {
+            outer_inside.clipped(inner, |inner_inside| {
+                inner_inside.fill_rounded_rect(promoted_first, solid());
+                inner_inside.fill_rounded_rect(promoted_second, solid());
+            });
+        });
+        Ok(())
+    })?;
+    assert!(promoted.groups().iter().all(
+        |group| *group == MenuGroup::Rects.group() || *group == MenuGroup::AxisRounded.group()
+    ));
+    let first = rounded_rect([40.0, 40.0, 100.0, 90.0], 8.0)?;
+    let second = rounded_rect([130.0, 40.0, 200.0, 90.0], 8.0)?;
     let packed = pack_scene(|leaf| {
         leaf.clipped(outer, |outer_inside| {
             outer_inside.clipped(inner, |inner_inside| {
