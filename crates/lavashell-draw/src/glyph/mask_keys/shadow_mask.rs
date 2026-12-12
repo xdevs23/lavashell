@@ -5,7 +5,7 @@ use crate::DrawError;
 use crate::color::nearest_f16_bits;
 use crate::geometry::{PixelExtent, pixel_at_or_above, pixel_at_or_below};
 use crate::scalar::whole_number_at_or_below;
-use crate::shadow::ShadowParameters;
+use crate::shadow::{ShadowParameters, StraightColumn};
 use crate::{GlyphMask, GlyphMaskPixels};
 
 const MIN_CACHED_SHADOW_SIGMA: f64 = 4.0;
@@ -254,6 +254,12 @@ impl ShadowMaskPlan {
         } else {
             width
         };
+        let straight_columns: Vec<StraightColumn> = (0..eval_cols)
+            .map(|column_at| {
+                let local_x = local_origin_x + f64::from(column_at) * local_step_x;
+                params.straight_column(local_x, half_width)
+            })
+            .collect();
         let mut texels = vec![T::default(); self.extent.pixel_count()];
         for row_at in 0..eval_rows {
             let local_y = local_origin_y + f64::from(row_at) * local_step_y;
@@ -264,10 +270,8 @@ impl ShadowMaskPlan {
             let row_start = row_index
                 .checked_mul(width_index)
                 .ok_or(DrawError::GeometryOverflow)?;
-            for column_at in 0..eval_cols {
-                let local_x = local_origin_x + f64::from(column_at) * local_step_x;
-                let encoded = encode(row.density(local_x))?;
-                let column_index = as_index(column_at)?;
+            for (column_index, &column) in straight_columns.iter().enumerate() {
+                let encoded = encode(row.density_at_column(column))?;
                 texels[row_start + column_index] = encoded;
                 if symmetric_horizontally {
                     texels[row_start + (width_index - 1 - column_index)] = encoded;

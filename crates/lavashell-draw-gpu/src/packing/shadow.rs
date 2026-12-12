@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::Packing;
 use super::axis_rrect::{AxisPlacementDependence, AxisRrectGeometry, Containment};
 use super::geometry::{
     InstanceTemplate, OpPiece, covered_hole, edge_quads, instance_quads, record_with_clip,
@@ -7,6 +6,7 @@ use super::geometry::{
 use super::glyphs::OptionalMaskPlacement;
 use super::needs::PieceNeeds;
 use super::outlines::{ClipRegion, PackedClip, PlacementClipShape};
+use super::{Packing, RangeId};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::glyph_pages::AtlasPage;
@@ -105,6 +105,17 @@ impl CutShadowEncoding {
 }
 
 impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
+    fn clip_frame_shadow_quad(&self, op: &PrimitiveOp, quad: PixelRect) -> Option<PixelRect> {
+        if self.target != RangeId::Frame {
+            return Some(quad);
+        }
+        let visible = op
+            .placement()
+            .visible(quad)?
+            .intersect(PixelRect::from_extent(self.extent))?;
+        quad.intersect(op.placement().local_rect(visible).covered_pixels())
+    }
+
     pub(super) fn drawn_shadow_piece(
         &mut self,
         op: &PrimitiveOp,
@@ -113,6 +124,13 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         template: InstanceTemplate<Sampling>,
         quads: &[PixelRect],
     ) -> Result<Option<OpPiece<Sampling>>, GpuDrawError> {
+        let clipped: Vec<PixelRect> = quads
+            .iter()
+            .filter_map(|&quad| self.clip_frame_shadow_quad(op, quad))
+            .collect();
+        if clipped.is_empty() {
+            return Ok(None);
+        }
         let (mask, shape, shape_needs) =
             if let Some((page, mask_at)) = self.try_cached_shadow_mask(op, params)? {
                 (
@@ -137,7 +155,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             template.record,
             mask,
             template.image,
-            quads,
+            &clipped,
             template.needs.and(shape_needs),
         )
     }
@@ -149,6 +167,9 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         params: &ShadowParameters,
         quad: PixelRect,
     ) -> Result<Option<Vec<OpPiece<Sampling>>>, GpuDrawError> {
+        let Some(quad) = self.clip_frame_shadow_quad(op, quad) else {
+            return Ok(Some(Vec::new()));
+        };
         if params.interior() == ShadowInterior::Cut {
             let clip = self.clip_within(op.clip(), ClipRegion::rect(quad))?;
             let clip_holes = self.clip_cutout_holes(op.clip()).to_vec();

@@ -232,6 +232,14 @@ impl ShadowParameters {
         0.5 * (libm::erf(high_offset * scale) - libm::erf(low_offset * scale))
     }
 
+    pub(crate) fn straight_column(&self, x: f64, half_width: f64) -> StraightColumn {
+        StraightColumn {
+            x,
+            half_width,
+            share: self.x_share(x, half_width, self.rect.min_x(), self.rect.max_x()),
+        }
+    }
+
     fn x_share(&self, x: f64, half_width: f64, low: f64, high: f64) -> f64 {
         if half_width <= 0.0 {
             return self.gaussian_interval(low - x, high - x);
@@ -266,6 +274,13 @@ impl ShadowParameters {
             .collect();
         ShadowWindow::Curved { half, nodes }
     }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct StraightColumn {
+    x: f64,
+    half_width: f64,
+    share: f64,
 }
 
 pub(crate) enum DeviceRowDensity<'p> {
@@ -312,8 +327,21 @@ impl DeviceRowDensity<'_> {
 
 impl ShadowRow<'_> {
     pub(crate) fn density(&self, x: f64) -> f64 {
+        self.density_with_straight_share(x, None)
+    }
+
+    pub(crate) fn density_at_column(&self, column: StraightColumn) -> f64 {
+        let straight_share = column
+            .half_width
+            .total_cmp(&self.half_width)
+            .is_eq()
+            .then_some(column.share);
+        self.density_with_straight_share(column.x, straight_share)
+    }
+
+    fn density_with_straight_share(&self, x: f64, straight_share: Option<f64>) -> f64 {
         let density = match &self.profile {
-            RowProfile::Blurred(windows) => self.blurred_density(windows, x),
+            RowProfile::Blurred(windows) => self.blurred_density(windows, x, straight_share),
             RowProfile::Sharp {
                 y_share,
                 span: (low, high),
@@ -326,14 +354,21 @@ impl ShadowRow<'_> {
         density.clamp(0.0, 1.0)
     }
 
-    fn blurred_density(&self, windows: &[ShadowWindow], x: f64) -> f64 {
+    fn blurred_density(
+        &self,
+        windows: &[ShadowWindow],
+        x: f64,
+        mut straight_share: Option<f64>,
+    ) -> f64 {
         let parameters = self.parameters;
         let share = |(low, high): (f64, f64)| parameters.x_share(x, self.half_width, low, high);
         let rect = parameters.rect;
         (windows.iter())
             .map(|window| match window {
                 ShadowWindow::Straight { interval } => {
-                    share((rect.min_x(), rect.max_x())) * interval
+                    let share_x =
+                        *straight_share.get_or_insert_with(|| share((rect.min_x(), rect.max_x())));
+                    share_x * interval
                 }
                 ShadowWindow::Curved { half, nodes } => {
                     let sum: f64 = (nodes.iter())

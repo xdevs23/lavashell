@@ -6,8 +6,8 @@ use crate::packing::geometry::{covered_hole, rect_area};
 use crate::packing::test_support::{assert_pairwise_disjoint, pack_specialized, quad_rect};
 use lavashell_draw::{
     AffineTransform, AtlasFormat, BlendMode, Clip, ClipShape, ClipSide, CornerRadii,
-    NonNegativeScalar, PixelRect, PositiveScalar, RoundedRect, RoundedRectShape, RoundedShadow,
-    ShadowInterior, WorkingColor,
+    NonNegativeScalar, PixelRect, PositiveScalar, RetainedLeaf, RoundedRect, RoundedRectShape,
+    RoundedShadow, ShadowInterior, WorkingColor,
 };
 use lavashell_draw_shaders::MenuGroup;
 use lavashell_draw_shaders::shader_codes::{MaskSampling, ShaderCode, ShapeKind};
@@ -477,5 +477,39 @@ fn outside_clipped_drop_shadow_handles_enclosing_unenclosed_and_rotated_clips()
             && instance.shape[3] == MaskSampling::Bilinear.code()
             && instance.clips == [0; 4]
     }));
+    Ok(())
+}
+
+#[test]
+fn frame_shadow_clips_offscreen_overhang_while_resident_leaf_preserves_local_quads()
+-> Result<(), GpuDrawError> {
+    let local = RoundedShadow {
+        caster: RoundedRect::new(
+            PixelRect::from_edges(0.0, 0.0, 240.0, 100.0)?,
+            CornerRadii::uniform(16.0)?,
+        ),
+        sigma: PositiveScalar::new(24.0)?,
+        color: WorkingColor::from_srgb_u8(0, 0, 0, 140),
+        interior: ShadowInterior::Cut,
+    };
+    let shift = AffineTransform::translation(120.0, 460.0)?;
+    let viewport = PixelRect::from_edges(0.0, 0.0, 512.0, 512.0)?;
+    let frame = pack_specialized(512, |draft| {
+        draft.transformed(shift, |moved| moved.rounded_shadow(local));
+        Ok(())
+    })?;
+    for instance in frame.runs.iter().flat_map(|run| &run.1) {
+        let rect = quad_rect(instance.quad)?;
+        assert_eq!(rect.intersect(viewport), Some(rect));
+    }
+    let retained = RetainedLeaf::record(|leaf| leaf.rounded_shadow(local))?;
+    let leaf = pack_specialized(512, |draft| {
+        draft.transformed(shift, |moved| moved.place_retained(&retained));
+        Ok(())
+    })?;
+    let max_local_y = (leaf.runs.iter().flat_map(|run| &run.1))
+        .map(|instance| instance.quad[3])
+        .fold(f32::NEG_INFINITY, f32::max);
+    assert!(max_local_y > 140.0);
     Ok(())
 }
