@@ -6,7 +6,7 @@ use crate::frame_inputs::ExternalSamplingKey;
 use crate::glyph_pages::AtlasPage;
 use crate::steps::{DrawRun, GeometryRun, ImageTexture, Shading};
 use crate::workload::WorkloadTracker;
-use coalesce::{BrushedRunState, CoalescibleRuns, RunState, brushed_kind};
+use coalesce::{AxisShapeRunState, CoalescibleRuns, RunState};
 use drawn_pixels::{DrawnPixels, common_pixels, finest_cell_side};
 use lavashell_draw::{BlendMode, PixelExtent, PixelRange, PixelRect, ProgramId};
 use lavashell_draw_shaders::{
@@ -137,12 +137,16 @@ impl<Sampling: ExternalSamplingKey> PieceSource<Sampling> {
                     Shading::External(brushing, *sampling)
                 }
                 Some(ImageTexture::Atlas(_page)) => {
-                    Shading::Built(brushed_kind(mask.is_some(), true), group)
+                    let brushing = match mask {
+                        Some(_mask_page) => Brushing::GlyphRamp,
+                        None => Brushing::Ramp,
+                    };
+                    Shading::Built(brushing, group)
                 }
                 Some(ImageTexture::Uploaded(_image)) => {
                     Shading::Built(Brushing::sampling(mask.is_some(), true), group)
                 }
-                None => Shading::Built(brushed_kind(mask.is_some(), false), group),
+                None => Shading::Built(Brushing::sampling(mask.is_some(), false), group),
             },
         }
     }
@@ -233,12 +237,14 @@ impl<Sampling: ExternalSamplingKey> PassPieces<Sampling> {
                 PlannedRun::Open(run) => {
                     let route = run.state.route();
                     let shading = run.state.shading();
+                    let promoted_to_axis = run.state.promoted_to_axis();
                     if let Some(workload) = routing.workload.as_deref_mut() {
                         record_run_workload(
                             workload,
                             extent,
                             route,
                             &shading,
+                            promoted_to_axis,
                             &run.workload_pieces,
                         );
                     }
@@ -293,15 +299,15 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
                 self.open_exact(key, batch)
             }
         } else if let Some(incoming) =
-            BrushedRunState::from_piece(&piece.source, group, piece.needs)
+            AxisShapeRunState::from_piece(&piece.source, group, piece.needs)
         {
             if let Some((at, merged)) =
                 self.joinable_coalescible_run(route, incoming, &piece.drawn)?
             {
                 if let Some(PlannedRun::Open(run)) = self.runs.get_mut(at) {
-                    run.state = RunState::Coalescible {
+                    run.state = RunState::AxisShape {
                         route,
-                        brushed: merged,
+                        shape: merged,
                     };
                 }
                 at
@@ -387,10 +393,10 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
     fn joinable_coalescible_run(
         &mut self,
         route: BlendRoute,
-        incoming: BrushedRunState,
+        incoming: AxisShapeRunState,
         drawn: &DrawnQuads,
-    ) -> Result<Option<(usize, BrushedRunState)>, GpuDrawError> {
-        let Some(candidates) = self.coalescible_runs.candidates(route, incoming) else {
+    ) -> Result<Option<(usize, AxisShapeRunState)>, GpuDrawError> {
+        let Some(candidates) = self.coalescible_runs.candidates(route) else {
             return Ok(None);
         };
         if let &[only] = candidates
@@ -401,7 +407,7 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
                 .map(|merged| (only, merged)));
         }
         let min_index = self.last_run_over(drawn)?.unwrap_or(0);
-        let Some(candidates) = self.coalescible_runs.candidates(route, incoming) else {
+        let Some(candidates) = self.coalescible_runs.candidates(route) else {
             return Ok(None);
         };
         let start = candidates.partition_point(|&idx| idx < min_index);
@@ -411,11 +417,15 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
         }))
     }
 
-    fn merge_into_run(&self, index: usize, incoming: BrushedRunState) -> Option<BrushedRunState> {
+    fn merge_into_run(
+        &self,
+        index: usize,
+        incoming: AxisShapeRunState,
+    ) -> Option<AxisShapeRunState> {
         let PlannedRun::Open(run) = self.runs.get(index)? else {
             return None;
         };
-        run.state.brushed()?.merge(incoming, self.partition)
+        run.state.axis_shape()?.merge(incoming, self.partition)
     }
 
     fn last_run_over(&mut self, drawn: &DrawnQuads) -> Result<Option<usize>, GpuDrawError> {
@@ -449,11 +459,11 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
     fn open_coalescible(
         &mut self,
         route: BlendRoute,
-        brushed: BrushedRunState,
+        shape: AxisShapeRunState,
         batch: BatchId,
     ) -> usize {
-        let at = self.push_open(RunState::Coalescible { route, brushed }, batch);
-        self.coalescible_runs.record(route, brushed, at);
+        let at = self.push_open(RunState::AxisShape { route, shape }, batch);
+        self.coalescible_runs.record(route, at);
         at
     }
 

@@ -102,7 +102,14 @@ fn identical_and_concentric_rounded_rects_and_bands_strip_local_and_placement_cl
         });
         Ok(())
     })?;
-    assert_eq!(local_packed.groups(), [MenuGroup::AxisRounded.group()]);
+    assert_eq!(
+        local_packed.groups(),
+        [
+            MenuGroup::AxisRounded.group(),
+            MenuGroup::Rects.group(),
+            MenuGroup::AxisRounded.group(),
+        ]
+    );
     let local_shapes: Vec<u32> = local_packed
         .runs
         .iter()
@@ -124,7 +131,14 @@ fn identical_and_concentric_rounded_rects_and_bands_strip_local_and_placement_cl
         leaf.clipped(grad_chip, |inside| inside.place_retained(&retained_grad));
         Ok(())
     })?;
-    assert_eq!(placed_packed.groups(), [MenuGroup::AxisRounded.group()]);
+    assert_eq!(
+        placed_packed.groups(),
+        [
+            MenuGroup::AxisRounded.group(),
+            MenuGroup::Rects.group(),
+            MenuGroup::AxisRounded.group(),
+        ]
+    );
     let placed_shapes: Vec<u32> = placed_packed
         .runs
         .iter()

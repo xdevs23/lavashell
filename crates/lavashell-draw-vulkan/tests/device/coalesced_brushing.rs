@@ -135,7 +135,7 @@ fn pack_runs_specialized(
 }
 
 #[test]
-fn coalesced_glyph_ramp_card_matches_separate_draws_with_zero_pixel_diff()
+fn coalesced_solid_shape_card_keeps_ramp_and_glyph_separate_with_zero_pixel_diff()
 -> Result<(), VulkanTestFailure> {
     let extent = PixelExtent::new(SIDE, SIDE)?;
 
@@ -147,13 +147,19 @@ fn coalesced_glyph_ramp_card_matches_separate_draws_with_zero_pixel_diff()
     coalesced_err?;
     let coalesced_plan = FramePlanner::default().plan(coalesced_scene)?;
     let coalesced_runs = pack_runs_specialized(&coalesced_plan)?;
-    assert_eq!(coalesced_runs.len(), 1);
+    let coalesced_shadings: Vec<_> = coalesced_runs.iter().map(|run| run.shading).collect();
     assert_eq!(
-        coalesced_runs[0].shading,
-        Shading::Built(Brushing::GlyphRamp, MenuGroup::AxisRounded.group())
+        coalesced_shadings,
+        [
+            Shading::Built(Brushing::Shape, MenuGroup::AxisRounded.group()),
+            Shading::Built(Brushing::Ramp, MenuGroup::Rects.group()),
+            Shading::Built(Brushing::Ramp, MenuGroup::AxisRounded.group()),
+            Shading::Built(Brushing::Glyph, MenuGroup::Rects.group()),
+            Shading::Built(Brushing::GlyphRamp, MenuGroup::Rects.group()),
+        ]
     );
-    assert!(coalesced_runs[0].mask.is_some());
-    assert!(coalesced_runs[0].image.is_some());
+    assert_eq!(coalesced_runs[0].mask, None);
+    assert_eq!(coalesced_runs[0].image, None);
 
     let mut separate_session = FrameSession::default();
     let mut separate_err = Ok(());
@@ -173,6 +179,7 @@ fn coalesced_glyph_ramp_card_matches_separate_draws_with_zero_pixel_diff()
         [
             Shading::Built(Brushing::Shape, MenuGroup::Rects.group()),
             Shading::Built(Brushing::Shape, MenuGroup::AxisRounded.group()),
+            Shading::Built(Brushing::Ramp, MenuGroup::Rects.group()),
             Shading::Built(Brushing::Ramp, MenuGroup::AxisRounded.group()),
             Shading::Built(Brushing::Glyph, MenuGroup::Rects.group()),
             Shading::Built(Brushing::GlyphRamp, MenuGroup::Rects.group()),
@@ -205,7 +212,8 @@ fn coalesced_glyph_ramp_card_matches_separate_draws_with_zero_pixel_diff()
 }
 
 #[test]
-fn coalesced_cached_cut_shadow_and_solid_card_match_reference() -> Result<(), VulkanTestFailure> {
+fn cached_cut_shadow_stays_separate_from_coalesced_solid_card_and_matches_reference()
+-> Result<(), VulkanTestFailure> {
     let extent = PixelExtent::new(SIDE, SIDE)?;
     let caster = rounded([28.0, 28.0, 100.0, 96.0], 14.0)?;
     let shadow = RoundedShadow {
@@ -226,12 +234,16 @@ fn coalesced_cached_cut_shadow_and_solid_card_match_reference() -> Result<(), Vu
     });
     let plan = FramePlanner::default().plan(scene)?;
     let runs = pack_runs_specialized(&plan)?;
-    assert_eq!(runs.len(), 1);
+    let shadings: Vec<_> = runs.iter().map(|run| run.shading).collect();
     assert_eq!(
-        runs[0].shading,
-        Shading::Built(Brushing::Glyph, MenuGroup::AxisRounded.group())
+        shadings,
+        [
+            Shading::Built(Brushing::Glyph, MenuGroup::Rects.group()),
+            Shading::Built(Brushing::Glyph, MenuGroup::AxisRounded.group()),
+            Shading::Built(Brushing::Shape, MenuGroup::AxisRounded.group()),
+        ]
     );
 
-    parity_with_reference(scene)?.assert_within_bounds("coalesced cut shadow and solid card");
+    parity_with_reference(scene)?.assert_within_bounds("cut shadow and coalesced solid card");
     Ok(())
 }

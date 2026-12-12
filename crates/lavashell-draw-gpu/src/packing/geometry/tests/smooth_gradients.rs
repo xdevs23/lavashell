@@ -97,7 +97,7 @@ fn assert_clipped_card_pixels_exact(
 }
 
 #[test]
-fn smooth_gradient_rounded_rect_and_circle_coalesce_in_axis_rounded_and_clipped_splits_interior()
+fn smooth_gradient_rounded_rect_and_circle_route_to_rects_and_axis_rounded_and_clipped_splits_interior()
 -> Result<(), GpuDrawError> {
     let card_rect = PixelRect::from_edges(20.0, 20.0, 220.0, 140.0)?;
     let card = RoundedRect::new(card_rect, CornerRadii::uniform(16.0)?);
@@ -127,35 +127,37 @@ fn smooth_gradient_rounded_rect_and_circle_coalesce_in_axis_rounded_and_clipped_
         leaf.fill_rounded_rect(orb, paint.clone());
         Ok(())
     })?;
-    assert_eq!(packed.groups(), [MenuGroup::AxisRounded.group()]);
+    assert_eq!(
+        packed.groups(),
+        [MenuGroup::Rects.group(), MenuGroup::AxisRounded.group()]
+    );
     let card_bounds = [20.0_f32, 20.0, 220.0, 140.0].map(f32::to_bits);
     let orb_bounds = [260.0_f32, 20.0, 420.0, 180.0].map(f32::to_bits);
     let mut card_rects = Vec::new();
     let mut orb_rects = Vec::new();
-    let mut rect_count = 0_usize;
-    let mut rim_count = 0_usize;
-    for instance in &packed.runs[0].1 {
-        if instance.shape[0] == ShapeKind::Rect.code() {
-            assert_eq!(instance.shape[2], 1);
-            rect_count += 1;
-        } else {
-            assert_eq!(instance.shape[0], ShapeKind::AxisRoundedRect.code());
-            rim_count += 1;
-        }
-        assert_eq!(instance.paint[0], BrushKind::Ramp.code());
-        let bounds = packed
-            .word_at(instance.shape[1])
-            .map(|word| bytemuck::cast::<Words, [f32; 4]>(word).map(f32::to_bits));
-        let rect = quad_rect(instance.quad)?;
-        if bounds == Some(card_bounds) {
-            card_rects.push(rect);
-        } else {
-            assert_eq!(bounds, Some(orb_bounds));
-            orb_rects.push(rect);
+    assert_ne!(packed.runs[0].1.len(), 0);
+    assert_ne!(packed.runs[1].1.len(), 0);
+    for (run_index, (_group, instances)) in packed.runs.iter().enumerate() {
+        for instance in instances {
+            if run_index == 0 {
+                assert_eq!(instance.shape[0], ShapeKind::Rect.code());
+                assert_eq!(instance.shape[2], 1);
+            } else {
+                assert_eq!(instance.shape[0], ShapeKind::AxisRoundedRect.code());
+            }
+            assert_eq!(instance.paint[0], BrushKind::Ramp.code());
+            let bounds = packed
+                .word_at(instance.shape[1])
+                .map(|word| bytemuck::cast::<Words, [f32; 4]>(word).map(f32::to_bits));
+            let rect = quad_rect(instance.quad)?;
+            if bounds == Some(card_bounds) {
+                card_rects.push(rect);
+            } else {
+                assert_eq!(bounds, Some(orb_bounds));
+                orb_rects.push(rect);
+            }
         }
     }
-    assert_ne!(rect_count, 0);
-    assert_ne!(rim_count, 0);
     assert_pairwise_disjoint(&card_rects);
     assert_pairwise_disjoint(&orb_rects);
     let card_covered: f64 = card_rects.iter().copied().map(rect_area).sum();
@@ -176,7 +178,10 @@ fn assert_clipped_smooth_gradient_card(
         });
         Ok(())
     })?;
-    assert_eq!(promoted.groups(), [MenuGroup::AxisRounded.group()]);
+    assert_eq!(
+        promoted.groups(),
+        [MenuGroup::Rects.group(), MenuGroup::AxisRounded.group()]
+    );
     let promoted_rects: Vec<PixelRect> = promoted
         .runs
         .iter()
@@ -195,22 +200,26 @@ fn assert_clipped_smooth_gradient_card(
     })?;
     assert_eq!(
         clipped.groups(),
-        [MenuGroup::AxisRounded.group(), MenuGroup::Clipped.group()]
+        [
+            MenuGroup::Rects.group(),
+            MenuGroup::AxisRounded.group(),
+            MenuGroup::Clipped.group(),
+        ]
     );
-    let axis_instances = &clipped.runs[0].1;
-    let rect_instances = axis_instances
-        .iter()
-        .filter(|instance| instance.shape[0] == ShapeKind::Rect.code() && instance.shape[2] == 1)
-        .count();
-    let rim_instances = axis_instances
-        .iter()
-        .filter(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
-        .count();
-    assert_ne!(rect_instances, 0);
-    assert_ne!(rim_instances, 0);
-    assert_eq!(rect_instances + rim_instances, axis_instances.len());
+    assert!(
+        clipped.runs[0]
+            .1
+            .iter()
+            .all(|instance| instance.shape[0] == ShapeKind::Rect.code() && instance.shape[2] == 1)
+    );
     assert!(
         clipped.runs[1]
+            .1
+            .iter()
+            .all(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
+    );
+    assert!(
+        clipped.runs[2]
             .1
             .iter()
             .all(|instance| instance.shape[0] == ShapeKind::RoundedRect.code())

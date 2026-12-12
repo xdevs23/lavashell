@@ -62,52 +62,95 @@ fn planned_specialized(
 }
 
 #[test]
-fn rects_axis_rounded_ramp_glyph_and_glyph_ramp_coalesce_into_one_axis_rounded_glyph_ramp_run()
--> Result<(), RunTestFailure> {
-    let r8 = page(AtlasFormat::R8, 0);
-    let ramp = page(AtlasFormat::Rgba16F, 0);
+fn solid_shape_rects_and_axis_rounded_coalesce_in_either_order() -> Result<(), RunTestFailure> {
     let plain = ShaderFeatures::default();
     let axis = ShaderFeatures::new([ShaderFeature::AxisRounded]);
 
-    let mut pass = PassPieces::default();
-    let batch = pass.start_batch(BlendMode::SrcOver, None);
-    pass.add(batch, brushed_piece(0, None, None, plain, [0, 0, 100, 80])?);
-    pass.add(batch, brushed_piece(1, None, None, axis, [0, 0, 100, 80])?);
-    pass.add(
+    let mut rects_first = PassPieces::default();
+    let batch = rects_first.start_batch(BlendMode::SrcOver, None);
+    rects_first.add(batch, brushed_piece(0, None, None, plain, [0, 0, 100, 80])?);
+    rects_first.add(batch, brushed_piece(1, None, None, axis, [0, 0, 100, 80])?);
+    rects_first.add(
         batch,
-        brushed_piece(
-            2,
-            None,
-            Some(ImageTexture::Atlas(ramp)),
-            axis,
-            [10, 10, 90, 70],
-        )?,
-    );
-    pass.add(
-        batch,
-        brushed_piece(3, Some(r8), None, plain, [16, 20, 80, 36])?,
-    );
-    pass.add(
-        batch,
-        brushed_piece(
-            4,
-            Some(r8),
-            Some(ImageTexture::Atlas(ramp)),
-            plain,
-            [16, 40, 80, 56],
-        )?,
+        brushed_piece(2, None, None, plain, [10, 10, 90, 70])?,
     );
 
-    let planned = planned_specialized(&mut pass)?;
-    assert_eq!(planned.drawn()?, pieces(&[&[0, 1, 2, 3, 4]]));
+    let planned = planned_specialized(&mut rects_first)?;
+    assert_eq!(planned.drawn()?, pieces(&[&[0, 1, 2]]));
     let runs: Vec<_> = planned.draw_runs().collect();
     assert_eq!(runs.len(), 1);
     assert_eq!(
         runs[0].shading,
-        Shading::Built(Brushing::GlyphRamp, MenuGroup::AxisRounded.group())
+        Shading::Built(Brushing::Shape, MenuGroup::AxisRounded.group())
     );
-    assert_eq!(runs[0].mask, Some(r8));
-    assert_eq!(runs[0].image, Some(ImageTexture::Atlas(ramp)));
+    assert_eq!(runs[0].mask, None);
+    assert_eq!(runs[0].image, None);
+
+    let mut axis_first = PassPieces::default();
+    let batch = axis_first.start_batch(BlendMode::SrcOver, None);
+    axis_first.add(batch, brushed_piece(0, None, None, axis, [0, 0, 100, 80])?);
+    axis_first.add(
+        batch,
+        brushed_piece(1, None, None, plain, [10, 10, 90, 70])?,
+    );
+    let planned_axis_first = planned_specialized(&mut axis_first)?;
+    assert_eq!(planned_axis_first.drawn()?, pieces(&[&[0, 1]]));
+    let axis_runs: Vec<_> = planned_axis_first.draw_runs().collect();
+    assert_eq!(axis_runs.len(), 1);
+    assert_eq!(
+        axis_runs[0].shading,
+        Shading::Built(Brushing::Shape, MenuGroup::AxisRounded.group())
+    );
+    Ok(())
+}
+
+#[test]
+fn ramp_glyph_and_glyph_ramp_stay_separate_from_shape_and_between_rects_and_axis_rounded()
+-> Result<(), RunTestFailure> {
+    let r8 = page(AtlasFormat::R8, 0);
+    let ramp = ImageTexture::Atlas(page(AtlasFormat::Rgba16F, 0));
+    let plain = ShaderFeatures::default();
+    let axis = ShaderFeatures::new([ShaderFeature::AxisRounded]);
+    let specs = [
+        (None, None, plain),
+        (None, None, axis),
+        (None, Some(ramp.clone()), plain),
+        (None, Some(ramp.clone()), axis),
+        (Some(r8), None, plain),
+        (Some(r8), None, axis),
+        (Some(r8), Some(ramp.clone()), plain),
+        (Some(r8), Some(ramp), axis),
+    ];
+
+    let mut pass = PassPieces::default();
+    let batch = pass.start_batch(BlendMode::SrcOver, None);
+    for (index, (mask, image, needs)) in specs.into_iter().enumerate() {
+        let id = u32::try_from(index)?;
+        let left = id * 30;
+        pass.add(
+            batch,
+            brushed_piece(id, mask, image, needs, [left, 0, left + 20, 20])?,
+        );
+    }
+
+    let planned = planned_specialized(&mut pass)?;
+    assert_eq!(
+        planned.drawn()?,
+        pieces(&[&[0, 1], &[2], &[3], &[4], &[5], &[6], &[7]])
+    );
+    let shadings: Vec<_> = planned.draw_runs().map(|run| run.shading).collect();
+    assert_eq!(
+        shadings,
+        [
+            Shading::Built(Brushing::Shape, MenuGroup::AxisRounded.group()),
+            Shading::Built(Brushing::Ramp, MenuGroup::Rects.group()),
+            Shading::Built(Brushing::Ramp, MenuGroup::AxisRounded.group()),
+            Shading::Built(Brushing::Glyph, MenuGroup::Rects.group()),
+            Shading::Built(Brushing::Glyph, MenuGroup::AxisRounded.group()),
+            Shading::Built(Brushing::GlyphRamp, MenuGroup::Rects.group()),
+            Shading::Built(Brushing::GlyphRamp, MenuGroup::AxisRounded.group()),
+        ]
+    );
     Ok(())
 }
 
@@ -120,22 +163,14 @@ fn different_mask_atlas_pages_never_coalesce_into_one_run() -> Result<(), RunTes
 
     let mut pass = PassPieces::default();
     let batch = pass.start_batch(BlendMode::SrcOver, None);
-    pass.add(
-        batch,
-        brushed_piece(0, Some(r8), None, plain, [0, 0, 20, 20])?,
-    );
-    pass.add(
-        batch,
-        brushed_piece(1, Some(r16f), None, plain, [30, 0, 50, 20])?,
-    );
-    pass.add(
-        batch,
-        brushed_piece(2, Some(r8_second), None, plain, [60, 0, 80, 20])?,
-    );
-    pass.add(
-        batch,
-        brushed_piece(3, Some(r8), None, plain, [90, 0, 110, 20])?,
-    );
+    for (index, mask) in [r8, r16f, r8_second, r8].into_iter().enumerate() {
+        let id = u32::try_from(index)?;
+        let left = id * 30;
+        pass.add(
+            batch,
+            brushed_piece(id, Some(mask), None, plain, [left, 0, left + 20, 20])?,
+        );
+    }
 
     let planned = planned_specialized(&mut pass)?;
     assert_eq!(planned.drawn()?, pieces(&[&[0, 3], &[1], &[2]]));
@@ -145,68 +180,68 @@ fn different_mask_atlas_pages_never_coalesce_into_one_run() -> Result<(), RunTes
 }
 
 #[test]
-fn analytical_gradient_never_coalesces_with_ramp_under_specialized_or_full_partition()
+fn analytical_gradient_never_coalesces_with_solid_shape_or_ramp_under_specialized_or_full_partition()
 -> Result<(), RunTestFailure> {
-    let ramp = page(AtlasFormat::Rgba16F, 0);
+    let ramp = ImageTexture::Atlas(page(AtlasFormat::Rgba16F, 0));
     let plain = ShaderFeatures::default();
+    let axis = ShaderFeatures::new([ShaderFeature::AxisRounded]);
     let gradient = ShaderFeatures::new([ShaderFeature::Gradient]);
 
     for use_full in [false, true] {
-        let mut grad_first = PassPieces::default();
-        let batch = grad_first.start_batch(BlendMode::SrcOver, None);
-        grad_first.add(
-            batch,
-            brushed_piece(0, None, None, gradient, [0, 0, 40, 40])?,
-        );
-        grad_first.add(
-            batch,
-            brushed_piece(
-                1,
-                None,
-                Some(ImageTexture::Atlas(ramp)),
-                plain,
-                [50, 0, 90, 40],
-            )?,
-        );
-        let planned_first = if use_full {
-            planned(&mut grad_first, pass_extent()?)?
-        } else {
-            planned_specialized(&mut grad_first)?
-        };
-        assert_eq!(planned_first.drawn()?, pieces(&[&[0], &[1]]));
-
-        let mut ramp_first = PassPieces::default();
-        let batch = ramp_first.start_batch(BlendMode::SrcOver, None);
-        ramp_first.add(
-            batch,
-            brushed_piece(
-                0,
-                None,
-                Some(ImageTexture::Atlas(ramp)),
-                plain,
-                [0, 0, 40, 40],
-            )?,
-        );
-        ramp_first.add(
-            batch,
-            brushed_piece(1, None, None, gradient, [50, 0, 90, 40])?,
-        );
-        let planned_second = if use_full {
-            planned(&mut ramp_first, pass_extent()?)?
-        } else {
-            planned_specialized(&mut ramp_first)?
-        };
-        assert_eq!(planned_second.drawn()?, pieces(&[&[0], &[1]]));
+        for order in [
+            [(None, gradient), (Some(ramp.clone()), plain)],
+            [(Some(ramp.clone()), plain), (None, gradient)],
+        ] {
+            let mut pass = PassPieces::default();
+            let batch = pass.start_batch(BlendMode::SrcOver, None);
+            for (index, (image, needs)) in order.into_iter().enumerate() {
+                let id = u32::try_from(index)?;
+                let left = id * 50;
+                pass.add(
+                    batch,
+                    brushed_piece(id, None, image, needs, [left, 0, left + 40, 40])?,
+                );
+            }
+            let planned_pass = if use_full {
+                planned(&mut pass, pass_extent()?)?
+            } else {
+                planned_specialized(&mut pass)?
+            };
+            assert_eq!(planned_pass.drawn()?, pieces(&[&[0], &[1]]));
+        }
     }
+
+    let mut solid_and_grad = PassPieces::default();
+    let batch = solid_and_grad.start_batch(BlendMode::SrcOver, None);
+    for (index, needs) in [plain, gradient, axis].into_iter().enumerate() {
+        let id = u32::try_from(index)?;
+        let left = id * 50;
+        solid_and_grad.add(
+            batch,
+            brushed_piece(id, None, None, needs, [left, 0, left + 40, 40])?,
+        );
+    }
+    let planned_solid_grad = planned_specialized(&mut solid_and_grad)?;
+    assert_eq!(planned_solid_grad.drawn()?, pieces(&[&[0, 2], &[1]]));
+    let shadings: Vec<_> = planned_solid_grad
+        .draw_runs()
+        .map(|run| run.shading)
+        .collect();
+    assert_eq!(
+        shadings,
+        [
+            Shading::Built(Brushing::Shape, MenuGroup::AxisRounded.group()),
+            Shading::Built(Brushing::Shape, MenuGroup::RectGradients.group()),
+        ]
+    );
     Ok(())
 }
 
 #[test]
-fn uploaded_images_external_images_and_programs_never_coalesce_into_glyph_ramp()
+fn uploaded_images_external_images_and_programs_never_coalesce_with_solid_shapes()
 -> Result<(), CoalesceTestFailure> {
-    let r8 = page(AtlasFormat::R8, 0);
-    let ramp = page(AtlasFormat::Rgba16F, 0);
     let plain = ShaderFeatures::default();
+    let axis = ShaderFeatures::new([ShaderFeature::AxisRounded]);
     let pixels = WorkingImage::transparent(PixelExtent::new(1, 1)?);
     let handle = ImageHandle::new(Arc::new(pixels)).ok_or(CoalesceTestFailure::ImageIdsUsedUp)?;
     let uploaded = ImageTexture::Uploaded(ImageKey {
@@ -220,23 +255,14 @@ fn uploaded_images_external_images_and_programs_never_coalesce_into_glyph_ramp()
 
     let mut pass = PassPieces::default();
     let batch = pass.start_batch(BlendMode::SrcOver, None);
+    pass.add(batch, brushed_piece(0, None, None, plain, [0, 0, 20, 20])?);
     pass.add(
         batch,
-        brushed_piece(
-            0,
-            Some(r8),
-            Some(ImageTexture::Atlas(ramp)),
-            plain,
-            [0, 0, 20, 20],
-        )?,
+        brushed_piece(1, None, Some(uploaded), plain, [30, 0, 50, 20])?,
     );
     pass.add(
         batch,
-        brushed_piece(1, None, Some(uploaded.clone()), plain, [30, 0, 50, 20])?,
-    );
-    pass.add(
-        batch,
-        brushed_piece(2, None, Some(external.clone()), plain, [60, 0, 80, 20])?,
+        brushed_piece(2, None, Some(external), plain, [60, 0, 80, 20])?,
     );
     pass.add(
         batch,
@@ -251,7 +277,7 @@ fn uploaded_images_external_images_and_programs_never_coalesce_into_glyph_ramp()
     );
     pass.add(
         batch,
-        brushed_piece(4, None, None, plain, [120, 0, 140, 20])?,
+        brushed_piece(4, None, None, axis, [120, 0, 140, 20])?,
     );
 
     let planned = planned_specialized(&mut pass)?;
@@ -260,7 +286,7 @@ fn uploaded_images_external_images_and_programs_never_coalesce_into_glyph_ramp()
     assert_eq!(
         shadings,
         [
-            Shading::Built(Brushing::GlyphRamp, MenuGroup::Rects.group()),
+            Shading::Built(Brushing::Shape, MenuGroup::AxisRounded.group()),
             Shading::Built(Brushing::Image, MenuGroup::Rects.group()),
             Shading::External(ExternalBrushing::Image, StandInSampling::Decoded),
             Shading::Program(ProgramId::of::<CoalesceProgram>(), ProgramBrushing::Covered),
@@ -273,36 +299,26 @@ fn uploaded_images_external_images_and_programs_never_coalesce_into_glyph_ramp()
 fn overlapping_intervening_incompatible_runs_preserve_exact_painters_order()
 -> Result<(), RunTestFailure> {
     let r8 = page(AtlasFormat::R8, 0);
-    let r16f = page(AtlasFormat::R16F, 0);
     let plain = ShaderFeatures::default();
+    let axis = ShaderFeatures::new([ShaderFeature::AxisRounded]);
     let paths = ShaderFeatures::new([ShaderFeature::Paths]);
 
     let mut pass = PassPieces::default();
     let batch = pass.start_batch(BlendMode::SrcOver, None);
-    pass.add(
-        batch,
-        brushed_piece(0, Some(r8), None, plain, [0, 0, 80, 80])?,
-    );
-    pass.add(
-        batch,
-        brushed_piece(1, Some(r16f), None, plain, [20, 20, 60, 60])?,
-    );
-    pass.add(
-        batch,
-        brushed_piece(2, Some(r8), None, plain, [30, 30, 70, 70])?,
-    );
-    pass.add(
-        batch,
-        brushed_piece(3, None, None, paths, [40, 40, 90, 90])?,
-    );
-    pass.add(
-        batch,
-        brushed_piece(4, None, None, plain, [50, 50, 85, 85])?,
-    );
-    pass.add(
-        batch,
-        brushed_piece(5, None, None, plain, [200, 0, 240, 40])?,
-    );
+    let specs = [
+        (None, plain, [0, 0, 80, 80]),
+        (Some(r8), plain, [20, 20, 60, 60]),
+        (None, axis, [30, 30, 70, 70]),
+        (None, paths, [40, 40, 90, 90]),
+        (None, plain, [50, 50, 85, 85]),
+        (None, axis, [200, 0, 240, 40]),
+    ];
+    for (index, (mask, needs, bounds)) in specs.into_iter().enumerate() {
+        pass.add(
+            batch,
+            brushed_piece(u32::try_from(index)?, mask, None, needs, bounds)?,
+        );
+    }
 
     let planned = planned_specialized(&mut pass)?;
     assert_eq!(planned.drawn()?, pieces(&[&[0, 5], &[1], &[2], &[3], &[4]]));
@@ -310,9 +326,9 @@ fn overlapping_intervening_incompatible_runs_preserve_exact_painters_order()
     assert_eq!(
         groups,
         [
+            Shading::Built(Brushing::Shape, MenuGroup::AxisRounded.group()),
             Shading::Built(Brushing::Glyph, MenuGroup::Rects.group()),
-            Shading::Built(Brushing::Glyph, MenuGroup::Rects.group()),
-            Shading::Built(Brushing::Glyph, MenuGroup::Rects.group()),
+            Shading::Built(Brushing::Shape, MenuGroup::AxisRounded.group()),
             Shading::Built(Brushing::Shape, MenuGroup::Paths.group()),
             Shading::Built(Brushing::Shape, MenuGroup::Rects.group()),
         ]
@@ -355,33 +371,31 @@ fn partition_without_axis_rounded_refuses_to_promote_rects_into_full() -> Result
 }
 
 #[test]
-fn workload_records_finalized_coalesced_glyph_ramp_and_omits_eliminated_axis_switches()
+fn workload_records_finalized_coalesced_shape_and_omits_only_eliminated_shape_axis_switches()
 -> Result<(), RunTestFailure> {
     let r8 = page(AtlasFormat::R8, 0);
-    let ramp = page(AtlasFormat::Rgba16F, 0);
+    let ramp = ImageTexture::Atlas(page(AtlasFormat::Rgba16F, 0));
     let plain = ShaderFeatures::default();
     let axis = ShaderFeatures::new([ShaderFeature::AxisRounded]);
     let edges = ShaderFeatures::new([ShaderFeature::Edges]);
+    let specs = [
+        (None, None, plain, [0, 0, 20, 10]),
+        (None, None, axis, [20, 0, 30, 10]),
+        (None, None, edges, [30, 0, 40, 10]),
+        (None, Some(ramp.clone()), plain, [40, 0, 50, 10]),
+        (None, Some(ramp), axis, [50, 0, 60, 10]),
+        (Some(r8), None, plain, [60, 0, 70, 10]),
+        (Some(r8), None, axis, [70, 0, 80, 10]),
+    ];
 
     let mut pass = PassPieces::default();
     let batch = pass.start_batch(BlendMode::SrcOver, None);
-    pass.add(batch, brushed_piece(0, None, None, plain, [0, 0, 20, 10])?);
-    pass.add(batch, brushed_piece(1, None, None, axis, [20, 0, 30, 10])?);
-    pass.add(
-        batch,
-        brushed_piece(
-            2,
-            None,
-            Some(ImageTexture::Atlas(ramp)),
-            plain,
-            [30, 0, 40, 10],
-        )?,
-    );
-    pass.add(
-        batch,
-        brushed_piece(3, Some(r8), None, plain, [40, 0, 50, 10])?,
-    );
-    pass.add(batch, brushed_piece(4, None, None, edges, [60, 0, 70, 10])?);
+    for (index, (mask, image, needs, bounds)) in specs.into_iter().enumerate() {
+        pass.add(
+            batch,
+            brushed_piece(u32::try_from(index)?, mask, image, needs, bounds)?,
+        );
+    }
 
     let partition = Partition::specialized();
     let mut workload = WorkloadTracker::default();
@@ -390,18 +404,38 @@ fn workload_records_finalized_coalesced_glyph_ramp_and_omits_eliminated_axis_swi
         workload: Some(&mut workload),
     };
     let planned = planned_by(&mut pass, pass_extent()?, &mut routing)?;
-    assert_eq!(planned.drawn()?, pieces(&[&[0, 1, 2, 3], &[4]]));
+    assert_eq!(
+        planned.drawn()?,
+        pieces(&[&[0, 1], &[2], &[3], &[4], &[5], &[6]])
+    );
 
+    let route = BlendRoute::SingleSource(BlendMode::SrcOver);
     let drawn: Vec<_> = workload.drawn().collect();
-    assert!(drawn.contains(&DrawnShading {
-        brushing: Brushing::GlyphRamp,
-        route: BlendRoute::SingleSource(BlendMode::SrcOver),
-        needs: axis,
+    for (brushing, needs) in [
+        (Brushing::Shape, axis),
+        (Brushing::Ramp, plain),
+        (Brushing::Ramp, axis),
+        (Brushing::Glyph, plain),
+        (Brushing::Glyph, axis),
+    ] {
+        assert!(drawn.contains(&DrawnShading {
+            brushing,
+            route,
+            needs,
+        }));
+    }
+    assert!(!drawn.contains(&DrawnShading {
+        brushing: Brushing::Shape,
+        route,
+        needs: plain,
     }));
     assert_eq!(
         workload.pixels().collect::<Vec<_>>(),
-        [(axis, 500), (edges, 100)]
+        [(plain, 200), (axis, 500), (edges, 100)]
     );
-    assert_eq!(workload.adjacent().collect::<Vec<_>>(), [(plain, edges, 1)]);
+    assert_eq!(
+        workload.adjacent().collect::<Vec<_>>(),
+        [(plain, axis, 2), (axis, edges, 1)]
+    );
     Ok(())
 }

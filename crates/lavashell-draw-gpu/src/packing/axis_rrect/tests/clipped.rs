@@ -30,10 +30,17 @@ fn sharp_rect_matching_or_enclosing_rounded_clip_promotes_to_split_axis_rounded_
         });
         Ok(())
     })?;
-    assert_eq!(packed.groups(), [MenuGroup::AxisRounded.group()]);
+    assert_eq!(
+        packed.groups(),
+        [
+            MenuGroup::AxisRounded.group(),
+            MenuGroup::Rects.group(),
+            MenuGroup::AxisRounded.group(),
+        ]
+    );
     assert!(packed.clips.iter().all(|words| *words == [0; 4]));
-    let instances = &packed.runs[0].1;
-    let solid_rects = instances
+    let solid_instances = &packed.runs[0].1;
+    let solid_rects = solid_instances
         .iter()
         .filter(|instance| {
             instance.shape[0] == ShapeKind::Rect.code()
@@ -41,36 +48,27 @@ fn sharp_rect_matching_or_enclosing_rounded_clip_promotes_to_split_axis_rounded_
                 && instance.paint[0] == BrushKind::Solid.code()
         })
         .count();
-    let solid_rims = instances
+    let solid_rims = solid_instances
         .iter()
         .filter(|instance| {
             instance.shape[0] == ShapeKind::AxisRoundedRect.code()
                 && instance.paint[0] == BrushKind::Solid.code()
-        })
-        .count();
-    let ramp_rects = instances
-        .iter()
-        .filter(|instance| {
-            instance.shape[0] == ShapeKind::Rect.code()
-                && instance.shape[2] == 1
-                && instance.paint[0] == BrushKind::Ramp.code()
-        })
-        .count();
-    let ramp_rims = instances
-        .iter()
-        .filter(|instance| {
-            instance.shape[0] == ShapeKind::AxisRoundedRect.code()
-                && instance.paint[0] == BrushKind::Ramp.code()
         })
         .count();
     assert!(solid_rects >= 6);
     assert!(solid_rims >= 8);
-    assert!(ramp_rects >= 3);
-    assert!(ramp_rims >= 4);
-    assert_eq!(
-        solid_rects + solid_rims + ramp_rects + ramp_rims,
-        instances.len()
-    );
+    assert_eq!(solid_rects + solid_rims, solid_instances.len());
+    assert!(packed.runs[1].1.len() >= 3);
+    assert!(packed.runs[1].1.iter().all(|instance| {
+        instance.shape[0] == ShapeKind::Rect.code()
+            && instance.shape[2] == 1
+            && instance.paint[0] == BrushKind::Ramp.code()
+    }));
+    assert!(packed.runs[2].1.len() >= 4);
+    assert!(packed.runs[2].1.iter().all(|instance| {
+        instance.shape[0] == ShapeKind::AxisRoundedRect.code()
+            && instance.paint[0] == BrushKind::Ramp.code()
+    }));
     Ok(())
 }
 

@@ -81,8 +81,8 @@ fn every_draw_brushing_matches_its_vertex_and_fragment_varying_interface_and_sta
         (Brushing::Shape, 4usize, 16u32),
         (Brushing::Glyph, 6, 22),
         (Brushing::Layer, 5, 18),
-        (Brushing::Ramp, 6, 21),
-        (Brushing::GlyphRamp, 8, 27),
+        (Brushing::Ramp, 6, 20),
+        (Brushing::GlyphRamp, 8, 26),
         (Brushing::Image, 4, 14),
         (Brushing::GlyphImage, 4, 14),
     ];
