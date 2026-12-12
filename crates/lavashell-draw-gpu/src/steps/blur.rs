@@ -47,13 +47,48 @@ impl BlurScale {
             rows: self.upsample_source_axis(&needed.rows, coarse_size[1]),
         }
     }
+
+    fn downsample_source_axis(self, needed: &Range<u32>, fine_size: u32) -> Range<u32> {
+        if needed.start >= needed.end || fine_size == 0 {
+            return 0..0;
+        }
+        let (start, end) = match self {
+            Self::Half => (
+                needed.start.saturating_mul(2).saturating_sub(1),
+                needed.end.saturating_mul(2).saturating_add(1),
+            ),
+            Self::Quarter => (needed.start.saturating_mul(4), needed.end.saturating_mul(4)),
+        };
+        let start = start.min(fine_size);
+        start..end.min(fine_size).max(start)
+    }
+
+    fn downsample_source_range(self, needed: &PixelRange, fine_size: [u32; 2]) -> PixelRange {
+        PixelRange {
+            columns: self.downsample_source_axis(&needed.columns, fine_size[0]),
+            rows: self.downsample_source_axis(&needed.rows, fine_size[1]),
+        }
+    }
 }
 
 struct PyramidPlan {
     scales: Vec<BlurScale>,
     sizes: Vec<[u32; 2]>,
     needed: Vec<PixelRange>,
+    downsample_written: Vec<PixelRange>,
     convolve_2d: bool,
+}
+
+fn expand_range(range: &PixelRange, [width, height]: [u32; 2], radius: u32) -> PixelRange {
+    if covers_no_pixels(range) {
+        return range.clone();
+    }
+    PixelRange {
+        columns: range.columns.start.saturating_sub(radius)
+            ..range.columns.end.saturating_add(radius).min(width),
+        rows: range.rows.start.saturating_sub(radius)
+            ..range.rows.end.saturating_add(radius).min(height),
+    }
 }
 
 fn convolve_rows_written(need: &PixelRange, height: u32, radius: u32) -> PixelRange {
@@ -72,16 +107,16 @@ fn range_area(range: &PixelRange) -> u64 {
         * u64::from(range.rows.end.saturating_sub(range.rows.start))
 }
 
-fn extent_area([width, height]: [u32; 2]) -> u64 {
-    u64::from(width) * u64::from(height)
-}
-
 fn bilinear_taps_1d(radius: u32) -> u64 {
     1 + 2 * u64::from(radius.div_ceil(2))
 }
 
-fn prefers_convolve_2d(sizes: &[[u32; 2]], needed: &[PixelRange], radius: u32) -> bool {
-    let steps = sizes.len().saturating_sub(1);
+fn prefers_convolve_2d(
+    needed: &[PixelRange],
+    downsample_written: &[PixelRange],
+    radius: u32,
+) -> bool {
+    let steps = downsample_written.len();
     if steps == 0 {
         return false;
     }
@@ -96,9 +131,9 @@ fn prefers_convolve_2d(sizes: &[[u32; 2]], needed: &[PixelRange], radius: u32) -
     let Some(extra_fetches) = range_area(&needed[steps]).checked_mul(extra_taps) else {
         return false;
     };
-    let downsample_fetches: u64 = sizes[1..]
+    let downsample_fetches: u64 = downsample_written
         .iter()
-        .map(|&size| extent_area(size).saturating_mul(DOWNSAMPLE_BILINEAR_TAPS))
+        .map(|range| range_area(range).saturating_mul(DOWNSAMPLE_BILINEAR_TAPS))
         .fold(0, u64::saturating_add);
     let upsample_fetches: u64 = needed[1..steps]
         .iter()
@@ -165,11 +200,27 @@ impl BlurJob {
             current_need = scale.upsample_source_range(&current_need, size);
             needed.push(current_need.clone());
         }
-        let convolve_2d = prefers_convolve_2d(&sizes, &needed, self.radius);
+        let mut downsample_written = vec![
+            PixelRange {
+                columns: 0..0,
+                rows: 0..0,
+            };
+            step_count
+        ];
+        if step_count > 0 {
+            downsample_written[step_count - 1] =
+                expand_range(&needed[step_count], sizes[step_count], self.radius);
+            for level in (1..step_count).rev() {
+                downsample_written[level - 1] =
+                    scales[level].downsample_source_range(&downsample_written[level], sizes[level]);
+            }
+        }
+        let convolve_2d = prefers_convolve_2d(&needed, &downsample_written, self.radius);
         PyramidPlan {
             scales,
             sizes,
             needed,
+            downsample_written,
             convolve_2d,
         }
     }
@@ -185,22 +236,19 @@ impl BlurJob {
             scales,
             sizes,
             needed,
+            downsample_written,
             convolve_2d,
         } = self.pyramid_plan();
         let steps = scales.len();
         let coarsest = sizes[steps];
         let coarsest_need = &needed[steps];
-        let downsamples = scales
-            .iter()
-            .zip(&sizes[1..])
-            .map(|(&scale, &size)| BlurPass {
+        let downsamples = scales.iter().zip(&sizes[1..]).zip(downsample_written).map(
+            |((&scale, &size), written)| BlurPass {
                 step: scale.downsample_step(),
                 size,
-                written: PixelRange {
-                    columns: 0..size[0],
-                    rows: 0..size[1],
-                },
-            });
+                written,
+            },
+        );
         let convolutions = if convolve_2d {
             vec![BlurPass {
                 step: BlurStep::Convolve2d,

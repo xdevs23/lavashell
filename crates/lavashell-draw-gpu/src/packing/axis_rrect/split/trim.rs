@@ -214,7 +214,7 @@ fn trim_corner(
     Ok(TrimOutcome::Kept)
 }
 
-pub(super) fn trim_outside(
+pub(in crate::packing::axis_rrect) fn trim_outside(
     narrowed: &AxisRrectGeometry,
     rect: PixelRect,
 ) -> Result<Option<PixelRect>, DrawError> {

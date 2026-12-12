@@ -5,8 +5,7 @@ use super::{AxisRrectGeometry, Containment};
 use crate::packing::geometry::INSET_OF_THE_ARC_MIDPOINT_PER_RADIUS;
 use lavashell_draw::{DrawError, PixelRect};
 use std::f64::consts::SQRT_2;
-use trim::trim_outside;
-pub(super) use trim::{is_outside_both, is_strictly_outside};
+pub(super) use trim::{is_outside_both, is_strictly_outside, trim_outside};
 
 const FRAGMENT_QUAD_SIDE: f64 = 2.0;
 
@@ -72,7 +71,7 @@ fn non_empty_rect(
         .transpose()
 }
 
-fn fragment_quad_count(rect: PixelRect) -> f64 {
+pub(super) fn fragment_quad_count(rect: PixelRect) -> f64 {
     let cols =
         (rect.max_x() / FRAGMENT_QUAD_SIDE).ceil() - (rect.min_x() / FRAGMENT_QUAD_SIDE).floor();
     let rows =

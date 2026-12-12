@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::geometry::AxisRrectGeometry;
+use super::split::{fragment_quad_count, trim_outside};
+use lavashell_draw::{
+    BlendMode, Brush, DrawError, GradientExtend, GradientKind, GradientSpec, GradientStop, Paint,
+    PixelRect, PrimitiveOp, PrimitivePaint, RAMP_SAMPLES, UnitInterval, WorkingColor,
+};
+use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
+
+const SRGB_LINEAR_SLOPE: f64 = 12.92;
+const SRGB_HALF_LSB: f64 = 0.5 / 255.0;
+const STRAIGHT_EDGE_PEAK_D_UNCOVERED: f64 = 1.0 / 16.0;
+const SIMILARITY_TOLERANCE: f64 = 16.0 * f64::EPSILON;
+const SLAB_HALF_CUTS: usize = 4;
+const SLAB_BANDS_PER_HALF: u32 = 5;
+
+#[derive(Clone, Copy)]
+pub(super) struct LocalRadialDisk {
+    center: [f64; 2],
+    radius: f64,
+    geometry: AxisRrectGeometry,
+}
+
+impl LocalRadialDisk {
+    fn from_center_radius(cx: f64, cy: f64, radius: f64) -> Self {
+        Self {
+            center: [cx, cy],
+            radius,
+            geometry: AxisRrectGeometry {
+                bounds: [cx - radius, cy - radius, cx + radius, cy + radius],
+                corners: [[radius, radius]; 4],
+            },
+        }
+    }
+}
+
+fn inscribed_disk_radius(shape: &AxisRrectGeometry, gx: f64, gy: f64, fallback: f64) -> f64 {
+    let [bx0, by0, bx1, by1] = shape.bounds;
+    let mut radius = (gx - bx0).min(bx1 - gx).min(gy - by0).min(by1 - gy);
+    let corners = [
+        (
+            shape.corners[0],
+            bx0 + shape.corners[0][0],
+            by0 + shape.corners[0][1],
+            true,
+            true,
+        ),
+        (
+            shape.corners[1],
+            bx1 - shape.corners[1][0],
+            by0 + shape.corners[1][1],
+            false,
+            true,
+        ),
+        (
+            shape.corners[2],
+            bx1 - shape.corners[2][0],
+            by1 - shape.corners[2][1],
+            false,
+            false,
+        ),
+        (
+            shape.corners[3],
+            bx0 + shape.corners[3][0],
+            by1 - shape.corners[3][1],
+            true,
+            false,
+        ),
+    ];
+    for ([rx, ry], cx, cy, low_x, low_y) in corners {
+        if rx <= 0.0 || ry <= 0.0 {
+            continue;
+        }
+        let dx = if low_x {
+            (cx - gx).max(0.0)
+        } else {
+            (gx - cx).max(0.0)
+        };
+        let dy = if low_y {
+            (cy - gy).max(0.0)
+        } else {
+            (gy - cy).max(0.0)
+        };
+        if (rx - ry).abs() <= SIMILARITY_TOLERANCE * rx.max(ry) {
+            radius = radius.min(rx.min(ry) - dx.hypot(dy));
+        } else {
+            return fallback;
+        }
+    }
+    let candidate = radius.max(fallback);
+    let check = LocalRadialDisk::from_center_radius(gx, gy, candidate);
+    if shape.contains(&check.geometry) {
+        candidate
+    } else {
+        fallback
+    }
+}
+
+fn alpha_at(stops: &[GradientStop], t: f64) -> f64 {
+    let passed = stops.partition_point(|stop| stop.position().get() <= t);
+    match (
+        passed.checked_sub(1).and_then(|i| stops.get(i)),
+        stops.get(passed),
+    ) {
+        (Some(before), Some(after)) => {
+            let span = after.position().get() - before.position().get();
+            if span <= 0.0 {
+                before.color().alpha().get()
+            } else {
+                let fraction = ((t - before.position().get()) / span).clamp(0.0, 1.0);
+                let a0 = before.color().alpha().get();
+                let a1 = after.color().alpha().get();
+                a0 + (a1 - a0) * fraction
+            }
+        }
+        (Some(last), None) => last.color().alpha().get(),
+        (None, Some(first)) => first.color().alpha().get(),
+        (None, None) => 0.0,
+    }
+}
+
+fn max_channel_factor(color: WorkingColor) -> f64 {
+    if color.rgb().to_clamped_srgb_linear().is_some() {
+        1.0
+    } else {
+        color
+            .rgb()
+            .channels()
+            .into_iter()
+            .map(f64::abs)
+            .fold(1.0, f64::max)
+    }
+}
+
+fn boundary_error_invisible(
+    spec: &GradientSpec,
+    group_opacity: f64,
+    r_grad: f64,
+    r_inscribed: f64,
+) -> bool {
+    let stops: Vec<GradientStop> = spec.stops().iter().collect();
+    let Some(&last) = stops.last() else {
+        return false;
+    };
+    if spec.extend() == GradientExtend::Clamp && last.color().alpha() != UnitInterval::ZERO {
+        return false;
+    }
+    let f32_margin = 8.0 * f64::from(f32::EPSILON) * r_grad;
+    if r_inscribed - FRAC_1_SQRT_2 > r_grad + f32_margin {
+        return true;
+    }
+    if last.color().alpha() != UnitInterval::ZERO {
+        return false;
+    }
+    let t_edge = ((r_inscribed - FRAC_1_SQRT_2) / r_grad).max(0.0);
+    let t_penultimate = f64::from(RAMP_SAMPLES - 2) / f64::from(RAMP_SAMPLES - 1);
+    let ramp_tail_alpha = alpha_at(&stops, t_penultimate);
+    let ramp_tail_slope = ramp_tail_alpha * f64::from(RAMP_SAMPLES - 1);
+
+    let has_interior_nonzero_stop = stops.iter().any(|stop| {
+        let pos = stop.position().get();
+        pos > t_edge && pos < 1.0 && stop.color().alpha() != UnitInterval::ZERO
+    });
+    let max_channel = stops
+        .iter()
+        .filter(|stop| stop.position().get() >= t_edge.min(t_penultimate))
+        .map(|stop| max_channel_factor(stop.color()))
+        .fold(1.0, f64::max);
+
+    let max_linear_error = if has_interior_nonzero_stop {
+        let max_alpha = stops
+            .iter()
+            .filter(|stop| stop.position().get() >= t_edge)
+            .map(|stop| stop.color().alpha().get())
+            .fold(alpha_at(&stops, t_edge), f64::max);
+        max_alpha * group_opacity * max_channel * 0.5
+    } else {
+        let passed = stops.partition_point(|stop| stop.position().get() <= t_edge);
+        let prev = passed.checked_sub(1).and_then(|i| stops.get(i));
+        let next = stops.get(passed);
+        let (analytic_slope, segment_channel) = match (prev, next) {
+            (Some(before), Some(after)) if before.color().alpha() != UnitInterval::ZERO => {
+                let span = after.position().get() - before.position().get();
+                if span <= 0.0 {
+                    return false;
+                }
+                let channel =
+                    max_channel_factor(before.color()).max(max_channel_factor(after.color()));
+                (before.color().alpha().get() / span, channel)
+            }
+            _ => (0.0, 1.0),
+        };
+        let slope = analytic_slope.max(ramp_tail_slope);
+        let channel = max_channel.max(segment_channel);
+        let peak_d_uncovered = STRAIGHT_EDGE_PEAK_D_UNCOVERED + FRAC_1_SQRT_2 / (8.0 * r_inscribed);
+        (slope * group_opacity * channel / r_grad) * peak_d_uncovered
+    };
+    SRGB_LINEAR_SLOPE * max_linear_error <= SRGB_HALF_LSB
+}
+
+pub(super) fn zero_edge_radial_disk(
+    op: &PrimitiveOp,
+    geometry: &AxisRrectGeometry,
+    narrowed: &AxisRrectGeometry,
+) -> Option<LocalRadialDisk> {
+    if op.blend() != BlendMode::SrcOver {
+        return None;
+    }
+    let PrimitivePaint::Brushed(Paint {
+        brush: Brush::Gradient(spec),
+        ..
+    }) = op.paint()
+    else {
+        return None;
+    };
+    let GradientKind::Radial { center, radius } = spec.kind() else {
+        return None;
+    };
+    if !matches!(spec.extend(), GradientExtend::Clamp | GradientExtend::Decal) {
+        return None;
+    }
+    let [m0, m1, m2, m3, m4, m5] = op.paint_from_local().matrix();
+    let col0_sq = m0 * m0 + m1 * m1;
+    let col1_sq = m2 * m2 + m3 * m3;
+    let dot = m0 * m2 + m1 * m3;
+    let scale_sq = col0_sq.max(col1_sq);
+    if !scale_sq.is_normal()
+        || (col0_sq - col1_sq).abs() > SIMILARITY_TOLERANCE * scale_sq
+        || dot.abs() > SIMILARITY_TOLERANCE * scale_sq
+    {
+        return None;
+    }
+    let scale = col0_sq.sqrt();
+    let r_grad = radius.get() / scale;
+    let det = m0 * m3 - m1 * m2;
+    if !(r_grad.is_finite() && r_grad > 0.0 && det.is_normal()) {
+        return None;
+    }
+    let dx = center.x() - m4;
+    let dy = center.y() - m5;
+    let gx = (m3 * dx - m2 * dy) / det;
+    let gy = (-m1 * dx + m0 * dy) / det;
+    if !(gx.is_finite() && gy.is_finite()) {
+        return None;
+    }
+    let disk = LocalRadialDisk::from_center_radius(gx, gy, r_grad);
+    if !geometry.contains(&disk.geometry) || !narrowed.contains(&disk.geometry) {
+        return None;
+    }
+    let r_inscribed = inscribed_disk_radius(geometry, gx, gy, r_grad)
+        .min(inscribed_disk_radius(narrowed, gx, gy, r_grad));
+    let group_opacity = op.group_opacity().map_or(1.0, UnitInterval::get);
+    boundary_error_invisible(spec, group_opacity, r_grad, r_inscribed).then_some(disk)
+}
+
+pub(super) fn cover_disk_with_rects(
+    disk: LocalRadialDisk,
+    quads: &[PixelRect],
+) -> Result<Vec<PixelRect>, DrawError> {
+    let gy = disk.center[1];
+    let r = disk.radius;
+    let mut raw_cuts = [0.0_f64; SLAB_HALF_CUTS * 2];
+    for (index, step) in [1_u32, 2, 3, 4].into_iter().enumerate() {
+        let offset = r * (f64::from(step) * FRAC_PI_2 / f64::from(SLAB_BANDS_PER_HALF)).sin();
+        raw_cuts[SLAB_HALF_CUTS - 1 - index] = (gy - offset).round();
+        raw_cuts[SLAB_HALF_CUTS + index] = (gy + offset).round();
+    }
+
+    let mut covered = Vec::new();
+    for &quad in quads {
+        let Some(trimmed) = trim_outside(&disk.geometry, quad)? else {
+            continue;
+        };
+        let mut cuts = Vec::with_capacity(10);
+        cuts.push(trimmed.min_y());
+        for cut in raw_cuts {
+            if cut > cuts[cuts.len() - 1] && cut < trimmed.max_y() {
+                cuts.push(cut);
+            }
+        }
+        cuts.push(trimmed.max_y());
+
+        let mut bands: Vec<PixelRect> = Vec::with_capacity(cuts.len().saturating_sub(1));
+        for pair in cuts.windows(2) {
+            let band = PixelRect::from_edges(trimmed.min_x(), pair[0], trimmed.max_x(), pair[1])?;
+            let Some(tight) = trim_outside(&disk.geometry, band)? else {
+                continue;
+            };
+            if let Some(previous) = bands.last_mut()
+                && previous.max_y().total_cmp(&tight.min_y()).is_eq()
+            {
+                let merged = previous.union(tight);
+                if fragment_quad_count(merged)
+                    <= fragment_quad_count(*previous) + fragment_quad_count(tight)
+                {
+                    *previous = merged;
+                    continue;
+                }
+            }
+            bands.push(tight);
+        }
+        covered.extend(bands);
+    }
+    Ok(covered)
+}

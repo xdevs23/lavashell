@@ -2,6 +2,7 @@
 mod band_split;
 mod clipped;
 mod geometry;
+mod radial_disk;
 mod split;
 
 pub(crate) use geometry::AxisRrectGeometry;
@@ -197,16 +198,21 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         if quads.is_empty() {
             return Ok(AxisPackOutcome::Packed(Vec::new()));
         }
-        let split = split_axis_quads_for(&geometry, record, &quads)?;
         let clip = domain.clip.without_redundant_box_clip(record.bounds);
-        let pieces = self.pack_split_axis_pieces(
-            op,
-            packed,
-            record,
-            &split,
-            clip,
-            AxisPlacementDependence::RequiresBoxPlacementClip(region),
-        )?;
+        let dependence = AxisPlacementDependence::RequiresBoxPlacementClip(region);
+        let narrowed = AxisRrectGeometry::from_record(record);
+        if let Some(disk) = radial_disk::zero_edge_radial_disk(op, &geometry, &narrowed) {
+            let cover = radial_disk::cover_disk_with_rects(disk, &quads)?;
+            if cover.is_empty() {
+                return Ok(AxisPackOutcome::Packed(Vec::new()));
+            }
+            let shape = [ShapeKind::Rect.code(), packed.at, 1, 0];
+            let pieces =
+                self.pack_axis_quads(op, shape, &cover, clip, PieceNeeds::default(), dependence)?;
+            return Ok(AxisPackOutcome::Packed(pieces));
+        }
+        let split = split_axis_quads_for(&geometry, record, &quads)?;
+        let pieces = self.pack_split_axis_pieces(op, packed, record, &split, clip, dependence)?;
         Ok(AxisPackOutcome::Packed(pieces))
     }
 

@@ -2,6 +2,7 @@
 mod outside_and_exact_clip;
 
 use super::images::{brush, patterned_image};
+use super::pack_support::pack_specialized;
 use super::parity::solid;
 use super::programs::{ProgramInput, ProgramsByInput};
 use super::{
@@ -9,12 +10,14 @@ use super::{
     with_test_device,
 };
 use lavashell_draw::{
-    AffineTransform, BlendMode, CornerRadii, CornerRadius, DrawError, FrameSession, GradientExtend,
-    GradientKind, GradientSpec, GradientStop, GradientStops, HuePath, ImageSampling,
-    InterpolationSpace, NonNegativeScalar, Paint, PixelExtent, PixelRect, PositiveScalar,
-    RetainedLeaf, RoundedRect, RoundedRectShape, RoundedShadow, ShadowInterior, UnitInterval,
-    VectorPoint, WorkingColor,
+    AffineTransform, BlendMode, CornerRadii, CornerRadius, DrawError, FramePlanner, FrameSession,
+    GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, HuePath,
+    ImageSampling, InterpolationSpace, NonNegativeScalar, Paint, PixelExtent, PixelRect,
+    PositiveScalar, RetainedLeaf, RoundedRect, RoundedRectShape, RoundedShadow, ShadowInterior,
+    UnitInterval, VectorPoint, WorkingColor,
 };
+use lavashell_draw_gpu::{Shading, Step};
+use lavashell_draw_shaders::{Brushing, MenuGroup};
 use std::sync::Arc;
 
 fn gradient(extent: f64) -> Result<Paint, DrawError> {
@@ -345,5 +348,123 @@ fn vulkan_nearest_sampled_image_at_two_to_one_scale_matches_reference()
         });
     });
     parity_with_reference(scene)?.assert_within_bounds("nearest 2:1 scaled image");
+    Ok(())
+}
+
+fn built_groups(
+    scene: lavashell_draw::FrameSceneRef<'_>,
+) -> Result<Vec<(Brushing, lavashell_draw_shaders::ShaderGroup)>, VulkanTestFailure> {
+    let plan = FramePlanner::default().plan(scene)?;
+    Ok(pack_specialized(&plan)?
+        .steps
+        .iter()
+        .flat_map(Step::runs)
+        .filter_map(|run| match run.shading {
+            Shading::Built(brushing, group) => Some((brushing, group)),
+            Shading::Program(..) | Shading::External(..) => None,
+        })
+        .collect())
+}
+
+#[test]
+fn vulkan_zero_edge_radial_circle_uses_full_cover_rects() -> Result<(), VulkanTestFailure> {
+    let extent = PixelExtent::new(320, 320)?;
+    let smooth_orb = rounded([-40.0, -40.0, 520.0, 520.0], 280.0)?;
+    let smooth_stops = GradientStops::new(
+        GradientStop::new(
+            UnitInterval::ZERO,
+            WorkingColor::from_srgb_u8(90, 140, 255, 90),
+        ),
+        vec![GradientStop::new(
+            UnitInterval::ONE,
+            WorkingColor::from_srgb_u8(90, 140, 255, 0),
+        )],
+    )?;
+    let smooth_paint = Paint::gradient(Arc::new(GradientSpec::new(
+        GradientKind::Radial {
+            center: VectorPoint::new(240.0, 240.0)?,
+            radius: PositiveScalar::new(280.0)?,
+        },
+        smooth_stops,
+        GradientExtend::Clamp,
+        InterpolationSpace::Srgb,
+    )?));
+    let inset_orb = rounded([16.0, 16.0, 216.0, 216.0], 100.0)?;
+    let decal_stops = GradientStops::new(
+        GradientStop::new(
+            UnitInterval::ZERO,
+            WorkingColor::from_srgb_u8(255, 110, 180, 140),
+        ),
+        vec![GradientStop::new(
+            UnitInterval::ONE,
+            WorkingColor::from_srgb_u8(255, 110, 180, 0),
+        )],
+    )?;
+    let decal_paint = Paint::gradient(Arc::new(GradientSpec::new(
+        GradientKind::Radial {
+            center: VectorPoint::new(116.0, 116.0)?,
+            radius: PositiveScalar::new(96.0)?,
+        },
+        decal_stops,
+        GradientExtend::Decal,
+        InterpolationSpace::Srgb,
+    )?));
+    let mut smooth_session = FrameSession::default();
+    let smooth_scene = record(&mut smooth_session, extent, |draft| {
+        draft.draw(|leaf| {
+            leaf.fill_rounded_rect(smooth_orb, smooth_paint);
+            leaf.fill_rounded_rect(inset_orb, decal_paint);
+        });
+    });
+    let smooth_groups = built_groups(smooth_scene)?;
+    assert!(
+        !smooth_groups.is_empty()
+            && smooth_groups
+                .iter()
+                .all(|&(brushing, group)| brushing == Brushing::Ramp
+                    && group == MenuGroup::Rects.group()),
+        "expected Ramp+Rects only, got {smooth_groups:?}"
+    );
+    parity_with_reference(smooth_scene)?.assert_within_bounds("zero-edge radial circles");
+    Ok(())
+}
+
+#[test]
+fn vulkan_sharp_edge_radial_circle_keeps_axis_rounded() -> Result<(), VulkanTestFailure> {
+    let extent = PixelExtent::new(320, 320)?;
+    let sharp_orb = rounded([100.0, 100.0, 220.0, 220.0], 60.0)?;
+    let sharp_stops = GradientStops::new(
+        GradientStop::new(
+            UnitInterval::ZERO,
+            WorkingColor::from_srgb_u8(245, 90, 50, 255),
+        ),
+        vec![GradientStop::new(
+            UnitInterval::ONE,
+            WorkingColor::from_srgb_u8(245, 90, 50, 0),
+        )],
+    )?;
+    let sharp_paint = Paint::gradient(Arc::new(GradientSpec::new(
+        GradientKind::Radial {
+            center: VectorPoint::new(160.0, 160.0)?,
+            radius: PositiveScalar::new(60.0)?,
+        },
+        sharp_stops,
+        GradientExtend::Clamp,
+        InterpolationSpace::Srgb,
+    )?));
+    let mut sharp_session = FrameSession::default();
+    let sharp_scene = record(&mut sharp_session, extent, |draft| {
+        draft.draw(|leaf| {
+            leaf.fill_rounded_rect(sharp_orb, sharp_paint);
+        });
+    });
+    let sharp_groups = built_groups(sharp_scene)?;
+    assert!(
+        sharp_groups
+            .iter()
+            .any(|&(_, group)| group == MenuGroup::AxisRounded.group()),
+        "expected sharp radial circle to keep AxisRounded, got {sharp_groups:?}"
+    );
+    parity_with_reference(sharp_scene)?.assert_within_bounds("sharp-edge radial circle");
     Ok(())
 }

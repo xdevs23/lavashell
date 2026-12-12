@@ -87,8 +87,22 @@ fn a_blur_clips_convolution_and_upsample_passes_to_written_grown_by_upsample_rea
     assert_eq!(
         convolve_2d_job.pass_sequence(),
         [
-            full_pass(BlurStep::Downsample, [50, 50]),
-            full_pass(BlurStep::Downsample, [25, 25]),
+            BlurPass {
+                step: BlurStep::Downsample,
+                size: [50, 50],
+                written: PixelRange {
+                    columns: 13..37,
+                    rows: 13..37,
+                },
+            },
+            BlurPass {
+                step: BlurStep::Downsample,
+                size: [25, 25],
+                written: PixelRange {
+                    columns: 7..18,
+                    rows: 7..18,
+                },
+            },
             BlurPass {
                 step: BlurStep::Convolve2d,
                 size: [25, 25],
@@ -126,7 +140,14 @@ fn a_blur_clips_convolution_and_upsample_passes_to_written_grown_by_upsample_rea
     assert_eq!(
         separable_job.pass_sequence(),
         [
-            full_pass(BlurStep::Downsample, [50, 50]),
+            BlurPass {
+                step: BlurStep::Downsample,
+                size: [50, 50],
+                written: PixelRange {
+                    columns: 6..44,
+                    rows: 6..44,
+                },
+            },
             BlurPass {
                 step: BlurStep::ConvolveRows,
                 size: [50, 50],
@@ -197,8 +218,22 @@ fn a_four_x_pyramid_clips_convolution_and_upsample_passes_with_exact_four_x_sour
     assert_eq!(
         blur.pass_sequence(),
         [
-            full_pass(BlurStep::Downsample4, [40, 40]),
-            full_pass(BlurStep::Downsample4, [10, 10]),
+            BlurPass {
+                step: BlurStep::Downsample4,
+                size: [40, 40],
+                written: PixelRange {
+                    columns: 4..36,
+                    rows: 4..36,
+                },
+            },
+            BlurPass {
+                step: BlurStep::Downsample4,
+                size: [10, 10],
+                written: PixelRange {
+                    columns: 1..9,
+                    rows: 1..9,
+                },
+            },
             BlurPass {
                 step: BlurStep::Convolve2d,
                 size: [10, 10],

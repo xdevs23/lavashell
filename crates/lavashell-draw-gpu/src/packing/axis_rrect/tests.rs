@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod band_split;
 mod clipped;
+mod radial_disk;
 mod retained_leaves;
 mod split;
 
