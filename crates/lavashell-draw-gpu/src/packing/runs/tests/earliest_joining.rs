@@ -29,14 +29,14 @@ fn ring_shape(
 fn non_overlapping_alternating_feature_sets_join_their_earliest_feasible_runs()
 -> Result<(), RunTestFailure> {
     let rects = ShaderFeatures::default();
-    let axis = ShaderFeatures::new([ShaderFeature::AxisRounded]);
+    let edges = ShaderFeatures::new([ShaderFeature::Edges]);
     let mut pass = PassPieces::default();
     let batch = pass.start_batch(BlendMode::SrcOver, None);
     pass.add(batch, shape(0, rects, [0, 0, 40, 40])?);
-    pass.add(batch, shape(1, axis, [0, 0, 40, 40])?);
+    pass.add(batch, shape(1, edges, [0, 0, 40, 40])?);
     pass.add(batch, shape(2, rects, [0, 0, 40, 40])?);
     pass.add(batch, shape(3, rects, [100, 0, 140, 40])?);
-    pass.add(batch, shape(4, axis, [100, 0, 140, 40])?);
+    pass.add(batch, shape(4, edges, [100, 0, 140, 40])?);
     pass.add(batch, shape(5, rects, [100, 0, 140, 40])?);
     let partition = Partition::specialized();
     let mut routing = PieceRouting {
@@ -49,9 +49,9 @@ fn non_overlapping_alternating_feature_sets_join_their_earliest_feasible_runs()
     let mut disjoint = PassPieces::default();
     let batch = disjoint.start_batch(BlendMode::SrcOver, None);
     disjoint.add(batch, shape(0, rects, [0, 0, 40, 40])?);
-    disjoint.add(batch, shape(1, axis, [50, 0, 90, 40])?);
+    disjoint.add(batch, shape(1, edges, [50, 0, 90, 40])?);
     disjoint.add(batch, shape(2, rects, [100, 0, 140, 40])?);
-    disjoint.add(batch, shape(3, axis, [150, 0, 190, 40])?);
+    disjoint.add(batch, shape(3, edges, [150, 0, 190, 40])?);
     let mut routing = PieceRouting {
         partition: &partition,
         workload: None,
@@ -65,7 +65,7 @@ fn non_overlapping_alternating_feature_sets_join_their_earliest_feasible_runs()
 fn a_piece_inside_the_hollow_middle_of_a_four_strip_ring_does_not_falsely_overlap_the_ring()
 -> Result<(), RunTestFailure> {
     let rects = ShaderFeatures::default();
-    let axis = ShaderFeatures::new([ShaderFeature::AxisRounded]);
+    let edges = ShaderFeatures::new([ShaderFeature::Edges]);
     let ring = [
         [10, 10, 110, 20],
         [10, 100, 110, 110],
@@ -75,7 +75,7 @@ fn a_piece_inside_the_hollow_middle_of_a_four_strip_ring_does_not_falsely_overla
     let mut pass = PassPieces::default();
     let batch = pass.start_batch(BlendMode::SrcOver, None);
     pass.add(batch, shape(0, rects, [30, 30, 90, 90])?);
-    pass.add(batch, ring_shape(1, axis, &ring)?);
+    pass.add(batch, ring_shape(1, edges, &ring)?);
     pass.add(batch, shape(2, rects, [35, 35, 85, 85])?);
     let partition = Partition::specialized();
     let mut routing = PieceRouting {
@@ -88,7 +88,7 @@ fn a_piece_inside_the_hollow_middle_of_a_four_strip_ring_does_not_falsely_overla
     let mut overlapping = PassPieces::default();
     let batch = overlapping.start_batch(BlendMode::SrcOver, None);
     overlapping.add(batch, shape(0, rects, [30, 30, 90, 90])?);
-    overlapping.add(batch, ring_shape(1, axis, &ring)?);
+    overlapping.add(batch, ring_shape(1, edges, &ring)?);
     overlapping.add(batch, shape(2, rects, [15, 15, 50, 50])?);
     let mut routing = PieceRouting {
         partition: &partition,

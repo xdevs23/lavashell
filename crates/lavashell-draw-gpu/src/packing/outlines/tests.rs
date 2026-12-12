@@ -129,15 +129,7 @@ fn primitives_strictly_inside_a_rounded_clips_inscribed_band_drop_the_clip()
         });
         Ok(())
     })?;
-    assert_eq!(
-        packed.groups(),
-        [
-            MenuGroup::Rects.group(),
-            MenuGroup::AxisRounded.group(),
-            MenuGroup::Rects.group(),
-            MenuGroup::AxisRounded.group(),
-        ]
-    );
+    assert_eq!(packed.groups(), [MenuGroup::AxisRounded.group()]);
     assert!(packed.clips.len() >= 3);
     assert!(packed.clips.iter().all(|&clip| clip == [0; 4]));
     Ok(())
@@ -156,14 +148,7 @@ fn primitives_touching_a_rounded_clips_corner_keep_the_clip() -> Result<(), GpuD
         });
         Ok(())
     })?;
-    let expected = [
-        MenuGroup::Rects,
-        MenuGroup::AxisRounded,
-        MenuGroup::Rects,
-        MenuGroup::AxisRounded,
-    ]
-    .map(MenuGroup::group);
-    assert_eq!(promoted.groups(), expected);
+    assert_eq!(promoted.groups(), [MenuGroup::AxisRounded.group()]);
 
     let corner_shape = rounded_rect([10.0, 10.0, 80.0, 60.0], 10.0)?;
     let corner_gradient = rounded_rect([120.0, 10.0, 210.0, 60.0], 10.0)?;
@@ -179,7 +164,8 @@ fn primitives_touching_a_rounded_clips_corner_keep_the_clip() -> Result<(), GpuD
         .iter()
         .filter(|(group, _)| *group == MenuGroup::Clipped.group())
         .collect();
-    assert_eq!(clipped_runs.len(), 2);
+    assert_eq!(clipped_runs.len(), 1);
+    assert!(clipped_runs[0].1.len() >= 2);
     for (_, instances) in &clipped_runs {
         assert_ne!(instances.as_slice(), []);
         assert!(
@@ -410,7 +396,7 @@ fn retained_leaf_children_enclosed_in_rounded_placement_clip_strip_clips_while_c
             .iter()
             .filter(|group| **group == MenuGroup::Clipped.group())
             .count(),
-        3
+        1
     );
     assert!(corner_packed.groups().contains(&MenuGroup::Paths.group()));
     assert!(

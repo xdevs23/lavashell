@@ -9,7 +9,7 @@ use lavashell_draw::{
     PositiveScalar, RampEncoding, RampMaskKey, RetainedLeaf, RoundedRect, SweepDirection,
     UnitInterval, VectorPoint, WorkingColor,
 };
-use lavashell_draw_shaders::shader_codes::{BrushKind, GradientGeometry, ShaderCode};
+use lavashell_draw_shaders::shader_codes::{BrushKind, GradientGeometry, ShaderCode, ShapeKind};
 use lavashell_draw_shaders::{Brushing, MenuGroup, Partition};
 use std::sync::Arc;
 
@@ -31,7 +31,7 @@ fn smooth_stops() -> Result<GradientStops, DrawError> {
 }
 
 #[test]
-fn smooth_linear_and_radial_gradients_share_one_ramp_tile_and_route_to_rects_and_axis_rounded()
+fn smooth_linear_and_radial_gradients_share_one_ramp_tile_and_coalesce_in_axis_rounded()
 -> Result<(), GpuDrawError> {
     let stops = smooth_stops()?;
     let linear = Paint::gradient(Arc::new(GradientSpec::new(
@@ -65,14 +65,19 @@ fn smooth_linear_and_radial_gradients_share_one_ramp_tile_and_route_to_rects_and
         leaf.fill_rounded_rect(second, radial);
         Ok(())
     })?;
-    assert_eq!(
-        packed.groups(),
-        [MenuGroup::Rects.group(), MenuGroup::AxisRounded.group()]
-    );
+    assert_eq!(packed.groups(), [MenuGroup::AxisRounded.group()]);
     assert_eq!(packed.mask_upload_formats, [AtlasFormat::Rgba16F]);
     let instances: Vec<_> = packed.runs.iter().flat_map(|run| &run.1).copied().collect();
-    assert_ne!(packed.runs[0].1.len(), 0);
-    assert_ne!(packed.runs[1].1.len(), 0);
+    assert!(
+        instances
+            .iter()
+            .any(|instance| instance.shape[0] == ShapeKind::Rect.code())
+    );
+    assert!(
+        instances
+            .iter()
+            .any(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
+    );
     let shared_color = instances[0].color.map(f32::to_bits);
     assert!(instances.iter().all(|instance| {
         instance.paint[0] == BrushKind::Ramp.code()

@@ -256,22 +256,19 @@ fn tight_per_corner_rim_pieces_avoid_interior_run_fragmentation_and_overcounting
         leaf.fill_rounded_rect(inner_rounded, solid());
         Ok(())
     })?;
-    assert_eq!(
-        packed.groups(),
-        [MenuGroup::Rects.group(), MenuGroup::AxisRounded.group()]
-    );
-    assert!(
-        packed.runs[0]
-            .1
-            .iter()
-            .all(|instance| instance.shape[0] == ShapeKind::Rect.code() && instance.shape[2] == 1)
-    );
-    assert!(
-        packed.runs[1]
-            .1
-            .iter()
-            .all(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
-    );
+    assert_eq!(packed.groups(), [MenuGroup::AxisRounded.group()]);
+    let instances = &packed.runs[0].1;
+    let rects = instances
+        .iter()
+        .filter(|instance| instance.shape[0] == ShapeKind::Rect.code() && instance.shape[2] == 1)
+        .count();
+    let rims = instances
+        .iter()
+        .filter(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
+        .count();
+    assert_ne!(rects, 0);
+    assert_ne!(rims, 0);
+    assert_eq!(rects + rims, instances.len());
 
     let mut session = FrameSession::default();
     let mut draft = session.begin(PixelExtent::new(256, 256)?);
@@ -308,7 +305,13 @@ fn tight_per_corner_rim_pieces_avoid_interior_run_fragmentation_and_overcounting
         .pixels()
         .find(|&(needs, _)| needs == ShaderFeatures::new([ShaderFeature::AxisRounded]))
         .map_or(0, |(_, pixels)| pixels);
-    assert_eq!(axis_pixels, 4 * 16 * 16);
+    assert_eq!(axis_pixels, 200 * 120);
+    assert_eq!(
+        workload
+            .pixels()
+            .find(|&(needs, _)| needs == ShaderFeatures::default()),
+        None
+    );
     Ok(())
 }
 

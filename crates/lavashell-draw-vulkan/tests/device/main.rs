@@ -3,6 +3,7 @@
 
 mod axis_rrect;
 mod clipped_program_edges;
+mod coalesced_brushing;
 mod color_glyphs;
 mod copied_regions;
 mod coverage_edge_cases;

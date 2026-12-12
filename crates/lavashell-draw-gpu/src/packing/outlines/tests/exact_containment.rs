@@ -102,15 +102,7 @@ fn identical_and_concentric_rounded_rects_and_bands_strip_local_and_placement_cl
         });
         Ok(())
     })?;
-    assert_eq!(
-        local_packed.groups(),
-        [
-            MenuGroup::Rects.group(),
-            MenuGroup::AxisRounded.group(),
-            MenuGroup::Rects.group(),
-            MenuGroup::AxisRounded.group(),
-        ]
-    );
+    assert_eq!(local_packed.groups(), [MenuGroup::AxisRounded.group()]);
     let local_shapes: Vec<u32> = local_packed
         .runs
         .iter()
@@ -132,15 +124,7 @@ fn identical_and_concentric_rounded_rects_and_bands_strip_local_and_placement_cl
         leaf.clipped(grad_chip, |inside| inside.place_retained(&retained_grad));
         Ok(())
     })?;
-    assert_eq!(
-        placed_packed.groups(),
-        [
-            MenuGroup::Rects.group(),
-            MenuGroup::AxisRounded.group(),
-            MenuGroup::Rects.group(),
-            MenuGroup::AxisRounded.group(),
-        ]
-    );
+    assert_eq!(placed_packed.groups(), [MenuGroup::AxisRounded.group()]);
     let placed_shapes: Vec<u32> = placed_packed
         .runs
         .iter()
@@ -173,14 +157,15 @@ fn protruding_corner_box_promotes_clip_corner_while_icon_and_smaller_radius_rrec
         });
         Ok(())
     })?;
+    assert_eq!(box_packed.groups(), [MenuGroup::AxisRounded.group()]);
+    let promoted_clip_bounds = box_packed.runs[0]
+        .1
+        .iter()
+        .find(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
+        .map(|instance| instance.shape[1]);
     assert_eq!(
-        box_packed.groups(),
-        [MenuGroup::Rects.group(), MenuGroup::AxisRounded.group()]
-    );
-    let promoted_clip_bounds = box_packed.runs[1].1[0].shape[1];
-    assert_eq!(
-        box_packed
-            .word_at(promoted_clip_bounds)
+        promoted_clip_bounds
+            .and_then(|at| box_packed.word_at(at))
             .map(bytemuck::cast::<lavashell_draw_shaders::records::Words, [f32; 4]>),
         Some([10.0, 10.0, 70.0, 30.0])
     );

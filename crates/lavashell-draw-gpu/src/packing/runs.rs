@@ -5,7 +5,8 @@ use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::glyph_pages::AtlasPage;
 use crate::steps::{DrawRun, GeometryRun, ImageTexture, Shading};
-use crate::workload::{DrawnShading, WorkloadTracker};
+use crate::workload::WorkloadTracker;
+use coalesce::{BrushedRunState, CoalescibleRuns, RunState, brushed_kind};
 use drawn_pixels::{DrawnPixels, common_pixels, finest_cell_side};
 use lavashell_draw::{BlendMode, PixelExtent, PixelRange, PixelRect, ProgramId};
 use lavashell_draw_shaders::{
@@ -15,8 +16,11 @@ use lavashell_draw_shaders::{
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::ops::Range;
+use workload::{AdjacentWorkload, WorkloadPiece, record_run_workload};
 
+mod coalesce;
 mod drawn_pixels;
+mod workload;
 
 #[derive(Clone, Debug)]
 pub(super) struct RunPiece<Sampling> {
@@ -63,6 +67,7 @@ pub(super) struct PassPieces<Sampling> {
     drawn_pixels: DrawnPixels,
     planned: Vec<PlannedRun<Sampling>>,
     runs_by_key: HashMap<RunKey<Sampling>, Vec<usize>>,
+    coalescible_runs: CoalescibleRuns,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -74,10 +79,11 @@ struct RunKey<Sampling> {
 
 #[derive(Debug)]
 struct OpenRun<Sampling> {
-    key: RunKey<Sampling>,
+    state: RunState<Sampling>,
     batch: BatchId,
     pieces: Vec<(RangeId, Range<u32>)>,
     drawn: Option<PixelRect>,
+    workload_pieces: Vec<WorkloadPiece>,
 }
 
 #[derive(Debug)]
@@ -94,13 +100,13 @@ pub struct PieceRouting<'frame> {
 struct RunPlanner<'pass, Sampling> {
     extent: PixelExtent,
     partition: &'pass Partition,
-    workload: Option<&'pass mut WorkloadTracker>,
-    earlier: Option<(BlendRoute, PieceSource<Sampling>, ShaderFeatures)>,
+    workload: AdjacentWorkload<'pass, Sampling>,
     drawn_in_the_pass: &'pass [PixelRect],
     finest_cell_side: Option<NonZeroU32>,
     dual_source: DualSource,
     runs: &'pass mut Vec<PlannedRun<Sampling>>,
     runs_by_key: &'pass mut HashMap<RunKey<Sampling>, Vec<usize>>,
+    coalescible_runs: &'pass mut CoalescibleRuns,
     drawn: &'pass mut DrawnPixels,
 }
 
@@ -113,6 +119,7 @@ impl<Sampling> Default for PassPieces<Sampling> {
             drawn_pixels: DrawnPixels::default(),
             planned: Vec::new(),
             runs_by_key: HashMap::new(),
+            coalescible_runs: CoalescibleRuns::default(),
         }
     }
 }
@@ -130,16 +137,12 @@ impl<Sampling: ExternalSamplingKey> PieceSource<Sampling> {
                     Shading::External(brushing, *sampling)
                 }
                 Some(ImageTexture::Atlas(_page)) => {
-                    let brushing = match mask {
-                        Some(_mask_page) => Brushing::GlyphRamp,
-                        None => Brushing::Ramp,
-                    };
-                    Shading::Built(brushing, group)
+                    Shading::Built(brushed_kind(mask.is_some(), true), group)
                 }
                 Some(ImageTexture::Uploaded(_image)) => {
                     Shading::Built(Brushing::sampling(mask.is_some(), true), group)
                 }
-                None => Shading::Built(Brushing::sampling(mask.is_some(), false), group),
+                None => Shading::Built(brushed_kind(mask.is_some(), false), group),
             },
         }
     }
@@ -154,7 +157,7 @@ impl<Sampling: ExternalSamplingKey> PieceSource<Sampling> {
 
 impl<Sampling: ExternalSamplingKey> OpenRun<Sampling> {
     fn pixels_read(&self, batch: &PassBatch, extent: PixelExtent) -> Option<PixelRange> {
-        let reads = (batch.reads.as_ref()).filter(|_| self.key.route.reads_destination())?;
+        let reads = (batch.reads.as_ref()).filter(|_| self.state.route().reads_destination())?;
         common_pixels(&self.drawn?.pixel_range(extent)?, reads)
     }
 
@@ -194,6 +197,7 @@ impl<Sampling: ExternalSamplingKey> PassPieces<Sampling> {
             drawn_pixels,
             planned,
             runs_by_key,
+            coalescible_runs,
         } = self;
         drawn_rects.clear();
         for item in items.iter() {
@@ -204,13 +208,13 @@ impl<Sampling: ExternalSamplingKey> PassPieces<Sampling> {
         let mut planner = RunPlanner {
             extent,
             partition: routing.partition,
-            workload: routing.workload.as_deref_mut(),
-            earlier: None,
+            workload: AdjacentWorkload::new(routing.workload.as_deref_mut()),
             drawn_in_the_pass: drawn_rects,
             finest_cell_side: None,
             dual_source,
             runs: planned,
             runs_by_key,
+            coalescible_runs,
             drawn: drawn_pixels,
         };
         planner.close_runs()?;
@@ -227,16 +231,27 @@ impl<Sampling: ExternalSamplingKey> PassPieces<Sampling> {
             match run {
                 PlannedRun::Closed(run) => runs.push(*run),
                 PlannedRun::Open(run) => {
+                    let route = run.state.route();
+                    let shading = run.state.shading();
+                    if let Some(workload) = routing.workload.as_deref_mut() {
+                        record_run_workload(
+                            workload,
+                            extent,
+                            route,
+                            &shading,
+                            &run.workload_pieces,
+                        );
+                    }
                     let Some(scissor) = run.scissor(extent, scissor) else {
                         continue;
                     };
                     let batch = &batches[run.batch.0];
                     let reads = run.pixels_read(batch, extent);
-                    let (mask, image) = run.key.source.textures();
+                    let (mask, image) = run.state.into_textures();
                     runs.push(GeometryRun::Draw(DrawRun {
-                        shading: run.key.shading,
+                        shading,
                         mode: batch.mode,
-                        route: run.key.route,
+                        route,
                         instances: order(run.pieces)?,
                         reads,
                         scissor,
@@ -259,31 +274,59 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
         piece: RunPiece<Sampling>,
     ) -> Result<(), GpuDrawError> {
         let route = self.dual_source.route(of_batch.mode, piece.coverage);
-        let shading = (piece.source).shading(self.partition.group_of(piece.needs));
-        self.count_workload(route, &piece, shading);
-        let key = RunKey {
-            route,
-            source: piece.source,
-            shading,
-        };
-        let reads_destination = key.route.reads_destination();
-        let joined = if reads_destination {
-            self.reading_run_to_join(&key, batch, &piece.drawn)?
-        } else {
-            self.joinable_run(&key, &piece.drawn)?
-        };
-        let at = match joined {
-            Some(at) => at,
-            None if reads_destination => {
+        let group = self.partition.group_of(piece.needs);
+        let shading = piece.source.shading(group);
+        let workload_piece =
+            self.workload
+                .track(route, &piece.source, piece.needs, &piece.drawn, shading);
+        let reads_destination = route.reads_destination();
+        let at = if reads_destination {
+            let key = RunKey {
+                route,
+                source: piece.source,
+                shading,
+            };
+            if let Some(at) = self.reading_run_to_join(&key, batch, &piece.drawn)? {
+                at
+            } else {
                 self.close_runs()?;
-                self.open(key, batch)
+                self.open_exact(key, batch)
             }
-            None => self.open(key, batch),
+        } else if let Some(incoming) =
+            BrushedRunState::from_piece(&piece.source, group, piece.needs)
+        {
+            if let Some((at, merged)) =
+                self.joinable_coalescible_run(route, incoming, &piece.drawn)?
+            {
+                if let Some(PlannedRun::Open(run)) = self.runs.get_mut(at) {
+                    run.state = RunState::Coalescible {
+                        route,
+                        brushed: merged,
+                    };
+                }
+                at
+            } else {
+                self.open_coalescible(route, incoming, batch)
+            }
+        } else {
+            let key = RunKey {
+                route,
+                source: piece.source,
+                shading,
+            };
+            if let Some(at) = self.joinable_exact_run(&key, &piece.drawn)? {
+                at
+            } else {
+                self.open_exact(key, batch)
+            }
         };
         if let Some(PlannedRun::Open(run)) = self.runs.get_mut(at) {
             run.pieces.push((piece.range, piece.instances));
             run.drawn =
                 (run.drawn.into_iter().chain(piece.drawn.bounds())).reduce(PixelRect::union);
+            if let Some(workload_piece) = workload_piece {
+                run.workload_pieces.push(workload_piece);
+            }
         }
         for &rect in piece.drawn.as_slice() {
             self.drawn.add(rect, at);
@@ -291,45 +334,8 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
         Ok(())
     }
 
-    fn count_workload(
-        &mut self,
-        route: BlendRoute,
-        piece: &RunPiece<Sampling>,
-        shading: Shading<Sampling>,
-    ) {
-        let Some(workload) = self.workload.as_deref_mut() else {
-            return;
-        };
-        let Shading::Built(brushing, _group_follows_from_the_counted_needs) = shading else {
-            self.earlier = None;
-            return;
-        };
-        let needs = piece.needs;
-        let drawn_shading = DrawnShading {
-            brushing,
-            route,
-            needs,
-        };
-        let rects = piece.drawn.as_slice();
-        if rects.is_empty() {
-            workload.count_drawn(drawn_shading, None);
-        } else {
-            for &rect in rects {
-                let pixels = rect.pixel_range(self.extent);
-                workload.count_drawn(drawn_shading, pixels.as_ref());
-            }
-        }
-        if let Some((earlier_route, earlier_source, earlier_needs)) = &self.earlier
-            && *earlier_route == route
-            && *earlier_source == piece.source
-        {
-            workload.count_adjacent(*earlier_needs, needs);
-        }
-        self.earlier = Some((route, piece.source.clone(), needs));
-    }
-
     fn add_closed(&mut self, run: Box<GeometryRun<Sampling>>) -> Result<(), GpuDrawError> {
-        self.earlier = None;
+        self.workload.reset();
         self.runs.push(PlannedRun::Closed(run));
         self.close_runs()
     }
@@ -337,7 +343,7 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
     fn last_open_run_of(&self, key: &RunKey<Sampling>) -> Option<(usize, &OpenRun<Sampling>)> {
         let last = self.runs.len().checked_sub(1)?;
         match &self.runs[last] {
-            PlannedRun::Open(run) if run.key == *key => Some((last, run)),
+            PlannedRun::Open(run) if run.state.matches_exact(key) => Some((last, run)),
             PlannedRun::Open(_) | PlannedRun::Closed(_) => None,
         }
     }
@@ -358,7 +364,7 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
         Ok((!drawn_over).then_some(last))
     }
 
-    fn joinable_run(
+    fn joinable_exact_run(
         &mut self,
         key: &RunKey<Sampling>,
         drawn: &DrawnQuads,
@@ -376,6 +382,40 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
             let at = candidates.partition_point(|&idx| idx < min_index);
             candidates.get(at).copied()
         }))
+    }
+
+    fn joinable_coalescible_run(
+        &mut self,
+        route: BlendRoute,
+        incoming: BrushedRunState,
+        drawn: &DrawnQuads,
+    ) -> Result<Option<(usize, BrushedRunState)>, GpuDrawError> {
+        let Some(candidates) = self.coalescible_runs.candidates(route, incoming) else {
+            return Ok(None);
+        };
+        if let &[only] = candidates
+            && only + 1 == self.runs.len()
+        {
+            return Ok(self
+                .merge_into_run(only, incoming)
+                .map(|merged| (only, merged)));
+        }
+        let min_index = self.last_run_over(drawn)?.unwrap_or(0);
+        let Some(candidates) = self.coalescible_runs.candidates(route, incoming) else {
+            return Ok(None);
+        };
+        let start = candidates.partition_point(|&idx| idx < min_index);
+        Ok(candidates[start..].iter().find_map(|&idx| {
+            self.merge_into_run(idx, incoming)
+                .map(|merged| (idx, merged))
+        }))
+    }
+
+    fn merge_into_run(&self, index: usize, incoming: BrushedRunState) -> Option<BrushedRunState> {
+        let PlannedRun::Open(run) = self.runs.get(index)? else {
+            return None;
+        };
+        run.state.brushed()?.merge(incoming, self.partition)
     }
 
     fn last_run_over(&mut self, drawn: &DrawnQuads) -> Result<Option<usize>, GpuDrawError> {
@@ -397,20 +437,41 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
         Ok(last)
     }
 
-    fn open(&mut self, key: RunKey<Sampling>, batch: BatchId) -> usize {
+    fn open_exact(&mut self, key: RunKey<Sampling>, batch: BatchId) -> usize {
+        let indexable = (!key.route.reads_destination()).then(|| key.clone());
+        let at = self.push_open(RunState::Exact(key), batch);
+        if let Some(key) = indexable {
+            self.runs_by_key.entry(key).or_default().push(at);
+        }
+        at
+    }
+
+    fn open_coalescible(
+        &mut self,
+        route: BlendRoute,
+        brushed: BrushedRunState,
+        batch: BatchId,
+    ) -> usize {
+        let at = self.push_open(RunState::Coalescible { route, brushed }, batch);
+        self.coalescible_runs.record(route, brushed, at);
+        at
+    }
+
+    fn push_open(&mut self, state: RunState<Sampling>, batch: BatchId) -> usize {
         let at = self.runs.len();
-        self.runs_by_key.entry(key.clone()).or_default().push(at);
         self.runs.push(PlannedRun::Open(Box::new(OpenRun {
-            key,
+            state,
             batch,
             pieces: Vec::new(),
             drawn: None,
+            workload_pieces: Vec::new(),
         })));
         at
     }
 
     fn close_runs(&mut self) -> Result<(), GpuDrawError> {
         self.runs_by_key.clear();
+        self.coalescible_runs.clear();
         self.drawn.clear()
     }
 }

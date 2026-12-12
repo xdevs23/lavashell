@@ -142,6 +142,29 @@ const DISPATCHES: &[Dispatch] = &[
     },
     Dispatch {
         included: always,
+        signature: "fn shape_has_mask(shape: vec4<u32>) -> bool",
+        prologue: &[],
+        arms: &[
+            Arm {
+                needs: &[],
+                guard: "shape.x == SHAPE_GLYPH",
+                body: "return true;",
+            },
+            Arm {
+                needs: &[AxisRounded],
+                guard: "shape.x == SHAPE_AXIS_CUTOUT",
+                body: "return true;",
+            },
+            Arm {
+                needs: &[Edges],
+                guard: "shape.x == SHAPE_CUTOUT",
+                body: "return true;",
+            },
+        ],
+        fallback: "return false;",
+    },
+    Dispatch {
+        included: always,
         signature: "fn shaded_area(shape: vec4<u32>, origin: vec2<f32>, area: f32) -> f32",
         prologue: &[],
         arms: &[Arm {

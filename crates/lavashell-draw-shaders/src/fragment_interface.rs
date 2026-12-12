@@ -73,7 +73,7 @@ const RAMP_FIELDS: &[VaryingField] = &[
     VaryingField {
         flat: true,
         name: "ramp_mode",
-        wgsl_type: "vec2<u32>",
+        wgsl_type: "vec3<u32>",
     },
     VaryingField {
         flat: false,
@@ -269,7 +269,7 @@ impl FragmentInterface {
 
     fn write_ramp_paint_assigns(out: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(out, "    out.color = instance_color(v.index);")?;
-        writeln!(out, "    out.ramp_mode = instance_paint(v.index).yz;")?;
+        writeln!(out, "    out.ramp_mode = instance_paint(v.index).xyz;")?;
         writeln!(out, "    let paint_y = instance_paint_y(v.index);")?;
         writeln!(
             out,

@@ -6,6 +6,9 @@ struct MaskVertex {
 };
 
 fn mask_vertex(shape: vec4<u32>, local_at: vec3<f32>) -> MaskVertex {
+    if (!shape_has_mask(shape)) {
+        return MaskVertex(vec2<f32>(0.0), vec4<f32>(0.0));
+    }
     if (shape.w == MASK_BILINEAR) {
         let tile = frame_word(shape.y);
         let mapping = frame_floats_at(shape.y + 1u);
@@ -66,6 +69,9 @@ fn mask_affine_bilinear(record: u32, position: vec2<f32>) -> f32 {
 }
 
 fn mask_coverage(shape: vec4<u32>, position: vec2<f32>) -> vec4<f32> {
+    if (!shape_has_mask(shape)) {
+        return vec4<f32>(1.0);
+    }
     if (shape.w == MASK_BILINEAR) {
         return vec4<f32>(mask_bilinear(shape.y, position));
     }
@@ -81,6 +87,9 @@ fn mask_coverage_interpolated(
     mask_uv: vec2<f32>,
     mask_bounds: vec4<f32>,
 ) -> vec4<f32> {
+    if (!shape_has_mask(shape)) {
+        return vec4<f32>(1.0);
+    }
     if (shape.w == MASK_BILINEAR) {
         let uv = clamp(mask_uv, mask_bounds.xy, mask_bounds.zw);
         return vec4<f32>(textureSampleLevel(mask_image, linear_sampler, uv, 0.0).r);

@@ -17,16 +17,19 @@ fn ramp_extend(extend: u32, raw_t: f32) -> f32 {
 
 fn ramp_source(
     color: vec4<f32>,
-    ramp_mode: vec2<u32>,
+    ramp_mode: vec3<u32>,
     paint_at: vec2<f32>,
     opacity: f32,
 ) -> vec4<f32> {
+    if (ramp_mode.x == BRUSH_SOLID) {
+        return color * opacity;
+    }
     let raw_t = select(
         length(paint_at),
         paint_at.x,
-        ramp_mode.x == GRADIENT_LINEAR,
+        ramp_mode.y == GRADIENT_LINEAR,
     );
-    let extend = ramp_mode.y;
+    let extend = ramp_mode.z;
     if (extend == EXTEND_DECAL && (raw_t < 0.0 || raw_t > 1.0)) {
         return vec4<f32>(0.0);
     }

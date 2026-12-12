@@ -627,6 +627,7 @@ fn no_piece_joins_a_run_across_a_closed_run() -> Result<(), RunTestFailure> {
     Ok(())
 }
 
+mod coalescing;
 mod coverage_program_pieces;
 mod earliest_joining;
 mod tight_scissors;
