@@ -259,9 +259,10 @@ fn fractional_clip_disables_backdrop_overwrite_while_enclosing_fractional_clip_k
         .map(|run| (run.shading, run.route))
         .collect();
     let rects = Shading::Built(Brushing::Layer, MenuGroup::Rects.group());
+    let partial = Shading::Built(Brushing::Layer, MenuGroup::PartialRects.group());
     let axis = Shading::Built(Brushing::Layer, MenuGroup::AxisRounded.group());
     let dual_src = BlendRoute::DualSource(BlendMode::Src);
-    assert_eq!(cut_routes, [(rects, dual_src), (axis, dual_src)]);
+    assert_eq!(cut_routes, [(partial, dual_src), (axis, dual_src)]);
 
     let enclosing_clip = sharp_rect(20.5, 20.5, 220.5, 220.5)?;
     let enclosed_frame = pack_specialized_frame(256, 256, DualSource::Supported, |root| {

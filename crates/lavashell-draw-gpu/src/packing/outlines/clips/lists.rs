@@ -107,6 +107,11 @@ impl PackedClip {
         self.words[2] != 0
     }
 
+    pub(in crate::packing) fn coverage_needs(&self) -> PieceNeeds {
+        self.needs
+            .and(PieceNeeds::for_box_clip(self.has_box_clip()))
+    }
+
     pub(in crate::packing) fn intersect_box_bounds(
         self,
         bounds: [f32; 4],

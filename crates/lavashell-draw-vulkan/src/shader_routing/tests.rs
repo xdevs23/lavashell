@@ -290,6 +290,7 @@ fn smaller_groups_much_faster() -> Result<CostTable, DeviceTestFailure> {
     for group in MenuGroup::ALL {
         let micros = match group {
             MenuGroup::Rects => 100,
+            MenuGroup::PartialRects => 125,
             MenuGroup::AxisRounded => 150,
             MenuGroup::PureShadows | MenuGroup::RectGradients => 200,
             MenuGroup::Curves => 250,

@@ -63,6 +63,13 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             } else {
                 self.dual_source.route(BlendMode::Src, Coverage::Shared)
             };
+            let interior_needs = if overwrite {
+                PieceNeeds::default()
+            } else {
+                PieceNeeds::for_rect_shape(rect_shape)
+                    .and(interior_clip.coverage_needs())
+                    .and(domain.placement_needs)
+            };
             Some(self.layer_run(
                 &interior,
                 surface,
@@ -70,7 +77,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                     shape: rect_shape,
                     clip: interior_clip,
                     route,
-                    needs: PieceNeeds::default(),
+                    needs: interior_needs,
                 },
                 scissor,
             )?)

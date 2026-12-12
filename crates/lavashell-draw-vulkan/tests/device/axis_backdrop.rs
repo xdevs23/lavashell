@@ -62,6 +62,7 @@ fn axis_rounded_glass_backdrops_use_overwrite_rects_and_axis_rounded_and_match_r
         .map(|run| (run.shading, run.route))
         .collect();
     let rects = Shading::Built(Brushing::Layer, MenuGroup::Rects.group());
+    let partial_rects = Shading::Built(Brushing::Layer, MenuGroup::PartialRects.group());
     let axis = Shading::Built(Brushing::Layer, MenuGroup::AxisRounded.group());
     let dual_src = BlendRoute::DualSource(BlendMode::Src);
     assert_eq!(
@@ -95,7 +96,7 @@ fn axis_rounded_glass_backdrops_use_overwrite_rects_and_axis_rounded_and_match_r
         .filter(|run| matches!(run.shading, Shading::Built(Brushing::Layer, _)))
         .map(|run| (run.shading, run.route))
         .collect();
-    assert_eq!(clipped_runs, [(rects, dual_src), (axis, dual_src)]);
+    assert_eq!(clipped_runs, [(partial_rects, dual_src), (axis, dual_src)]);
     parity_with_reference(clipped_scene)?
         .assert_within_bounds("fractionally clipped axis rounded glass backdrop");
     Ok(())

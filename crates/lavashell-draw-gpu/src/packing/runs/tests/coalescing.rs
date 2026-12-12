@@ -389,8 +389,8 @@ fn workload_records_finalized_coalesced_shape_and_omits_only_eliminated_shape_ax
     let r8 = page(AtlasFormat::R8, 0);
     let ramp = ImageTexture::Atlas(page(AtlasFormat::Rgba16F, 0));
     let plain = ShaderFeatures::default();
-    let axis = ShaderFeatures::new([ShaderFeature::AxisRounded]);
-    let edges = ShaderFeatures::new([ShaderFeature::Edges]);
+    let axis = ShaderFeatures::new([ShaderFeature::AxisRounded]).closed();
+    let edges = ShaderFeatures::new([ShaderFeature::Edges]).closed();
     let specs = [
         (None, None, plain, [0, 0, 20, 10]),
         (None, None, axis, [20, 0, 30, 10]),

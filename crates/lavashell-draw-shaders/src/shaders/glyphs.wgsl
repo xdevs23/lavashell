@@ -30,13 +30,17 @@ fn mask_vertex(shape: vec4<u32>, local_at: vec3<f32>) -> MaskVertex {
     return MaskVertex(vec2<f32>(0.0), vec4<f32>(0.0));
 }
 
-fn mask_texel_coverage(shape: vec4<u32>, position: vec2<f32>) -> vec4<f32> {
-    let pixel = vec2<i32>(floor(position));
-    let texel = textureLoad(mask_image, pixel + bitcast<vec2<i32>>(shape.yz), 0);
-    if (shape.w == MASK_SINGLE_CHANNEL) {
+fn mask_texel_coverage_at(sampling: u32, texel_offset: vec2<i32>, pixel: vec2<i32>) -> vec4<f32> {
+    let texel = textureLoad(mask_image, pixel + texel_offset, 0);
+    if (sampling == MASK_SINGLE_CHANNEL) {
         return vec4<f32>(texel.r);
     }
     return texel;
+}
+
+fn mask_texel_coverage(shape: vec4<u32>, position: vec2<f32>) -> vec4<f32> {
+    let pixel = vec2<i32>(floor(position));
+    return mask_texel_coverage_at(shape.w, bitcast<vec2<i32>>(shape.yz), pixel);
 }
 
 fn mask_bilinear(record: u32, position: vec2<f32>) -> f32 {
@@ -75,25 +79,6 @@ fn mask_coverage(shape: vec4<u32>, position: vec2<f32>) -> vec4<f32> {
     return mask_texel_coverage(shape, position);
 }
 
-fn mask_coverage_interpolated(
-    shape: vec4<u32>,
-    position: vec2<f32>,
-    mask_uv: vec2<f32>,
-    mask_bounds: vec4<f32>,
-) -> vec4<f32> {
-    if (shape.w == MASK_BILINEAR) {
-        let uv = clamp(mask_uv, mask_bounds.xy, mask_bounds.zw);
-        return vec4<f32>(textureSampleLevel(mask_image, linear_sampler, uv, 0.0).r);
-    }
-    if (shape.w == MASK_AFFINE_BILINEAR) {
-        if (any(mask_uv < mask_bounds.xy) || any(mask_uv > mask_bounds.zw)) {
-            return vec4<f32>(0.0);
-        }
-        return vec4<f32>(textureSampleLevel(mask_image, linear_sampler, mask_uv, 0.0).r);
-    }
-    return mask_texel_coverage(shape, position);
-}
-
 fn masked_coverage(coverage: f32, shape: vec4<u32>, local: vec2<f32>) -> vec4<f32> {
     let covered = covered_or_discarded(vec4<f32>(coverage));
     return covered_or_discarded(covered * mask_coverage(shape, local));
@@ -106,52 +91,19 @@ fn masked_coverage_over(coverage: f32, shape: vec4<u32>, local: vec2<f32>) -> ve
     return vec4<f32>(coverage) * mask_coverage(shape, local);
 }
 
-fn masked_coverage_interpolated(
-    coverage: f32,
-    shape: vec4<u32>,
-    local: vec2<f32>,
-    mask_uv: vec2<f32>,
-    mask_bounds: vec4<f32>,
-) -> vec4<f32> {
-    let covered = covered_or_discarded(vec4<f32>(coverage));
-    return covered_or_discarded(
-        covered * mask_coverage_interpolated(shape, local, mask_uv, mask_bounds),
-    );
-}
-
-fn masked_coverage_over_interpolated(
-    coverage: f32,
-    shape: vec4<u32>,
-    local: vec2<f32>,
-    mask_uv: vec2<f32>,
-    mask_bounds: vec4<f32>,
-) -> vec4<f32> {
-    if (coverage <= 0.0) {
-        return vec4<f32>(0.0);
-    }
-    return vec4<f32>(coverage) * mask_coverage_interpolated(shape, local, mask_uv, mask_bounds);
-}
-
 fn shade_glyph(fragment: GlyphFragment) -> Shaded {
-    let coverage = masked_coverage_interpolated(
-        glyph_coverage(fragment),
-        fragment.shape,
-        local_position(fragment.position, fragment.offset_opacity_clip.xy),
-        fragment.mask_uv,
-        fragment.mask_bounds,
-    );
+    let covered = covered_or_discarded(vec4<f32>(glyph_coverage(fragment)));
+    let coverage = covered_or_discarded(covered * glyph_mask_coverage(fragment));
     return Shaded(coverage, glyph_source(fragment));
 }
 
 @fragment
 fn fs_glyph_over(fragment: GlyphFragment) -> @location(0) vec4<f32> {
-    let coverage = masked_coverage_over_interpolated(
-        glyph_coverage(fragment),
-        fragment.shape,
-        local_position(fragment.position, fragment.offset_opacity_clip.xy),
-        fragment.mask_uv,
-        fragment.mask_bounds,
-    );
+    let shape_cov = glyph_coverage(fragment);
+    if (shape_cov <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let coverage = vec4<f32>(shape_cov) * glyph_mask_coverage(fragment);
     if (all(coverage <= vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }

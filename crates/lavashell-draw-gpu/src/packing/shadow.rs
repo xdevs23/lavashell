@@ -252,7 +252,10 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             for strip in outer_quads {
                 let strip_clip = self.clip_within(stack, ClipRegion::rect(strip))?;
                 let record = record_with_clip(template.record, strip_clip);
-                let needs = strip_clip.needs.and(paint).and(encoding.pure_needs);
+                let needs = strip_clip
+                    .coverage_needs()
+                    .and(paint)
+                    .and(encoding.pure_needs);
                 if let Some(piece) = self.shape_piece(
                     encoding.pure_shape,
                     record,

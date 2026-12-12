@@ -152,7 +152,7 @@ fn a_primitive_flush_with_a_fractional_rounded_clip_keeps_clip_bounds_without_cl
         });
         Ok(())
     })?;
-    assert_eq!(packed.groups(), [MenuGroup::Rects.group()]);
+    assert_eq!(packed.groups(), [MenuGroup::PartialRects.group()]);
     assert_eq!(packed.clips.len(), 1);
     assert_eq!(packed.clips[0][1], 0);
     assert_eq!(packed.clips[0][2], 1);

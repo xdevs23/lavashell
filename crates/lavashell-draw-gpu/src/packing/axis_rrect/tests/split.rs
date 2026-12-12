@@ -303,7 +303,7 @@ fn tight_per_corner_rim_pieces_avoid_interior_run_fragmentation_and_overcounting
     )?;
     let axis_pixels = workload
         .pixels()
-        .find(|&(needs, _)| needs == ShaderFeatures::new([ShaderFeature::AxisRounded]))
+        .find(|&(needs, _)| needs == ShaderFeatures::new([ShaderFeature::AxisRounded]).closed())
         .map_or(0, |(_, pixels)| pixels);
     assert_eq!(axis_pixels, 200 * 120);
     assert_eq!(

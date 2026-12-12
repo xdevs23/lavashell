@@ -78,6 +78,23 @@ fn every_draw_brushing_matches_its_vertex_and_fragment_varying_interface_and_sta
 
     let rects = Program::parse_draw(MenuGroup::Rects.group(), ShaderTarget::VULKAN)?;
     let expected_rects = [
+        (Brushing::Shape, 1usize, 4u32),
+        (Brushing::Glyph, 4, 14),
+        (Brushing::Layer, 2, 8),
+        (Brushing::Ramp, 3, 8),
+        (Brushing::GlyphRamp, 6, 18),
+        (Brushing::Image, 3, 10),
+        (Brushing::GlyphImage, 3, 10),
+    ];
+    for (brushing, expected_slots, expected_scalars) in expected_rects {
+        let locs = fragment_input_locations(&rects, brushing.fragment_entry(route))?;
+        let scalars: u32 = locs.iter().map(|&(_, count)| count).sum();
+        assert_eq!(locs.len(), expected_slots, "{brushing:?} slots");
+        assert_eq!(scalars, expected_scalars, "{brushing:?} scalars");
+    }
+
+    let partial_rects = Program::parse_draw(MenuGroup::PartialRects.group(), ShaderTarget::VULKAN)?;
+    let expected_partial = [
         (Brushing::Shape, 4usize, 16u32),
         (Brushing::Glyph, 6, 22),
         (Brushing::Layer, 5, 18),
@@ -86,11 +103,11 @@ fn every_draw_brushing_matches_its_vertex_and_fragment_varying_interface_and_sta
         (Brushing::Image, 4, 14),
         (Brushing::GlyphImage, 4, 14),
     ];
-    for (brushing, expected_slots, expected_scalars) in expected_rects {
-        let locs = fragment_input_locations(&rects, brushing.fragment_entry(route))?;
+    for (brushing, expected_slots, expected_scalars) in expected_partial {
+        let locs = fragment_input_locations(&partial_rects, brushing.fragment_entry(route))?;
         let scalars: u32 = locs.iter().map(|&(_, count)| count).sum();
-        assert_eq!(locs.len(), expected_slots, "{brushing:?} slots");
-        assert_eq!(scalars, expected_scalars, "{brushing:?} scalars");
+        assert_eq!(locs.len(), expected_slots, "partial {brushing:?} slots");
+        assert_eq!(scalars, expected_scalars, "partial {brushing:?} scalars");
     }
 
     let rect_gradients =
@@ -122,6 +139,7 @@ fn webgpu_webgl2_external_and_registered_programs_match_lean_varying_interfaces(
     for target in targets {
         for menu in [
             MenuGroup::Rects,
+            MenuGroup::PartialRects,
             MenuGroup::AxisRounded,
             MenuGroup::RectGradients,
             MenuGroup::Full,
@@ -185,6 +203,7 @@ fn non_axis_rounded_groups_omit_axis_rrect_wgsl_and_axis_rounded_keeps_lean_vary
     ];
     for menu in [
         MenuGroup::Rects,
+        MenuGroup::PartialRects,
         MenuGroup::PureShadows,
         MenuGroup::RectGradients,
     ] {
@@ -192,6 +211,35 @@ fn non_axis_rounded_groups_omit_axis_rrect_wgsl_and_axis_rounded_keeps_lean_vary
         for symbol in omitted {
             assert!(!source.contains(symbol), "{menu:?} contained {symbol}");
         }
+    }
+    let full_cover_source = draw_source(MenuGroup::Rects.group());
+    assert!(!full_cover_source.contains("pixel_coverage"));
+    assert!(!full_cover_source.contains("CoverageInput"));
+    assert!(!full_cover_source.contains("box_clip_bounds"));
+    let full_cover_program = Program::parse_draw(MenuGroup::Rects.group(), ShaderTarget::VULKAN)?;
+    let route = BlendRoute::SingleSource(BlendMode::SrcOver);
+    for brushing in [
+        Brushing::Shape,
+        Brushing::Ramp,
+        Brushing::Glyph,
+        Brushing::GlyphRamp,
+        Brushing::Layer,
+    ] {
+        let fs = full_cover_program.entry_point(brushing.fragment_entry(route))?;
+        let fs_names: Vec<_> = fs
+            .module()
+            .functions
+            .iter()
+            .filter_map(|(_handle, function)| function.name.as_deref())
+            .collect();
+        assert!(
+            !fs_names.contains(&"frame_word"),
+            "full cover {brushing:?} read storage buffer: {fs_names:?}"
+        );
+        assert!(
+            !fs_names.contains(&"pixel_coverage"),
+            "full cover {brushing:?} kept pixel_coverage: {fs_names:?}"
+        );
     }
     let axis_source = draw_source(MenuGroup::AxisRounded.group());
     assert!(axis_source.contains("axis_rrect_area"));

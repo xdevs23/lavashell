@@ -163,7 +163,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 let glyph_clip = self.clip_within(Some(clip_stack), ClipRegion::rect(quad))?;
                 Ok((
                     record_with_clip(draw.template, glyph_clip),
-                    draw.paint_needs.and(glyph_clip.needs),
+                    draw.paint_needs.and(glyph_clip.coverage_needs()),
                 ))
             }
             None => Ok((draw.template, draw.op_needs)),

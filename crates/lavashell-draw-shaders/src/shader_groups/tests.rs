@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use ShaderFeature::{AxisRounded, Clips, Crossings, Edges, Fields, Gradient, Paths, Shadow};
+use ShaderFeature::{
+    AxisRounded, Clips, Crossings, Edges, Fields, Gradient, PartialCoverage, Paths, Shadow,
+};
 use lavashell_enum_values::FlagSet;
 
 fn holds_every_implied_feature(features: ShaderFeatures) -> bool {
@@ -12,6 +14,9 @@ fn holds_every_implied_feature(features: ShaderFeatures) -> bool {
         && implies(Clips, Edges)
         && implies(Fields, Edges)
         && implies(Edges, AxisRounded)
+        && implies(AxisRounded, PartialCoverage)
+        && implies(Shadow, PartialCoverage)
+        && implies(Gradient, PartialCoverage)
 }
 
 #[test]
@@ -24,32 +29,36 @@ fn every_group_is_a_feature_set_holding_what_its_features_imply_and_each_such_se
 }
 
 #[test]
-fn four_free_combinations_of_shadow_and_gradient_times_fourteen_closed_shape_sets_give_fifty_six_groups()
+fn empty_full_cover_plus_four_free_combinations_of_shadow_and_gradient_times_fourteen_shape_sets_give_fifty_seven_groups()
  {
-    assert_eq!(ShaderGroup::every().count(), 4 * 14);
+    assert_eq!(ShaderGroup::every().count(), 1 + 4 * 14);
 }
 
 #[test]
 fn closing_a_feature_set_adds_exactly_the_features_it_implies() {
     assert_eq!(
         ShaderFeatures::new([Paths]).closed(),
-        ShaderFeatures::new([Paths, Crossings, Edges, AxisRounded])
+        ShaderFeatures::new([Paths, Crossings, Edges, AxisRounded, PartialCoverage])
     );
     assert_eq!(
         ShaderFeatures::new([Clips, Gradient]).closed(),
-        ShaderFeatures::new([Clips, Edges, AxisRounded, Gradient])
+        ShaderFeatures::new([Clips, Edges, AxisRounded, Gradient, PartialCoverage])
     );
     assert_eq!(
         ShaderFeatures::new([Shadow]).closed(),
-        ShaderFeatures::new([Shadow])
+        ShaderFeatures::new([Shadow, PartialCoverage])
     );
     assert_eq!(
         ShaderFeatures::new([AxisRounded]).closed(),
-        ShaderFeatures::new([AxisRounded])
+        ShaderFeatures::new([AxisRounded, PartialCoverage])
+    );
+    assert_eq!(
+        ShaderFeatures::new([PartialCoverage]).closed(),
+        ShaderFeatures::new([PartialCoverage])
     );
     assert_eq!(
         ShaderFeatures::new([Fields]).closed(),
-        ShaderFeatures::new([Fields, Edges, AxisRounded])
+        ShaderFeatures::new([Fields, Edges, AxisRounded, PartialCoverage])
     );
 }
 
@@ -118,6 +127,14 @@ fn the_specialized_partition_enables_every_menu_group_and_routes_each_need_to_it
             "{needs:?}"
         );
     }
+    assert_eq!(
+        specialized.menu_of(ShaderFeatures::default()),
+        MenuGroup::Rects
+    );
+    assert_eq!(
+        specialized.menu_of(ShaderFeatures::new([PartialCoverage])),
+        MenuGroup::PartialRects
+    );
     assert_eq!(
         specialized.menu_of(ShaderFeatures::new([AxisRounded])),
         MenuGroup::AxisRounded

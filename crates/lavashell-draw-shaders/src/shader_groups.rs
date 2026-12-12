@@ -5,6 +5,7 @@ use std::fmt;
 
 flag_set!(
     pub enum ShaderFeature in ShaderFeatures {
+        PartialCoverage,
         AxisRounded,
         Edges,
         Crossings,
@@ -20,6 +21,7 @@ flag_set!(
 flag_set!(
     pub enum MenuGroup in MenuGroups {
         Rects,
+        PartialRects,
         AxisRounded,
         PureShadows,
         RectGradients,
@@ -50,7 +52,8 @@ impl ShaderFeature {
             Self::Paths => Some(Self::Crossings),
             Self::Crossings | Self::Clips | Self::Fields => Some(Self::Edges),
             Self::Edges => Some(Self::AxisRounded),
-            Self::AxisRounded | Self::Shadow | Self::Gradient => None,
+            Self::AxisRounded | Self::Shadow | Self::Gradient => Some(Self::PartialCoverage),
+            Self::PartialCoverage => None,
         }
     }
 }
@@ -102,22 +105,32 @@ impl MenuGroup {
     #[must_use]
     pub fn group(self) -> ShaderGroup {
         use ShaderFeature::{
-            AxisRounded, Clips, Crossings, Edges, Fields, Gradient, Paths, Shadow,
+            AxisRounded, Clips, Crossings, Edges, Fields, Gradient, PartialCoverage, Paths, Shadow,
         };
         ShaderGroup(match self {
             Self::Rects => ShaderFeatures::default(),
-            Self::AxisRounded => ShaderFeatures::new([AxisRounded]),
-            Self::PureShadows => ShaderFeatures::new([Shadow]),
-            Self::RectGradients => ShaderFeatures::new([Gradient]),
-            Self::Curves => ShaderFeatures::new([AxisRounded, Edges]),
-            Self::Shadows => ShaderFeatures::new([AxisRounded, Edges, Shadow]),
-            Self::Gradients => ShaderFeatures::new([AxisRounded, Edges, Gradient]),
-            Self::Fields => ShaderFeatures::new([AxisRounded, Edges, Fields]),
-            Self::Clipped => ShaderFeatures::new([AxisRounded, Edges, Clips, Crossings]),
-            Self::Paths => ShaderFeatures::new([AxisRounded, Edges, Paths, Clips, Crossings]),
-            Self::ClippedGradients => {
-                ShaderFeatures::new([AxisRounded, Edges, Gradient, Clips, Crossings])
+            Self::PartialRects => ShaderFeatures::new([PartialCoverage]),
+            Self::AxisRounded => ShaderFeatures::new([PartialCoverage, AxisRounded]),
+            Self::PureShadows => ShaderFeatures::new([PartialCoverage, Shadow]),
+            Self::RectGradients => ShaderFeatures::new([PartialCoverage, Gradient]),
+            Self::Curves => ShaderFeatures::new([PartialCoverage, AxisRounded, Edges]),
+            Self::Shadows => ShaderFeatures::new([PartialCoverage, AxisRounded, Edges, Shadow]),
+            Self::Gradients => ShaderFeatures::new([PartialCoverage, AxisRounded, Edges, Gradient]),
+            Self::Fields => ShaderFeatures::new([PartialCoverage, AxisRounded, Edges, Fields]),
+            Self::Clipped => {
+                ShaderFeatures::new([PartialCoverage, AxisRounded, Edges, Clips, Crossings])
             }
+            Self::Paths => {
+                ShaderFeatures::new([PartialCoverage, AxisRounded, Edges, Paths, Clips, Crossings])
+            }
+            Self::ClippedGradients => ShaderFeatures::new([
+                PartialCoverage,
+                AxisRounded,
+                Edges,
+                Gradient,
+                Clips,
+                Crossings,
+            ]),
             Self::Full => ShaderFeatures::all(),
         })
     }
@@ -126,17 +139,18 @@ impl MenuGroup {
     pub const fn rank_from_the_smallest(self) -> u8 {
         match self {
             Self::Rects => 0,
-            Self::AxisRounded => 1,
-            Self::PureShadows => 2,
-            Self::RectGradients => 3,
-            Self::Curves => 4,
-            Self::Shadows => 5,
-            Self::Gradients => 6,
-            Self::Fields => 7,
-            Self::Clipped => 8,
-            Self::Paths => 9,
-            Self::ClippedGradients => 10,
-            Self::Full => 11,
+            Self::PartialRects => 1,
+            Self::AxisRounded => 2,
+            Self::PureShadows => 3,
+            Self::RectGradients => 4,
+            Self::Curves => 5,
+            Self::Shadows => 6,
+            Self::Gradients => 7,
+            Self::Fields => 8,
+            Self::Clipped => 9,
+            Self::Paths => 10,
+            Self::ClippedGradients => 11,
+            Self::Full => 12,
         }
     }
 
@@ -155,6 +169,7 @@ impl MenuGroup {
             Self::PureShadows => 10,
             Self::RectGradients => 11,
             Self::AxisRounded => 12,
+            Self::PartialRects => 13,
         }
     }
 

@@ -248,6 +248,27 @@ fn axis_rounded_band(rect: PixelRect) -> Result<(RoundedRect, RoundedRect), Draw
     Ok((outer, inner))
 }
 
+fn tilted_transform(rect: PixelRect) -> Result<AffineTransform, DrawError> {
+    let center_x = f64::midpoint(rect.min_x(), rect.max_x());
+    let center_y = f64::midpoint(rect.min_y(), rect.max_y());
+    AffineTransform::translation(center_x, center_y)?
+        .concat(AffineTransform::rotation(0.05)?)?
+        .concat(AffineTransform::translation(-center_x, -center_y)?)
+}
+
+fn inset_clip_rect(rect: PixelRect, radius: f64) -> Result<RoundedRect, DrawError> {
+    let inset = radius / 2.0;
+    Ok(RoundedRect::new(
+        PixelRect::from_edges(
+            rect.min_x() + inset,
+            rect.min_y() + inset,
+            rect.max_x() - inset,
+            rect.max_y() - inset,
+        )?,
+        CornerRadii::uniform(radius)?,
+    ))
+}
+
 impl ClassPiece {
     fn of(class: MenuGroup, side: f64) -> Result<Self, DrawError> {
         Ok(Self {
@@ -274,28 +295,19 @@ impl ClassPiece {
     fn record(&self, leaf: &mut LeafDraft, rect: PixelRect) -> Result<(), DrawError> {
         let radius = rect.width().min(rect.height()) / 8.0;
         let rounded = RoundedRect::new(rect, CornerRadii::uniform(radius)?);
-        let tilted = || -> Result<AffineTransform, DrawError> {
-            let center_x = f64::midpoint(rect.min_x(), rect.max_x());
-            let center_y = f64::midpoint(rect.min_y(), rect.max_y());
-            AffineTransform::translation(center_x, center_y)?
-                .concat(AffineTransform::rotation(0.05)?)?
-                .concat(AffineTransform::translation(-center_x, -center_y)?)
-        };
-        let inset_clip = || -> Result<RoundedRect, DrawError> {
-            let inset = radius / 2.0;
-            Ok(RoundedRect::new(
-                PixelRect::from_edges(
+        let sharp = RoundedRect::sharp(rect);
+        match self.class {
+            MenuGroup::Rects => leaf.fill_rounded_rect(sharp, translucent()),
+            MenuGroup::PartialRects => {
+                let inset = (rect.width().min(rect.height()) / 4.0).min(0.5);
+                let partial = RoundedRect::sharp(PixelRect::from_edges(
                     rect.min_x() + inset,
                     rect.min_y() + inset,
                     rect.max_x() - inset,
                     rect.max_y() - inset,
-                )?,
-                CornerRadii::uniform(radius)?,
-            ))
-        };
-        let sharp = RoundedRect::sharp(rect);
-        match self.class {
-            MenuGroup::Rects => leaf.fill_rounded_rect(sharp, translucent()),
+                )?);
+                leaf.fill_rounded_rect(partial, translucent());
+            }
             MenuGroup::AxisRounded => {
                 let (outer, inner) = axis_rounded_band(rect)?;
                 leaf.fill_band(outer, inner, translucent());
@@ -307,13 +319,15 @@ impl ClassPiece {
                     color: WorkingColor::from_srgb_u8(0, 0, 0, 96),
                     interior: ShadowInterior::Drawn,
                 };
-                leaf.transformed(tilted()?, |inside| inside.rounded_shadow(shadow));
+                leaf.transformed(tilted_transform(rect)?, |inside| {
+                    inside.rounded_shadow(shadow);
+                });
             }
             MenuGroup::RectGradients => {
                 leaf.fill_rounded_rect(sharp, self.gradient.clone());
             }
             MenuGroup::Curves => {
-                leaf.transformed(tilted()?, |inside| {
+                leaf.transformed(tilted_transform(rect)?, |inside| {
                     inside.fill_rounded_rect(rounded, translucent());
                 });
             }
@@ -324,10 +338,12 @@ impl ClassPiece {
                     color: WorkingColor::from_srgb_u8(0, 0, 0, 96),
                     interior: ShadowInterior::Cut,
                 };
-                leaf.transformed(tilted()?, |inside| inside.rounded_shadow(shadow));
+                leaf.transformed(tilted_transform(rect)?, |inside| {
+                    inside.rounded_shadow(shadow);
+                });
             }
             MenuGroup::Gradients => {
-                leaf.transformed(tilted()?, |inside| {
+                leaf.transformed(tilted_transform(rect)?, |inside| {
                     inside.fill_rounded_rect(rounded, self.gradient.clone());
                 });
             }
@@ -335,26 +351,26 @@ impl ClassPiece {
                 leaf.fill_field(fused_pair(rect, radius)?, FieldArea::INSIDE, translucent());
             }
             MenuGroup::Clipped => {
-                leaf.clipped(inset_clip()?, |inside| {
+                leaf.clipped(inset_clip_rect(rect, radius)?, |inside| {
                     inside.fill_rounded_rect(rounded, translucent());
                 });
             }
             MenuGroup::Paths => {
                 let translate = AffineTransform::translation(rect.min_x(), rect.min_y())?;
-                leaf.clipped(inset_clip()?, |clipped| {
+                leaf.clipped(inset_clip_rect(rect, radius)?, |clipped| {
                     clipped.transformed(translate, |inside| {
                         inside.fill_path(Arc::clone(&self.path), FillRule::NonZero, translucent());
                     });
                 });
             }
             MenuGroup::ClippedGradients => {
-                leaf.clipped(inset_clip()?, |inside| {
+                leaf.clipped(inset_clip_rect(rect, radius)?, |inside| {
                     inside.fill_rounded_rect(rounded, self.gradient.clone());
                 });
             }
             MenuGroup::Full => {
                 let translate = AffineTransform::translation(rect.min_x(), rect.min_y())?;
-                leaf.clipped(inset_clip()?, |clipped| {
+                leaf.clipped(inset_clip_rect(rect, radius)?, |clipped| {
                     clipped.transformed(translate, |inside| {
                         inside.fill_path(
                             Arc::clone(&self.path),

@@ -334,9 +334,11 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let template = self.instance_template(op, clip)?;
         let mut strip_records = Vec::new();
         let mut strip_quads = Vec::new();
+        let mut strip_needs = template.needs;
         for strip in &split.strips {
             let at = self.range().words.push(&strip.bounds)?;
             let shape = rect_shape_words_for(at, strip.bounds, &strip.quads)?;
+            strip_needs = strip_needs.and(PieceNeeds::for_rect_shape(shape));
             for &quad in &strip.quads {
                 strip_records.push(InstanceRecord {
                     quad: narrow_to_f32(rect_edges(quad))?,
@@ -389,7 +391,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 needs: if corner_shape.is_some() {
                     corner_needs
                 } else {
-                    template.needs
+                    strip_needs
                 },
                 axis_placement: dependence,
             }]);
@@ -404,7 +406,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 mask: None,
                 image: template.image.clone(),
                 instances,
-                needs: template.needs,
+                needs: strip_needs,
                 axis_placement: dependence,
             });
         }

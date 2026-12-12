@@ -4,7 +4,9 @@ use crate::shader_groups::{ShaderFeature, ShaderFeatures, ShaderGroup};
 use lavashell_enum_values::FlagSet;
 use std::fmt;
 
-use ShaderFeature::{AxisRounded, Clips, Crossings, Edges, Fields, Gradient, Paths, Shadow};
+use ShaderFeature::{
+    AxisRounded, Clips, Crossings, Edges, Fields, Gradient, PartialCoverage, Paths, Shadow,
+};
 
 struct Slice {
     included: fn(ShaderFeatures) -> bool,
@@ -34,6 +36,14 @@ const fn always(_features: ShaderFeatures) -> bool {
     true
 }
 
+fn with_partial_coverage(features: ShaderFeatures) -> bool {
+    features.contains(PartialCoverage)
+}
+
+fn without_partial_coverage(features: ShaderFeatures) -> bool {
+    !features.contains(PartialCoverage)
+}
+
 fn with_edges(features: ShaderFeatures) -> bool {
     features.contains(Edges)
 }
@@ -44,11 +54,19 @@ const SLICES: &[Slice] = &[
         source: include_str!("shaders/draw.wgsl"),
     },
     Slice {
+        included: without_partial_coverage,
+        source: include_str!("shaders/full_cover.wgsl"),
+    },
+    Slice {
+        included: with_partial_coverage,
+        source: include_str!("shaders/coverage.wgsl"),
+    },
+    Slice {
         included: always,
         source: include_str!("shaders/color.wgsl"),
     },
     Slice {
-        included: always,
+        included: with_partial_coverage,
         source: include_str!("shaders/regions.wgsl"),
     },
     Slice {
@@ -119,7 +137,14 @@ const SLICES: &[Slice] = &[
 
 const DISPATCHES: &[Dispatch] = &[
     Dispatch {
-        included: always,
+        included: without_partial_coverage,
+        signature: "fn shape_source(fragment: ShapeFragment) -> vec4<f32>",
+        prologue: &[],
+        arms: &[],
+        fallback: "return fragment.color;",
+    },
+    Dispatch {
+        included: with_partial_coverage,
         signature: "fn shape_source(fragment: ShapeFragment) -> vec4<f32>",
         prologue: &[],
         arms: &[Arm {
@@ -130,7 +155,14 @@ const DISPATCHES: &[Dispatch] = &[
         fallback: "return fragment.color * fragment.offset_opacity_clip.z;",
     },
     Dispatch {
-        included: always,
+        included: without_partial_coverage,
+        signature: "fn glyph_source(fragment: GlyphFragment) -> vec4<f32>",
+        prologue: &[],
+        arms: &[],
+        fallback: "return fragment.color;",
+    },
+    Dispatch {
+        included: with_partial_coverage,
         signature: "fn glyph_source(fragment: GlyphFragment) -> vec4<f32>",
         prologue: &[],
         arms: &[Arm {
@@ -141,7 +173,7 @@ const DISPATCHES: &[Dispatch] = &[
         fallback: "return fragment.color * fragment.offset_opacity_clip.z;",
     },
     Dispatch {
-        included: always,
+        included: with_partial_coverage,
         signature: "fn shaded_area(shape: vec4<u32>, origin: vec2<f32>, area: f32) -> f32",
         prologue: &[],
         arms: &[Arm {
@@ -152,7 +184,7 @@ const DISPATCHES: &[Dispatch] = &[
         fallback: "return area;",
     },
     Dispatch {
-        included: |features| !features.contains(Fields),
+        included: |features| features.contains(PartialCoverage) && !features.contains(Fields),
         signature: "fn fields_over_pixel(regions: Regions, domain: vec4<f32>) -> FieldsOverPixel",
         prologue: &[],
         arms: &[],
@@ -184,7 +216,7 @@ const DISPATCHES: &[Dispatch] = &[
         fallback: "return convex_region(area.y, outside, origin);",
     },
     Dispatch {
-        included: always,
+        included: with_partial_coverage,
         signature: "fn shape_domain(shape: vec4<u32>, origin: vec2<f32>) -> vec4<f32>",
         prologue: &[],
         arms: &[
@@ -202,7 +234,7 @@ const DISPATCHES: &[Dispatch] = &[
         fallback: "return vec4<f32>(0.0, 0.0, 1.0, 1.0);",
     },
     Dispatch {
-        included: always,
+        included: with_partial_coverage,
         signature: "fn covered_area(regions: Regions, domain: vec4<f32>) -> f32",
         prologue: &[],
         arms: &[

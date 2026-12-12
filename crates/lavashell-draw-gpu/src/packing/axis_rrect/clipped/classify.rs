@@ -160,17 +160,19 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 &mut deferred,
             )?;
         }
-        if !unclipped_interior.is_empty()
-            && let Some(piece) = self.shape_piece(
-                rect_shape_words_for(shape_packed.at, shape_record.bounds, &unclipped_interior)?,
+        if !unclipped_interior.is_empty() {
+            let shape =
+                rect_shape_words_for(shape_packed.at, shape_record.bounds, &unclipped_interior)?;
+            if let Some(piece) = self.shape_piece(
+                shape,
                 record_with_clip(template.record, PackedClip::default()),
                 None,
                 template.image.clone(),
                 &unclipped_interior,
-                template.paint_needs,
-            )?
-        {
-            pieces.push(piece);
+                template.paint_needs.and(PieceNeeds::for_rect_shape(shape)),
+            )? {
+                pieces.push(piece);
+            }
         }
         pieces.extend(deferred);
         for quad in rim_quads {
@@ -219,7 +221,9 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                         shape,
                         clip: q_clip,
                         quad,
-                        needs: paint,
+                        needs: paint
+                            .and(q_clip.coverage_needs())
+                            .and(PieceNeeds::for_rect_shape(shape)),
                         dependence: AxisPlacementDependence::None,
                     },
                     pieces,
@@ -259,7 +263,10 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 shape,
                 clip: q_clip,
                 quad,
-                needs: q_clip.needs.and(paint),
+                needs: q_clip
+                    .coverage_needs()
+                    .and(paint)
+                    .and(PieceNeeds::for_rect_shape(shape)),
                 dependence,
             },
             pieces,
@@ -281,11 +288,16 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             } else {
                 q_clip
             };
+            let shape =
+                rect_shape_words_for(ctx.shape_packed.at, ctx.shape_record.bounds, &[quad])?;
             ClippedQuadSpec {
-                shape: rect_shape_words_for(ctx.shape_packed.at, ctx.shape_record.bounds, &[quad])?,
+                shape,
                 clip,
                 quad,
-                needs: q_clip.needs.and(paint),
+                needs: clip
+                    .coverage_needs()
+                    .and(paint)
+                    .and(PieceNeeds::for_rect_shape(shape)),
                 dependence: AxisPlacementDependence::None,
             }
         } else if q_clip.needs == PieceNeeds::default()

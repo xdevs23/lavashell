@@ -145,7 +145,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         surface: BackdropSurface,
     ) -> Result<Vec<DrawRun<Sampling>>, GpuDrawError> {
         if domain.clip.needs == PieceNeeds::default()
-            && domain.placement_needs == PieceNeeds::default()
+            && !domain.placement_needs.has_curved_clips()
             && let Some(axis_geometry) = domain.axis
             && let Some((record, is_sharp)) = axis_geometry.record()?
         {
@@ -162,15 +162,17 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         }
         let region = self.outline(backdrop.region())?;
         let route = self.dual_source.route(BlendMode::Src, Coverage::Shared);
+        let shape = region.filled_within(&[domain.local_quad])?;
         let needs = region
             .fill_needs()
-            .and(domain.clip.needs)
+            .and(PieceNeeds::for_rect_shape(shape))
+            .and(domain.clip.coverage_needs())
             .and(domain.placement_needs);
         Ok(vec![self.layer_run(
             &[domain.local_quad],
             surface,
             LayerRunSpec {
-                shape: region.filled_within(&[domain.local_quad])?,
+                shape,
                 clip: domain.clip,
                 route,
                 needs,
@@ -326,7 +328,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         };
         let route = self.dual_source.route(mode, Coverage::Shared);
         let reads = route.reads_destination().then(|| bounds.clone());
-        let shading = self.routed_layer(route, clip.needs.and(placement_needs), &bounds);
+        let shading = self.routed_layer(route, clip.coverage_needs().and(placement_needs), &bounds);
         self.data.steps.push(Step::Composite {
             source: composite.source().slot(),
             destination: composite.destination().slot(),

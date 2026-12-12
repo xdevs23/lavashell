@@ -95,7 +95,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             record,
             image: packed.image,
             paint_needs: packed.needs,
-            needs: clip.needs.and(packed.needs),
+            needs: clip.coverage_needs().and(packed.needs),
         })
     }
 }

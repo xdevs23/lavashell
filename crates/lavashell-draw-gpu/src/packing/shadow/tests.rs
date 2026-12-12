@@ -390,7 +390,10 @@ fn outside_clipped_drop_shadow_preserves_sharp_clip_bounds_with_empty_outline_he
     })?;
     assert_eq!(
         packed.groups(),
-        [MenuGroup::Rects.group(), MenuGroup::AxisRounded.group()]
+        [
+            MenuGroup::PartialRects.group(),
+            MenuGroup::AxisRounded.group()
+        ]
     );
     assert_ne!(packed.runs[0].1.len(), 0);
     assert_ne!(packed.runs[1].1.len(), 0);

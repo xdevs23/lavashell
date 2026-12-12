@@ -183,7 +183,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 shape,
                 &quads,
                 domain.clip,
-                PieceNeeds::default(),
+                PieceNeeds::for_rect_shape(shape),
                 dependence,
             )?;
             return Ok(AxisPackOutcome::Packed(pieces));
@@ -261,6 +261,9 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let rect_shape = (!split.interior.is_empty())
             .then(|| rect_shape_words_for(packed.at, record.bounds, &split.interior))
             .transpose()?;
+        let rect_needs = template
+            .needs
+            .and(rect_shape.map_or(PieceNeeds::default(), PieceNeeds::for_rect_shape));
         let rim_shape = [ShapeKind::AxisRoundedRect.code(), packed.at, 0, 0];
         let rim_needs = template
             .needs
@@ -292,7 +295,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 image: template.image,
                 instances,
                 needs: if split.rim.is_empty() {
-                    template.needs
+                    rect_needs
                 } else {
                     rim_needs
                 },
@@ -307,7 +310,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 None,
                 template.image.clone(),
                 &split.interior,
-                template.needs,
+                rect_needs,
             )?
         {
             pieces.push(piece.with_axis_placement(dependence));

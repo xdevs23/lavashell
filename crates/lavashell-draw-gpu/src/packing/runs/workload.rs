@@ -6,7 +6,7 @@ use crate::frame_inputs::ExternalSamplingKey;
 use crate::steps::Shading;
 use crate::workload::{DrawnShading, WorkloadTracker};
 use lavashell_draw::PixelExtent;
-use lavashell_draw_shaders::{BlendRoute, Partition, ShaderFeature, ShaderFeatures};
+use lavashell_draw_shaders::{BlendRoute, Partition, ShaderFeatures};
 use lavashell_enum_values::FlagSet;
 
 #[derive(Debug)]
@@ -88,13 +88,13 @@ pub(super) fn record_run_workload<Sampling>(
     promoted_to_axis: bool,
     pieces: &[WorkloadPiece],
 ) {
-    let &Shading::Built(brushing, ..) = shading else {
+    let &Shading::Built(brushing, group) = shading else {
         return;
     };
-    let axis_needs = ShaderFeatures::new([ShaderFeature::AxisRounded]);
+    let promoted_needs = group.features();
     for piece in pieces {
         let needs = if promoted_to_axis {
-            axis_needs
+            promoted_needs
         } else {
             piece.needs
         };

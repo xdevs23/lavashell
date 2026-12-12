@@ -6,6 +6,7 @@ use crate::frame_inputs::ExternalSamplingKey;
 use crate::packing::axis_rrect::{AxisRrectGeometry, Containment};
 use crate::packing::needs::PieceNeeds;
 use crate::packing::{Packing, entry_count};
+use crate::word_space::{narrow_to_f32, rect_edges};
 use lavashell_draw::{ClipOutline, ClipSide, ClipStack, DrawError, PixelRect, Placement};
 use lavashell_draw_shaders::ShaderFeature;
 use lavashell_draw_shaders::records::{PlacementRecord, Words};
@@ -59,7 +60,9 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             return Ok(PieceNeeds::default());
         };
         let target = ClipRegion::with_axis_shape(effective, region.axis_shape);
-        self.with_clip_lists(clip, |lists| lists.needs_within(target))?
+        let needs = self.with_clip_lists(clip, |lists| lists.needs_within(target))??;
+        let box_needs = PieceNeeds::for_box_clip(placement_box_clip_is_partial(clip, region.quad)?);
+        Ok(needs.and(box_needs))
     }
 
     fn rounded_clips_enclose(
@@ -165,12 +168,8 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         {
             return Ok(None);
         }
-        Ok(Some(edge_free_clip(
-            clip,
-            quad,
-            || Ok(lists.at[1]),
-            PieceNeeds::default(),
-        )?))
+        let packed = edge_free_clip(clip, quad, || Ok(lists.at[1]), PieceNeeds::default())?;
+        Ok((!packed.has_box_clip()).then_some(packed))
     }
 
     pub(in crate::packing) fn clip_within(
@@ -356,4 +355,22 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let at = (self.range().words).extend(std::iter::once(header).chain(entries))?;
         Ok((at, needs, cutout_holes))
     }
+}
+
+fn placement_box_clip_is_partial(clip: ClipStack, quad: PixelRect) -> Result<bool, DrawError> {
+    let Some(bounds) = clip.bounds() else {
+        return Ok(false);
+    };
+    let clip_bounds = narrow_to_f32(rect_edges(bounds))?;
+    if clip_bounds[0] < clip_bounds[2]
+        && clip_bounds[1] < clip_bounds[3]
+        && clip_bounds.iter().all(|edge| edge.fract() == 0.0)
+    {
+        return Ok(false);
+    }
+    let covered = rect_edges(quad.covered_pixels());
+    Ok(f64::from(clip_bounds[0]) > covered[0]
+        || f64::from(clip_bounds[1]) > covered[1]
+        || f64::from(clip_bounds[2]) < covered[2]
+        || f64::from(clip_bounds[3]) < covered[3])
 }
