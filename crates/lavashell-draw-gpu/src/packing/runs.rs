@@ -22,9 +22,17 @@ mod coalesce;
 mod drawn_pixels;
 mod workload;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum PieceBlend {
+    #[default]
+    Batch,
+    Overwrite,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct RunPiece<Sampling> {
     pub(super) coverage: Coverage,
+    pub(super) blend: PieceBlend,
     pub(super) source: PieceSource<Sampling>,
     pub(super) drawn: DrawnQuads,
     pub(super) range: RangeId,
@@ -38,7 +46,6 @@ pub(super) enum PieceSource<Sampling> {
         mask: Option<AtlasPage>,
         image: Option<ImageTexture<Sampling>>,
     },
-    OpaqueRamp(AtlasPage),
     Program(ProgramId),
 }
 
@@ -129,7 +136,6 @@ impl<Sampling: ExternalSamplingKey> PieceSource<Sampling> {
     pub(super) fn shading(&self, group: ShaderGroup) -> Shading<Sampling> {
         match self {
             Self::Program(program) => Shading::Program(*program, ProgramBrushing::Covered),
-            Self::OpaqueRamp(_) => Shading::Built(Brushing::Ramp, group),
             Self::Brushed { mask, image } => match image {
                 Some(ImageTexture::External { sampling, .. }) => {
                     let brushing = if mask.is_some() {
@@ -158,7 +164,6 @@ impl<Sampling: ExternalSamplingKey> PieceSource<Sampling> {
     fn textures(self) -> (Option<AtlasPage>, Option<ImageTexture<Sampling>>) {
         match self {
             Self::Brushed { mask, image } => (mask, image),
-            Self::OpaqueRamp(page) => (None, Some(ImageTexture::Atlas(page))),
             Self::Program(_) => (None, None),
         }
     }
@@ -284,11 +289,9 @@ impl<Sampling: ExternalSamplingKey> RunPlanner<'_, Sampling> {
         of_batch: &PassBatch,
         piece: RunPiece<Sampling>,
     ) -> Result<(), GpuDrawError> {
-        let route = match piece.source {
-            PieceSource::OpaqueRamp(_) => BlendRoute::Overwrite,
-            PieceSource::Brushed { .. } | PieceSource::Program(_) => {
-                self.dual_source.route(of_batch.mode, piece.coverage)
-            }
+        let route = match piece.blend {
+            PieceBlend::Overwrite => BlendRoute::Overwrite,
+            PieceBlend::Batch => self.dual_source.route(of_batch.mode, piece.coverage),
         };
         let group = self.partition.group_of(piece.needs);
         let shading = piece.source.shading(group);

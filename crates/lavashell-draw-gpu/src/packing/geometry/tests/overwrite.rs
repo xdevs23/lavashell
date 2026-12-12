@@ -2,15 +2,16 @@
 use super::*;
 use crate::packing::WorkingSpace;
 use crate::packing::test_support::{NoExternalImages, NoPrograms, SurfacePacker, mask_staging};
-use crate::steps::{DrawRun, GeometryRun, Shading, Step};
+use crate::steps::{DrawRun, GeometryRun, PassStart, Shading, Step};
 use lavashell_draw::{BlendMode, Group, OutputHeadroom, SweepDirection, WorkingColor};
 use lavashell_draw_shaders::{BlendRoute, Brushing};
 
-fn pack_with_root_start(
+fn pack_geometry_step(
     extent: PixelExtent,
     root_start: RootStart,
+    dual_source: DualSource,
     draw: impl FnOnce(&mut lavashell_draw::FrameDraft<'_>),
-) -> Result<Vec<GeometryRun<StandInSampling>>, GpuDrawError> {
+) -> Result<(Option<PassStart>, Vec<GeometryRun<StandInSampling>>), GpuDrawError> {
     let mut session = FrameSession::default();
     let mut draft = session.begin(extent);
     draw(&mut draft);
@@ -30,7 +31,7 @@ fn pack_with_root_start(
     frame.pack_in_space(
         &plan,
         FrameShading {
-            dual_source: DualSource::Supported,
+            dual_source,
             programs: &NoPrograms,
             routing: PieceRouting {
                 partition: &partition,
@@ -50,15 +51,23 @@ fn pack_with_root_start(
         FramesInFlight::default(),
         WorkingSpace::LinearRec2020,
     )?;
-    let runs = frame
+    let geometry = frame
         .steps
         .iter()
         .find_map(|step| match step {
-            Step::Geometry { runs, .. } => Some(runs.clone()),
-            _ => None,
+            Step::Geometry { start, runs, .. } => Some((start.clone(), runs.clone())),
+            Step::Backdrop { .. } | Step::Composite { .. } => None,
         })
         .unwrap_or_default();
-    Ok(runs)
+    Ok(geometry)
+}
+
+fn pack_with_root_start(
+    extent: PixelExtent,
+    root_start: RootStart,
+    draw: impl FnOnce(&mut lavashell_draw::FrameDraft<'_>),
+) -> Result<Vec<GeometryRun<StandInSampling>>, GpuDrawError> {
+    Ok(pack_geometry_step(extent, root_start, DualSource::Supported, draw)?.1)
 }
 
 fn draw_run(run: &GeometryRun<StandInSampling>) -> Option<&DrawRun<StandInSampling>> {
@@ -393,7 +402,21 @@ fn opaque_ramp_rect_interiors_after_op_zero_route_as_overwrite_while_translucent
         )),
         "expected Ramp+AxisRounded rims to keep SingleSource(SrcOver), got {ramp_routes:?}"
     );
+    Ok(())
+}
 
+#[test]
+fn unreplaced_clear_keeps_pass_clear_for_overwrite_and_src_without_dual_source()
+-> Result<(), GpuDrawError> {
+    let extent = PixelExtent::new(256, 256)?;
+    let opaque_ramp = gradient_paint(
+        GradientKind::Linear {
+            start: VectorPoint::new(0.0, 0.0)?,
+            end: VectorPoint::new(256.0, 256.0)?,
+        },
+        GradientExtend::Clamp,
+        255,
+    )?;
     let full_corner_card = RoundedRect::new(
         PixelRect::from_edges(0.0, 0.0, 256.0, 256.0)?,
         CornerRadii::new(
@@ -403,14 +426,40 @@ fn opaque_ramp_rect_interiors_after_op_zero_route_as_overwrite_while_translucent
             CornerRadius::ZERO,
         ),
     );
-    let corner_runs = pack_with_root_start(extent, RootStart::Planned, |draft| {
-        draft.draw(|leaf| {
-            leaf.fill_rounded_rect(full_corner_card, opaque_ramp);
-        });
-    })?;
+    let (corner_start, corner_runs) =
+        pack_geometry_step(extent, RootStart::Planned, DualSource::Supported, |draft| {
+            draft.draw(|leaf| {
+                leaf.fill_rounded_rect(full_corner_card, opaque_ramp.clone());
+            });
+        })?;
+    assert!(matches!(corner_start, Some(PassStart::Clear(_))));
     assert!(matches!(
         corner_runs.first().and_then(draw_run),
-        Some(run) if run.route == BlendRoute::SingleSource(BlendMode::SrcOver)
+        Some(run) if run.route == BlendRoute::Overwrite && run.reads.is_none()
+    ));
+
+    let top_left = RoundedRect::sharp(PixelRect::from_edges(0.0, 0.0, 64.0, 64.0)?);
+    let bottom_right = RoundedRect::sharp(PixelRect::from_edges(192.0, 192.0, 256.0, 256.0)?);
+    let (src_start, src_runs) = pack_geometry_step(
+        extent,
+        RootStart::Planned,
+        DualSource::Unsupported,
+        |draft| {
+            draft.draw(|leaf| {
+                let src_opaque = opaque_ramp.with_blend(BlendMode::Src);
+                leaf.fill_rounded_rect(top_left, src_opaque.clone());
+                leaf.fill_rounded_rect(bottom_right, src_opaque);
+            });
+        },
+    )?;
+    assert!(matches!(src_start, Some(PassStart::Clear(_))));
+    assert_eq!(src_runs.len(), 1);
+    assert!(matches!(
+        draw_run(&src_runs[0]),
+        Some(run)
+            if run.route == BlendRoute::Overwrite
+                && run.reads.is_none()
+                && run.scissor == extent.pixel_range()
     ));
     Ok(())
 }

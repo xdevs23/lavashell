@@ -42,6 +42,7 @@ fn brushed_piece(
     let [left, top, right, bottom] = [left, top, right, bottom].map(f64::from);
     Ok(RunPiece {
         coverage: Coverage::Shared,
+        blend: PieceBlend::Batch,
         source: PieceSource::Brushed { mask, image },
         drawn: DrawnQuads::One(PixelRect::from_edges(left, top, right, bottom)?),
         range: RangeId::Frame,
@@ -268,6 +269,7 @@ fn uploaded_images_external_images_and_programs_never_coalesce_with_solid_shapes
         batch,
         RunPiece {
             coverage: Coverage::Shared,
+            blend: PieceBlend::Batch,
             source: PieceSource::Program(ProgramId::of::<CoalesceProgram>()),
             drawn: DrawnQuads::One(PixelRect::from_edges(90.0, 0.0, 110.0, 20.0)?),
             range: RangeId::Frame,

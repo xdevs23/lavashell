@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod clearance;
+
 use super::geometry::AxisRrectGeometry;
 use super::split::{fragment_quad_count, trim_outside};
 use crate::WorkingSpace;
+use clearance::{CutEdges, shape_disk_clearance};
 use lavashell_draw::{
     BlendMode, Brush, DrawError, GradientExtend, GradientKind, GradientSpec, GradientStop, Paint,
     PixelRect, PrimitiveOp, PrimitivePaint, RAMP_SAMPLES, UnitInterval, WorkingColor,
 };
-use lavashell_draw_shaders::records::Words;
-use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
 const SRGB_LINEAR_SLOPE: f64 = 12.92;
@@ -21,7 +22,7 @@ const MIN_RELATIVE_QUAD_SAVING: f64 = 1.0 / 256.0;
 #[derive(Clone, Copy)]
 struct StraightClip {
     bounds: [f64; 4],
-    partial_edge: bool,
+    cut_edges: CutEdges,
 }
 
 #[derive(Clone, Copy)]
@@ -50,93 +51,12 @@ impl LocalRadialDisk {
         }
     }
 
-    pub(super) fn rect_shape_words(self, packed_at: u32) -> Words {
-        let full_pixel = !self.straight_clip.is_some_and(|clip| clip.partial_edge);
-        [ShapeKind::Rect.code(), packed_at, u32::from(full_pixel), 0]
-    }
-}
-
-fn corner_spandrel_distance(
-    [rx, ry]: [f64; 2],
-    [cx, cy]: [f64; 2],
-    low_x: bool,
-    low_y: bool,
-    gx: f64,
-    gy: f64,
-) -> f64 {
-    let ug = if low_x { cx - gx } else { gx - cx };
-    let vg = if low_y { cy - gy } else { gy - cy };
-    if (rx - ry).abs() <= SIMILARITY_TOLERANCE * rx.max(ry) {
-        let r = rx.min(ry);
-        match (ug >= 0.0, vg >= 0.0) {
-            (true, true) => (r - ug.hypot(vg)).max(0.0),
-            (false, true) => ug.hypot(r - vg),
-            (true, false) => (r - ug).hypot(vg),
-            (false, false) => (r - ug).hypot(vg).min(ug.hypot(r - vg)),
-        }
-    } else if ug >= 0.0 && vg >= 0.0 {
-        (rx.min(ry) * (1.0 - (ug / rx).hypot(vg / ry))).max(0.0)
-    } else {
-        (-ug).max(0.0).hypot((-vg).max(0.0))
-    }
-}
-
-fn shape_disk_clearance(
-    shape: &AxisRrectGeometry,
-    gx: f64,
-    gy: f64,
-    r_grad: f64,
-    tol: f64,
-) -> Option<(f64, [bool; 4])> {
-    let [bx0, by0, bx1, by1] = shape.bounds;
-    let corners = [
-        (
-            shape.corners[0],
-            [bx0 + shape.corners[0][0], by0 + shape.corners[0][1]],
-            true,
-            true,
-        ),
-        (
-            shape.corners[1],
-            [bx1 - shape.corners[1][0], by0 + shape.corners[1][1]],
-            false,
-            true,
-        ),
-        (
-            shape.corners[2],
-            [bx1 - shape.corners[2][0], by1 - shape.corners[2][1]],
-            false,
-            false,
-        ),
-        (
-            shape.corners[3],
-            [bx0 + shape.corners[3][0], by1 - shape.corners[3][1]],
-            true,
-            false,
-        ),
-    ];
-    let min_allowed = r_grad - tol;
-    let mut clearance = f64::INFINITY;
-    for (radii, center, low_x, low_y) in corners {
-        if radii[0] <= 0.0 || radii[1] <= 0.0 {
-            continue;
-        }
-        let distance = corner_spandrel_distance(radii, center, low_x, low_y, gx, gy);
-        if distance < min_allowed {
-            return None;
-        }
-        clearance = clearance.min(distance);
-    }
-    let edge_distances = [gx - bx0, gy - by0, bx1 - gx, by1 - gy];
-    let mut edge_cuts = [false; 4];
-    for (index, distance) in edge_distances.into_iter().enumerate() {
-        if distance < min_allowed {
-            edge_cuts[index] = true;
-        } else {
-            clearance = clearance.min(distance);
+    pub(super) fn effective_bounds(self, record_bounds: [f32; 4]) -> [f32; 4] {
+        match self.straight_clip {
+            Some(clip) => clip.cut_edges.effective_bounds(record_bounds),
+            None => [f32::MIN, f32::MIN, f32::MAX, f32::MAX],
         }
     }
-    (clearance.is_finite() && clearance > 0.0).then_some((clearance, edge_cuts))
 }
 
 fn alpha_at(stops: &[GradientStop], t: f64) -> f64 {
@@ -180,6 +100,7 @@ fn boundary_error_invisible(
     group_opacity: f64,
     r_grad: f64,
     r_inscribed: f64,
+    f32_margin: f64,
     working_space: WorkingSpace,
 ) -> bool {
     let stops: Vec<GradientStop> = spec.stops().iter().collect();
@@ -189,7 +110,6 @@ fn boundary_error_invisible(
     if spec.extend() == GradientExtend::Clamp && last.color().alpha() != UnitInterval::ZERO {
         return false;
     }
-    let f32_margin = 8.0 * f64::from(f32::EPSILON) * r_grad;
     if r_inscribed - FRAC_1_SQRT_2 > r_grad + f32_margin {
         return true;
     }
@@ -294,33 +214,34 @@ pub(super) fn zero_edge_radial_disk(
     let max_coord = narrowed
         .bounds
         .iter()
-        .map(|edge| edge.abs())
+        .copied()
+        .chain([gx, gy])
+        .map(f64::abs)
         .fold(r_grad, f64::max);
-    let tol_f32 = 8.0 * f64::from(f32::EPSILON) * max_coord;
-    let (geo_clearance, geo_cuts) = shape_disk_clearance(geometry, gx, gy, r_grad, tol_f64)?;
-    let (narrowed_clearance, narrowed_cuts) =
-        shape_disk_clearance(narrowed, gx, gy, r_grad, tol_f32)?;
-    let edge_cuts = [
-        geo_cuts[0] || narrowed_cuts[0],
-        geo_cuts[1] || narrowed_cuts[1],
-        geo_cuts[2] || narrowed_cuts[2],
-        geo_cuts[3] || narrowed_cuts[3],
-    ];
-    let straight_clip = edge_cuts.iter().any(|&cuts| cuts).then(|| {
-        let partial_edge = edge_cuts
-            .iter()
-            .zip(narrowed.bounds)
-            .any(|(&cuts, edge)| cuts && edge.fract() != 0.0);
-        StraightClip {
-            bounds: narrowed.bounds,
-            partial_edge,
-        }
+    let f32_margin = 8.0 * f64::from(f32::EPSILON) * max_coord;
+    let geometry_clearance = shape_disk_clearance(geometry, gx, gy, r_grad, tol_f64)?;
+    let narrowed_clearance = shape_disk_clearance(narrowed, gx, gy, r_grad, f32_margin)?;
+    let cut_edges = geometry_clearance
+        .cut_edges
+        .union(narrowed_clearance.cut_edges);
+    let straight_clip = cut_edges.any().then_some(StraightClip {
+        bounds: narrowed.bounds,
+        cut_edges,
     });
-    let r_inscribed = geo_clearance.min(narrowed_clearance);
+    let r_inscribed = geometry_clearance
+        .inscribed_radius
+        .min(narrowed_clearance.inscribed_radius);
     let disk = LocalRadialDisk::from_center_radius(gx, gy, r_grad, straight_clip);
     let group_opacity = op.group_opacity().map_or(1.0, UnitInterval::get);
-    boundary_error_invisible(spec, group_opacity, r_grad, r_inscribed, working_space)
-        .then_some(disk)
+    boundary_error_invisible(
+        spec,
+        group_opacity,
+        r_grad,
+        r_inscribed,
+        f32_margin,
+        working_space,
+    )
+    .then_some(disk)
 }
 
 fn push_merged_band(bands: &mut Vec<PixelRect>, tight: PixelRect) {

@@ -14,6 +14,29 @@ pub(super) enum ClearReach {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ClearState {
+    Required,
+    ReplacedByFirstDraw,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ClearPlan {
+    clear: PassClear,
+    reach: ClearReach,
+    state: ClearState,
+}
+
+impl ClearPlan {
+    pub(super) const fn new(clear: PassClear, target: usize, state: ClearState) -> Self {
+        Self {
+            clear,
+            reach: ClearReach::of(target),
+            state,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CopyOutside {
     Keep,
     Discard,
@@ -122,12 +145,12 @@ impl ClearReach {
 }
 
 impl PassLoad {
-    pub(super) fn of(clear: Option<(PassClear, ClearReach)>, whole: &PixelRange) -> Self {
+    pub(super) fn of(clear: Option<ClearPlan>, whole: &PixelRange) -> Self {
         match clear {
-            Some((clear, reach)) if reach == ClearReach::RenderArea || clear.range == *whole => {
-                Self::ClearRenderArea(clear)
+            Some(plan) if plan.reach == ClearReach::RenderArea || plan.clear.range == *whole => {
+                Self::ClearRenderArea(plan.clear)
             }
-            Some((clear, _)) if !covers_no_pixels(&clear.range) => Self::ClearRange(clear),
+            Some(plan) if !covers_no_pixels(&plan.clear.range) => Self::ClearRange(plan.clear),
             Some(_) | None => Self::Keep,
         }
     }
@@ -165,14 +188,19 @@ impl<Draw> Pending<Draw> {
 
     pub(super) fn into_pass(
         self,
-        clear: Option<(PassClear, ClearReach)>,
+        clear: Option<ClearPlan>,
         whole: &PixelRange,
     ) -> Option<RenderedPass<Draw>> {
+        let replaced = clear
+            .as_ref()
+            .is_some_and(|plan| plan.state == ClearState::ReplacedByFirstDraw);
         let load = PassLoad::of(clear, whole);
         let written = covering(load.cleared().into_iter().chain(&self.scissors))?;
         let load = match (&load, &self.first_overwrite) {
             (PassLoad::ClearRenderArea(cleared), Some(overwritten))
-                if covers(overwritten, &cleared.range) && covers(overwritten, &written) =>
+                if replaced
+                    && covers(overwritten, &cleared.range)
+                    && covers(overwritten, &written) =>
             {
                 PassLoad::Discard
             }

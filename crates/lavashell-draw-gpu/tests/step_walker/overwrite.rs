@@ -10,6 +10,18 @@ fn overwrite(scissor: PixelRange) -> TestRun {
     }
 }
 
+fn clear_replaced_geometry<const N: usize>(
+    target: usize,
+    clear: PassClear,
+    runs: [TestRun; N],
+) -> TestStep {
+    Step::Geometry {
+        target,
+        start: Some(PassStart::ClearReplaced(clear)),
+        runs: runs.into_iter().map(GeometryRun::Draw).collect(),
+    }
+}
+
 #[test]
 fn full_cover_overwrite_upgrades_root_clear_render_area_to_discard() -> Result<(), GpuDrawError> {
     let runs = [
@@ -18,7 +30,7 @@ fn full_cover_overwrite_upgrades_root_clear_render_area_to_discard() -> Result<(
     ];
     let events = walk(
         working_images(1, 0),
-        &[cleared_geometry(0, cleared(RED, whole()), runs)],
+        &[clear_replaced_geometry(0, cleared(RED, whole()), runs)],
     )?;
     assert_eq!(
         events,
@@ -49,7 +61,11 @@ fn full_cover_overwrite_upgrades_offscreen_clear_render_area_to_discard() -> Res
     ];
     let events = walk(
         working_images(2, 0),
-        &[cleared_geometry(1, cleared(RED, region.clone()), runs)],
+        &[clear_replaced_geometry(
+            1,
+            cleared(RED, region.clone()),
+            runs,
+        )],
     )?;
     assert_eq!(
         events,
@@ -79,7 +95,11 @@ fn later_draw_extending_past_clear_range_keeps_clear_render_area() -> Result<(),
     ];
     let events = walk(
         working_images(2, 0),
-        &[cleared_geometry(1, cleared(RED, region.clone()), runs)],
+        &[clear_replaced_geometry(
+            1,
+            cleared(RED, region.clone()),
+            runs,
+        )],
     )?;
     assert_eq!(
         events,
@@ -98,7 +118,7 @@ fn partial_root_clear_non_first_overwrite_and_partial_overwrite_do_not_discard()
 -> Result<(), GpuDrawError> {
     let partial_root = walk(
         working_images(1, 0),
-        &[cleared_geometry(
+        &[clear_replaced_geometry(
             0,
             cleared(RED, left_half()),
             [numbered(0..1, overwrite(left_half()))],
@@ -116,7 +136,7 @@ fn partial_root_clear_non_first_overwrite_and_partial_overwrite_do_not_discard()
 
     let second_overwrite = walk(
         working_images(1, 0),
-        &[cleared_geometry(
+        &[clear_replaced_geometry(
             0,
             cleared(RED, whole()),
             [
@@ -137,7 +157,7 @@ fn partial_root_clear_non_first_overwrite_and_partial_overwrite_do_not_discard()
 
     let partial_overwrite = walk(
         working_images(1, 0),
-        &[cleared_geometry(
+        &[clear_replaced_geometry(
             0,
             cleared(RED, whole()),
             [numbered(0..1, overwrite(left_half()))],
@@ -145,6 +165,24 @@ fn partial_root_clear_non_first_overwrite_and_partial_overwrite_do_not_discard()
     )?;
     assert_eq!(
         partial_overwrite,
+        [Event::Rendered {
+            image: Image::Target(0),
+            load: PassLoad::ClearRenderArea(cleared(RED, whole())),
+            draws: vec![drawn(0..1)],
+            written: whole(),
+        }]
+    );
+
+    let unreplaced_clear = walk(
+        working_images(1, 0),
+        &[cleared_geometry(
+            0,
+            cleared(RED, whole()),
+            [numbered(0..1, overwrite(whole()))],
+        )],
+    )?;
+    assert_eq!(
+        unreplaced_clear,
         [Event::Rendered {
             image: Image::Target(0),
             load: PassLoad::ClearRenderArea(cleared(RED, whole())),

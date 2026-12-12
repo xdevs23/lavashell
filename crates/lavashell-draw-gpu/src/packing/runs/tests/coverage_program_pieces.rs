@@ -17,6 +17,7 @@ fn sheen(
     let [left, top, right, bottom] = [left, top, right, bottom].map(f64::from);
     Ok(RunPiece {
         coverage: Coverage::Shared,
+        blend: PieceBlend::Batch,
         source: PieceSource::Program(ProgramId::of::<Sheen>()),
         drawn: DrawnQuads::One(PixelRect::from_edges(left, top, right, bottom)?),
         range: RangeId::Frame,

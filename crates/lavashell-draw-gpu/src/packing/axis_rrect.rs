@@ -235,7 +235,11 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             Some(bounds) => clip.without_redundant_box_clip(bounds),
             None => clip,
         };
-        let shape_words = disk.rect_shape_words(shape.packed.at);
+        let shape_words = rect_shape_words_for(
+            shape.packed.at,
+            disk.effective_bounds(shape.record.bounds),
+            &cover,
+        )?;
         let pieces = self.pack_axis_quads(
             op,
             shape_words,

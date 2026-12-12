@@ -63,8 +63,8 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let needs = self.with_clip_lists(clip, |lists| lists.needs_within(target))??;
         let box_needs =
             match box_clip_coverage(Some(clip), [0, 0], &[region.quad.covered_pixels()])? {
-                BoxClipCoverage::Cuts => PieceNeeds::partial_coverage(),
-                BoxClipCoverage::Uncut => PieceNeeds::default(),
+                BoxClipCoverage::Partial => PieceNeeds::partial_coverage(),
+                BoxClipCoverage::Full => PieceNeeds::default(),
             };
         Ok(needs.and(box_needs))
     }
@@ -362,8 +362,8 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::packing) enum BoxClipCoverage {
-    Uncut,
-    Cuts,
+    Full,
+    Partial,
 }
 
 pub(in crate::packing) fn box_clip_coverage(
@@ -372,14 +372,14 @@ pub(in crate::packing) fn box_clip_coverage(
     quads: &[PixelRect],
 ) -> Result<BoxClipCoverage, DrawError> {
     let Some(bounds) = clip.and_then(|stack| stack.bounds()) else {
-        return Ok(BoxClipCoverage::Uncut);
+        return Ok(BoxClipCoverage::Full);
     };
     let clip_bounds = narrow_to_f32(rect_edges(bounds))?;
     if clip_bounds[0] < clip_bounds[2]
         && clip_bounds[1] < clip_bounds[3]
         && clip_bounds.iter().all(|edge| edge.fract() == 0.0)
     {
-        return Ok(BoxClipCoverage::Uncut);
+        return Ok(BoxClipCoverage::Full);
     }
     let [dx, dy] = offset.map(f64::from);
     let cuts = quads.iter().any(|&quad| {
@@ -390,8 +390,8 @@ pub(in crate::packing) fn box_clip_coverage(
             || f64::from(clip_bounds[3]) < max_y + dy
     });
     Ok(if cuts {
-        BoxClipCoverage::Cuts
+        BoxClipCoverage::Partial
     } else {
-        BoxClipCoverage::Uncut
+        BoxClipCoverage::Full
     })
 }

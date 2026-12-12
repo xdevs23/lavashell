@@ -93,6 +93,7 @@ pub enum GeometryRun<Sampling> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PassStart {
     Clear(PassClear),
+    ClearReplaced(PassClear),
     CopyOf { source: usize, range: PixelRange },
     OverHostPixels(PassClear),
 }
@@ -276,7 +277,7 @@ impl PassStart {
     const fn copies(&self) -> usize {
         match self {
             Self::CopyOf { .. } => 1,
-            Self::Clear(_) | Self::OverHostPixels(_) => 0,
+            Self::Clear(_) | Self::ClearReplaced(_) | Self::OverHostPixels(_) => 0,
         }
     }
 }

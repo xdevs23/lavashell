@@ -140,11 +140,13 @@ fn vulkan_offscreen_clipped_radial_orbs_use_full_cover_rects_and_match_reference
         });
     });
     let clipped_routes = built_routes_in(clipped_scene, WorkingSpace::LinearSrgb)?;
-    assert!(
-        clipped_routes
-            .iter()
-            .any(|&(_brushing, group, _route)| group != MenuGroup::Rects.group()),
-        "expected rounded placement clip crossing orb to keep curved clip, got {clipped_routes:?}"
+    assert_eq!(
+        clipped_routes,
+        [(
+            Brushing::Ramp,
+            MenuGroup::Clipped.group(),
+            BlendRoute::SingleSource(BlendMode::SrcOver),
+        )]
     );
     let clipped_plan = FramePlanner::default().plan(clipped_scene)?;
     let clipped_srgb = draw_on_sampled_target(DIRECT_SRGB_OUTPUT, &clipped_plan)?.1;

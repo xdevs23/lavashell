@@ -40,6 +40,7 @@ fn glyph(
     let [left, top, right, bottom] = [left, top, right, bottom].map(f64::from);
     Ok(RunPiece {
         coverage: Coverage::Shared,
+        blend: PieceBlend::Batch,
         source: PieceSource::Brushed {
             mask: Some(AtlasPage {
                 format: AtlasFormat::R8,
@@ -57,6 +58,7 @@ fn glyph(
 fn glyph_drawing_no_pixel(id: u32, page: usize) -> RunPiece<StandInSampling> {
     RunPiece {
         coverage: Coverage::Shared,
+        blend: PieceBlend::Batch,
         source: PieceSource::Brushed {
             mask: Some(AtlasPage {
                 format: AtlasFormat::R8,
@@ -79,6 +81,7 @@ fn shape(
     let [left, top, right, bottom] = [left, top, right, bottom].map(f64::from);
     Ok(RunPiece {
         coverage: Coverage::Shared,
+        blend: PieceBlend::Batch,
         source: PieceSource::Brushed {
             mask: None,
             image: None,

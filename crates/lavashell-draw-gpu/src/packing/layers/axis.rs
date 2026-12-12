@@ -53,7 +53,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                     backdrop.placement().clip(),
                     backdrop.placement().offset(),
                     &interior,
-                )? == BoxClipCoverage::Uncut;
+                )? == BoxClipCoverage::Full;
             let route = if overwrite {
                 BlendRoute::Overwrite
             } else {

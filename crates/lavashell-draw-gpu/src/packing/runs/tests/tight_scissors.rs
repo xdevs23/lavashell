@@ -38,6 +38,7 @@ fn fractional_bounds_expand_to_covered_pixels_and_disjoint_or_undrawn_runs_are_s
         batch,
         RunPiece {
             coverage: Coverage::Shared,
+            blend: PieceBlend::Batch,
             source: PieceSource::Brushed {
                 mask: None,
                 image: None,

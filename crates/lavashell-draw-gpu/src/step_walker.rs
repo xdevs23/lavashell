@@ -18,7 +18,7 @@ pub use recorder::{
     BlurDraw, CopyOutside, DrawInputs, PassLoad, RenderedPass, SampledLayer, ScratchSlot,
     StepRecorder, WorkingImages,
 };
-use recorder::{ClearReach, Pending};
+use recorder::{ClearPlan, ClearState, Pending};
 
 const VIEWS_THAT_ALTERNATE: usize = 2;
 
@@ -217,14 +217,26 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
         runs: &[GeometryRun<Recorder::Sampling>],
     ) -> Result<(), Recorder::Error> {
         let image = self.images.targets[target];
-        let mut clear = None;
-        match start {
+        let clear = match start {
             Some(PassStart::Clear(cleared)) => {
                 self.valid.start(target, &cleared.range);
-                clear = Some((cleared.clone(), ClearReach::of(target)));
+                Some(ClearPlan::new(
+                    cleared.clone(),
+                    target,
+                    ClearState::Required,
+                ))
+            }
+            Some(PassStart::ClearReplaced(cleared)) => {
+                self.valid.start(target, &cleared.range);
+                Some(ClearPlan::new(
+                    cleared.clone(),
+                    target,
+                    ClearState::ReplacedByFirstDraw,
+                ))
             }
             Some(PassStart::OverHostPixels(cleared)) => {
                 self.valid.start(target, &cleared.range);
+                None
             }
             Some(PassStart::CopyOf { source, range }) => {
                 let copied_start = self.valid.start_from_copy(*source, target, range);
@@ -241,16 +253,17 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
                     self.render(
                         image,
                         Pending::new(),
-                        Some((transparent, ClearReach::of(target))),
+                        Some(ClearPlan::new(transparent, target, ClearState::Required)),
                     )?;
                 }
                 if let Some(copied) = &copied_start.copied {
                     let source = self.images.targets[*source];
                     self.recorder.copy_range(source, image, copied, outside)?;
                 }
+                None
             }
-            None => {}
-        }
+            None => None,
+        };
         self.record_geometry_runs(target, image, Pending::new(), clear, runs)
     }
 
@@ -259,7 +272,7 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
         target: usize,
         image: Recorder::Image,
         mut pending: Pending<Recorder::Draw>,
-        mut clear: Option<(PassClear, ClearReach)>,
+        mut clear: Option<ClearPlan>,
         runs: &[GeometryRun<Recorder::Sampling>],
     ) -> Result<(), Recorder::Error> {
         for run in runs {
@@ -327,7 +340,7 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
         &mut self,
         image: Recorder::Image,
         pending: &mut Pending<Recorder::Draw>,
-        clear: &mut Option<(PassClear, ClearReach)>,
+        clear: &mut Option<ClearPlan>,
     ) -> Result<(), Recorder::Error> {
         let taken = std::mem::replace(pending, Pending::new());
         self.render(image, taken, clear.take())
@@ -487,7 +500,7 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
         &mut self,
         image: Recorder::Image,
         pending: Pending<Recorder::Draw>,
-        clear: Option<(PassClear, ClearReach)>,
+        clear: Option<ClearPlan>,
     ) -> Result<(), Recorder::Error> {
         let Some(pass) = pending.into_pass(clear, &self.whole) else {
             return Ok(());

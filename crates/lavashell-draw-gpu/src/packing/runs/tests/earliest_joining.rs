@@ -14,6 +14,7 @@ fn ring_shape(
         .collect::<Result<Vec<_>, DrawError>>()?;
     Ok(RunPiece {
         coverage: Coverage::Shared,
+        blend: PieceBlend::Batch,
         source: PieceSource::Brushed {
             mask: None,
             image: None,

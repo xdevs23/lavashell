@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod clustered;
+mod fallback;
 mod overwrite;
 mod paint;
 mod quads;
@@ -27,7 +28,7 @@ use lavashell_draw::{
 use lavashell_draw_shaders::records::{InstanceRecord, Words};
 use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
 use lavashell_draw_shaders::{Coverage, ShaderFeature};
-use overwrite::{piece_source_for, preserve_unreplaced_clear};
+use overwrite::ramp_piece_blend;
 pub(super) use paint::{InstanceTemplate, PackedPaint};
 pub(super) use quads::{
     INSET_OF_THE_ARC_MIDPOINT_PER_RADIUS, covered_hole, edge_quads, instance_quads, quads_bounds,
@@ -101,7 +102,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let Some(written) = scissor.pixel_range(self.extent) else {
             return Ok(());
         };
-        let start = self.geometry_pass_start(geometry.start(), &written)?;
+        let mut start = self.geometry_pass_start(geometry.start(), &written)?;
         let target = geometry.target().slot();
         let backdrop_regions = start
             .is_none()
@@ -111,7 +112,6 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             Some(PassStart::Clear(clear)) => Some(clear.range.clone()),
             _ => None,
         };
-        let mut clear_replaced = false;
         let mut collector = PassPieceCollector::for_pass(self, backdrop_regions);
         let mut current_leaf: Option<LeafPiecesCursor<Sampling>> = None;
         for batch in plan.batches_of(geometry) {
@@ -155,7 +155,9 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                         )
                     })?
                 {
-                    clear_replaced = true;
+                    if let Some(PassStart::Clear(clear)) = start {
+                        start = Some(PassStart::ClearReplaced(clear));
+                    }
                     sink.add_closed(self, &written, run)?;
                     continue;
                 }
@@ -168,7 +170,8 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                     sink.add_piece(
                         RunPiece {
                             coverage: piece.coverage,
-                            source: piece_source_for(op, batch.blend(), piece, needs),
+                            blend: ramp_piece_blend(op, batch.blend(), piece, needs),
+                            source: piece_source(op.paint(), piece.mask, piece.image.clone()),
                             drawn,
                             range,
                             instances: piece.instances.clone(),
@@ -180,8 +183,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 }
             }
         }
-        let mut runs = collector.finish(self, &written)?;
-        preserve_unreplaced_clear(start.as_ref(), clear_replaced, self.dual_source, &mut runs);
+        let runs = collector.finish(self, &written)?;
         let runs = if start.is_none() {
             match self.try_fold_into_backdrop(target, timed, runs) {
                 BackdropFold::Folded => return Ok(()),
@@ -358,74 +360,6 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             .map(|piece| piece.with_axis_placement(fallback_dependence))
             .into_iter()
             .collect())
-    }
-
-    fn rounded_rect_pieces(
-        &mut self,
-        op: &PrimitiveOp,
-        shape: ShapeId,
-        quad: PixelRect,
-        clip: PackedClip,
-        drawn_shape: Option<AxisRrectGeometry>,
-    ) -> Result<Vec<OpPiece<Sampling>>, GpuDrawError> {
-        let outline = self.outline(shape)?;
-        let interior = (outline.is_rounded())
-            .then(|| outline.interior_pixels(quad))
-            .transpose()?
-            .flatten();
-        let interior_clip = interior
-            .map(|rect| self.clip_if_edge_free(op.clip(), rect))
-            .transpose()?
-            .flatten();
-        let (Some(interior), Some(interior_clip)) = (interior, interior_clip) else {
-            let template = self.instance_template(op, clip)?;
-            let needs = template.needs.and(outline.fill_needs());
-            return Ok(self
-                .shape_piece(
-                    outline.filled_within(&[quad])?,
-                    template.record,
-                    None,
-                    template.image,
-                    &[quad],
-                    needs,
-                )?
-                .into_iter()
-                .collect());
-        };
-        let template = self.instance_template(op, clip)?;
-        let paint = template.paint_needs;
-        let mut pieces = Vec::with_capacity(2);
-        let interior_record = record_with_clip(template.record, interior_clip);
-        if let Some(piece) = self.shape_piece(
-            outline.rect_shape_words_within(&[interior])?,
-            interior_record,
-            None,
-            template.image.clone(),
-            &[interior],
-            paint,
-        )? {
-            pieces.push(piece);
-        }
-        let rim_quads = edge_quads(quad, interior);
-        if let Some(rim_bounds) = rim_quads.iter().copied().reduce(PixelRect::union) {
-            let rim_clip = self.clip_within(
-                op.clip(),
-                ClipRegion::with_axis_shape(rim_bounds, drawn_shape),
-            )?;
-            let rim_record = record_with_clip(template.record, rim_clip);
-            let rim_needs = rim_clip.needs.and(paint).and(outline.fill_needs());
-            if let Some(piece) = self.shape_piece(
-                outline.filled_within(&rim_quads)?,
-                rim_record,
-                None,
-                template.image,
-                &rim_quads,
-                rim_needs,
-            )? {
-                pieces.push(piece);
-            }
-        }
-        Ok(pieces)
     }
 
     pub(super) fn records_piece(
