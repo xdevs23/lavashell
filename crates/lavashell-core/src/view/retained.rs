@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod key;
 mod placement;
+#[cfg(test)]
+mod tests;
 
 use super::collected::Collected;
 use super::crossing::Crossed;
@@ -16,7 +19,7 @@ use crate::scene::Transform;
 use crate::style::ContentColors;
 use crate::ui::{NodeId, Part};
 use crate::units::Dp;
-use crate::view::component::{collect_descendants, collect_descendants_vec, index_of};
+use crate::view::component::{collect_descendants, index_of};
 use crate::view::focus::{FocusSource, FocusedNode};
 use crate::view::layout::{Layout, Measuring, ShownBounds, Visibility};
 use lavashell_enum_values::FlagSet;
@@ -55,6 +58,7 @@ struct RetainedGeometry {
 
 struct Painting {
     tree_revision: Option<NonZeroU64>,
+    composition_revision: u64,
     layout_revision: u64,
     descendant_ids: Vec<NodeId>,
     component_descendants: Vec<usize>,
@@ -99,18 +103,43 @@ struct PointerKey {
 }
 
 #[derive(PartialEq)]
-struct PaintKey {
-    look: Option<PresentedLook>,
+struct SubtreeLayoutKey {
     sizes: Vec<(NodeId, Size)>,
     hidden: Vec<NodeId>,
     selectable: Vec<NodeId>,
-    interaction: InteractionKey,
     starts: Vec<(NodeId, Point)>,
+}
+
+#[derive(PartialEq)]
+struct DynamicPaintKey {
+    look: Option<PresentedLook>,
+    interaction: InteractionKey,
     leaving: Vec<NodeId>,
     crossed: Vec<(NodeId, Crossed)>,
     content_colors: ContentColors,
     source: paint::Source,
     shown_grafts: Vec<(NodeId, bool)>,
+}
+
+#[derive(PartialEq)]
+struct PaintKey {
+    layout: SubtreeLayoutKey,
+    dynamic: DynamicPaintKey,
+}
+
+struct SubtreeCacheData {
+    indices: Vec<usize>,
+    descendant_ids: Vec<NodeId>,
+    component_descendants: Vec<usize>,
+    layout: SubtreeLayoutKey,
+}
+
+enum SubtreePaintPlan {
+    Reuse(Reprojected),
+    Repaint {
+        subtree: SubtreeCacheData,
+        dynamic: Box<DynamicPaintKey>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -282,6 +311,10 @@ impl View {
         }
     }
 
+    pub(super) fn composition_revision(&self) -> u64 {
+        self.stats.root_compositions + self.stats.component_compositions
+    }
+
     pub(super) fn paint(
         &mut self,
         index: usize,
@@ -308,34 +341,18 @@ impl View {
             laid_out,
             viewport: self.viewport_origin,
         };
-        let fast_matches = self.can_reuse_painting_fast(id, &presented, &inherited, culling);
-        if fast_matches && let Some(reprojected) = self.reproject_painting(id, &place) {
-            self.reuse_painting(id, position, inherited.clips, reprojected, outer);
-            return;
-        }
-        let mut indices = Vec::new();
-        collect_descendants_vec(&self.nodes, index, &mut indices);
-        indices.sort_unstable();
-        let mut descendant_ids: Vec<NodeId> = indices.iter().map(|&i| self.nodes[i].id).collect();
-        descendant_ids.sort_unstable();
-        let key = self.paint_key(index, &indices, &descendant_ids, &presented, &inherited);
-        if !fast_matches {
-            let editing = (key.interaction.focused)
-                .is_some_and(|focused| self.editing.edits.contains_key(&focused.node));
-            let subtree_dirty = indices.iter().any(|i| self.nodes[*i].component_is_dirty());
-            let current = (self.retained.paintings.get(&id)).is_some_and(|painting| {
-                painting.key == key
-                    && (painting.culled_outside).is_none_or(|painted| painted.covers(culling))
-            });
-            if !editing
-                && !subtree_dirty
-                && current
-                && let Some(reprojected) = self.reproject_painting(id, &place)
-            {
-                self.reuse_painting(id, position, inherited.clips, reprojected, outer);
-                return;
-            }
-        }
+        let (subtree, dynamic) =
+            match self.plan_component_paint(index, id, &presented, &inherited, culling, &place) {
+                SubtreePaintPlan::Reuse(reprojected) => {
+                    self.reuse_painting(id, position, inherited.clips, reprojected, outer);
+                    return;
+                }
+                SubtreePaintPlan::Repaint { subtree, dynamic } => (subtree, *dynamic),
+            };
+        let key = PaintKey {
+            layout: subtree.layout,
+            dynamic,
+        };
         let canvas = self.painting.open_items();
         let isolated = self.isolate();
         let culled_around = std::mem::take(&mut self.painting.culled);
@@ -352,8 +369,9 @@ impl View {
         let items = self.painting.close_items(canvas).into();
         let painting = self.build_painting(PaintedSubtree {
             id,
-            indices: &indices,
-            descendant_ids,
+            indices: &subtree.indices,
+            descendant_ids: subtree.descendant_ids,
+            component_descendants: subtree.component_descendants,
             key,
             items,
             place,
@@ -362,7 +380,7 @@ impl View {
         });
         let around_moving = self.routing.moving.current;
         let around_follower = self.routing.moving.current_follower;
-        for &i in &indices {
+        for &i in &subtree.indices {
             self.layout[i].painted_group = self.layout[i].painted_group.or(around_follower);
             if let Some(shown) = &mut self.layout[i].shown_bounds {
                 shown.group = shown.group.or(around_moving);
@@ -396,6 +414,7 @@ impl View {
             id,
             indices,
             descendant_ids,
+            component_descendants,
             key,
             items,
             place,
@@ -427,13 +446,10 @@ impl View {
         }));
         Painting {
             tree_revision: self.tree_index.revision(),
+            composition_revision: self.composition_revision(),
             layout_revision: self.stats.layouts,
             descendant_ids,
-            component_descendants: indices
-                .iter()
-                .copied()
-                .filter(|&i| self.nodes[i].component.is_some())
-                .collect(),
+            component_descendants,
             key,
             items,
             place,
@@ -460,6 +476,7 @@ struct PaintedSubtree<'a> {
     id: NodeId,
     indices: &'a [usize],
     descendant_ids: Vec<NodeId>,
+    component_descendants: Vec<usize>,
     key: PaintKey,
     items: Arc<[Painted]>,
     place: PaintingPlace,
