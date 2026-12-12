@@ -4,7 +4,7 @@ use crate::frame_inputs::ExternalSamplingKey;
 use crate::glyph_pages::AtlasPage;
 use crate::steps::{ImageTexture, Shading};
 use lavashell_draw_shaders::{
-    BlendRoute, Brushing, MenuGroup, Partition, ShaderFeature, ShaderFeatures, ShaderGroup,
+    BlendRoute, Brushing, Partition, ShaderFeature, ShaderFeatures, ShaderGroup,
 };
 use lavashell_enum_values::FlagSet;
 use std::collections::HashMap;
@@ -13,19 +13,18 @@ use std::collections::HashMap;
 pub(super) struct AxisShapeRunState {
     group: ShaderGroup,
     needs: ShaderFeatures,
+    promoted_to_axis: bool,
 }
 
 #[derive(Debug, Default)]
-pub(super) struct CoalescibleRuns {
+pub(super) struct AxisShapeRuns {
     by_route: HashMap<BlendRoute, Vec<usize>>,
 }
 
-pub(super) fn is_axis_coalescible_needs(needs: ShaderFeatures) -> bool {
-    needs.is_subset_of(ShaderFeatures::new([ShaderFeature::AxisRounded]))
-}
-
-fn is_axis_coalescible(group: ShaderGroup) -> bool {
-    is_axis_coalescible_needs(group.features())
+pub(super) fn is_axis_coalescible(group: ShaderGroup) -> bool {
+    group
+        .features()
+        .is_subset_of(ShaderFeatures::new([ShaderFeature::AxisRounded]))
 }
 
 pub(super) const fn is_solid_shape<Sampling>(source: &PieceSource<Sampling>) -> bool {
@@ -44,24 +43,28 @@ impl AxisShapeRunState {
         group: ShaderGroup,
         needs: ShaderFeatures,
     ) -> Option<Self> {
-        (is_solid_shape(source) && is_axis_coalescible(group) && is_axis_coalescible_needs(needs))
-            .then_some(Self { group, needs })
+        (is_solid_shape(source) && is_axis_coalescible(group)).then_some(Self {
+            group,
+            needs,
+            promoted_to_axis: false,
+        })
     }
 
     pub(super) fn merge(self, incoming: Self, partition: &Partition) -> Option<Self> {
         let combined_needs = self.needs.union(incoming.needs);
-        let group = if self.group == incoming.group {
-            self.group
+        let (group, promoted_here) = if self.group == incoming.group {
+            (self.group, false)
         } else {
             let promoted = partition.group_of(combined_needs);
             if !is_axis_coalescible(promoted) {
                 return None;
             }
-            promoted
+            (promoted, true)
         };
         Some(Self {
             group,
             needs: combined_needs,
+            promoted_to_axis: self.promoted_to_axis || incoming.promoted_to_axis || promoted_here,
         })
     }
 
@@ -69,13 +72,12 @@ impl AxisShapeRunState {
         Shading::Built(Brushing::Shape, self.group)
     }
 
-    pub(super) fn promoted_to_axis(self) -> bool {
-        self.group == MenuGroup::AxisRounded.group()
-            && self.needs.contains(ShaderFeature::AxisRounded)
+    pub(super) const fn promoted_to_axis(self) -> bool {
+        self.promoted_to_axis
     }
 }
 
-impl CoalescibleRuns {
+impl AxisShapeRuns {
     pub(super) fn candidates(&self, route: BlendRoute) -> Option<&[usize]> {
         self.by_route.get(&route).map(Vec::as_slice)
     }

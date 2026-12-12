@@ -343,7 +343,7 @@ fn partition_without_axis_rounded_refuses_to_promote_rects_into_full() -> Result
     let axis = ShaderFeatures::new([ShaderFeature::AxisRounded]);
     let partition = Partition::of(
         MenuGroups::new([MenuGroup::Rects, MenuGroup::Full]),
-        |_menu, _needs| Some(0),
+        |_, _| Some(0),
     );
     assert_eq!(partition.group_of(plain), MenuGroup::Rects.group());
     assert_eq!(partition.group_of(axis), MenuGroup::Full.group());
@@ -352,13 +352,18 @@ fn partition_without_axis_rounded_refuses_to_promote_rects_into_full() -> Result
     let batch = pass.start_batch(BlendMode::SrcOver, None);
     pass.add(batch, brushed_piece(0, None, None, plain, [0, 0, 40, 40])?);
     pass.add(batch, brushed_piece(1, None, None, axis, [50, 0, 90, 40])?);
+    pass.add(
+        batch,
+        brushed_piece(2, None, None, plain, [100, 0, 120, 40])?,
+    );
 
+    let mut workload = WorkloadTracker::default();
     let mut routing = PieceRouting {
         partition: &partition,
-        workload: None,
+        workload: Some(&mut workload),
     };
     let planned = planned_by(&mut pass, pass_extent()?, &mut routing)?;
-    assert_eq!(planned.drawn()?, pieces(&[&[0], &[1]]));
+    assert_eq!(planned.drawn()?, pieces(&[&[0, 2], &[1]]));
     let shadings: Vec<_> = planned.draw_runs().map(|run| run.shading).collect();
     assert_eq!(
         shadings,
@@ -366,6 +371,14 @@ fn partition_without_axis_rounded_refuses_to_promote_rects_into_full() -> Result
             Shading::Built(Brushing::Shape, MenuGroup::Rects.group()),
             Shading::Built(Brushing::Shape, MenuGroup::Full.group()),
         ]
+    );
+    assert_eq!(
+        workload.adjacent().collect::<Vec<_>>(),
+        [(plain, axis, 1), (axis, plain, 1)]
+    );
+    assert_eq!(
+        workload.pixels().collect::<Vec<_>>(),
+        [(plain, 2400), (axis, 1600)]
     );
     Ok(())
 }
@@ -436,6 +449,38 @@ fn workload_records_finalized_coalesced_shape_and_omits_only_eliminated_shape_ax
     assert_eq!(
         workload.adjacent().collect::<Vec<_>>(),
         [(plain, axis, 2), (axis, edges, 1)]
+    );
+    Ok(())
+}
+
+#[test]
+fn partition_without_rects_coalesces_axis_shapes_without_promoting_plain_workload_needs()
+-> Result<(), RunTestFailure> {
+    let plain = ShaderFeatures::default();
+    let axis = ShaderFeatures::new([ShaderFeature::AxisRounded]);
+    let partition = Partition::of(
+        MenuGroups::new([MenuGroup::AxisRounded, MenuGroup::Full]),
+        |_, _| Some(0),
+    );
+    assert_eq!(partition.group_of(plain), MenuGroup::AxisRounded.group());
+    assert_eq!(partition.group_of(axis), MenuGroup::AxisRounded.group());
+
+    let mut pass = PassPieces::default();
+    let batch = pass.start_batch(BlendMode::SrcOver, None);
+    pass.add(batch, brushed_piece(0, None, None, plain, [0, 0, 20, 10])?);
+    pass.add(batch, brushed_piece(1, None, None, axis, [20, 0, 30, 10])?);
+
+    let mut workload = WorkloadTracker::default();
+    let mut routing = PieceRouting {
+        partition: &partition,
+        workload: Some(&mut workload),
+    };
+    let planned = planned_by(&mut pass, pass_extent()?, &mut routing)?;
+    assert_eq!(planned.drawn()?, pieces(&[&[0, 1]]));
+    assert_eq!(workload.adjacent().collect::<Vec<_>>(), []);
+    assert_eq!(
+        workload.pixels().collect::<Vec<_>>(),
+        [(plain, 200), (axis, 100)]
     );
     Ok(())
 }

@@ -5,7 +5,7 @@ mod axis_band_split;
 mod axis_rrect;
 mod blur_pyramid;
 mod clipped_program_edges;
-mod coalesced_brushing;
+mod coalesced_shapes;
 mod color_glyphs;
 mod copied_regions;
 mod coverage_edge_cases;
