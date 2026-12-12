@@ -97,10 +97,10 @@ fn dirty_paint_child_reuses_ancestor_subtree_metadata_and_clean_sibling() -> Tes
 fn retained_hits_preserve_identity_placement_and_refresh_after_composition_change() -> TestResult {
     let generation = State::new(0_u32);
     let read_generation = generation.clone();
-    let first_clicks = Rc::new(Cell::new(0_u32));
-    let second_clicks = Rc::new(Cell::new(0_u32));
-    let count_first = Rc::clone(&first_clicks);
-    let count_second = Rc::clone(&second_clicks);
+    let first_activations = Rc::new(Cell::new(0_u32));
+    let second_activations = Rc::new(Cell::new(0_u32));
+    let count_first = Rc::clone(&first_activations);
+    let count_second = Rc::clone(&second_activations);
     let mut scene = Scene::default();
     let mut view = View::new(crate::platform::fixture::facts(), move |ui: &mut Ui| {
         let current = read_generation.get();
@@ -130,20 +130,20 @@ fn retained_hits_preserve_identity_placement_and_refresh_after_composition_chang
     advance_with(&mut scene, &mut view, WINDOW, &mut Measure)?;
     assert_eq!(view.stats().reused_components, reused_before + 1);
 
-    let click_at = Point::new(20.dp(), 20.dp());
-    view.input(InputEvent::Move(click_at));
-    view.input(InputEvent::Press(click_at));
-    view.input(InputEvent::Release(click_at));
+    let activate_at = Point::new(20.dp(), 20.dp());
+    view.input(InputEvent::Move(activate_at));
+    view.input(InputEvent::Press(activate_at));
+    view.input(InputEvent::Release(activate_at));
     advance_with(&mut scene, &mut view, WINDOW, &mut Measure)?;
-    assert_eq!(first_clicks.get(), 1);
-    assert_eq!(second_clicks.get(), 0);
+    assert_eq!(first_activations.get(), 1);
+    assert_eq!(second_activations.get(), 0);
 
     generation.set(1);
     advance_with(&mut scene, &mut view, WINDOW, &mut Measure)?;
-    view.input(InputEvent::Press(click_at));
-    view.input(InputEvent::Release(click_at));
+    view.input(InputEvent::Press(activate_at));
+    view.input(InputEvent::Release(activate_at));
     advance_with(&mut scene, &mut view, WINDOW, &mut Measure)?;
-    assert_eq!(first_clicks.get(), 1);
-    assert_eq!(second_clicks.get(), 1);
+    assert_eq!(first_activations.get(), 1);
+    assert_eq!(second_activations.get(), 1);
     Ok(())
 }
