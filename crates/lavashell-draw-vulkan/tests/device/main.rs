@@ -28,6 +28,7 @@ mod output_encode;
 mod pack_support;
 mod parity;
 mod partial_damage_over_backdrops;
+mod placement_clip_and_glyphs;
 mod programs;
 mod projection_effects;
 mod ramp_and_sampler;

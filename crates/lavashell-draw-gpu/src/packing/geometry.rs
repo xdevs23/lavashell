@@ -54,10 +54,11 @@ impl<Sampling> OpPiece<Sampling> {
         self
     }
 
-    const fn axis_shape(&self) -> Option<AxisRrectGeometry> {
+    pub(super) const fn axis_shape(&self) -> Option<AxisRrectGeometry> {
         match self.axis_placement {
             AxisPlacementDependence::RequiresBoxPlacementClip(region)
-            | AxisPlacementDependence::BlockedByCurvedPlacementClip(region) => region.axis_shape,
+            | AxisPlacementDependence::BlockedByCurvedPlacementClip(region)
+            | AxisPlacementDependence::PromotedPlacementClip(region) => region.axis_shape,
             AxisPlacementDependence::None => None,
         }
     }
@@ -146,18 +147,8 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 let local_shape = self.op_axis_shape(op);
                 for piece in op_pieces {
                     let drawn = piece.drawn.placed_by(op.placement());
-                    let placement_needs = match drawn.bounds() {
-                        Some(quad) => {
-                            let axis_shape = piece.axis_shape().or(local_shape).and_then(|shape| {
-                                shape.translated(op.placement().offset().map(f64::from))
-                            });
-                            self.clip_needs_within(
-                                op.placement().clip(),
-                                ClipRegion::with_axis_shape(quad, axis_shape),
-                            )?
-                        }
-                        None => PieceNeeds::default(),
-                    };
+                    let placement_needs =
+                        self.piece_placement_needs(op, &piece, &drawn, local_shape)?;
                     sink.add_piece(
                         RunPiece {
                             coverage: piece.coverage,
@@ -188,6 +179,35 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             runs,
         });
         Ok(())
+    }
+
+    fn piece_placement_needs(
+        &mut self,
+        op: &PrimitiveOp,
+        piece: &OpPiece<Sampling>,
+        drawn: &DrawnQuads,
+        local_shape: Option<AxisRrectGeometry>,
+    ) -> Result<PieceNeeds, GpuDrawError> {
+        let (Some(quad), Some(placement_clip)) = (drawn.bounds(), op.placement().clip()) else {
+            return Ok(PieceNeeds::default());
+        };
+        let axis_shape = piece
+            .axis_shape()
+            .or(local_shape)
+            .and_then(|shape| shape.translated(op.placement().offset().map(f64::from)));
+        let coarse = self.clip_needs_within(
+            Some(placement_clip),
+            ClipRegion::with_axis_shape(quad, axis_shape),
+        )?;
+        if coarse == PieceNeeds::default() || axis_shape.is_some() || drawn.as_slice().len() <= 1 {
+            return Ok(coarse);
+        }
+        let mut refined = PieceNeeds::default();
+        for &rect in drawn.as_slice() {
+            refined =
+                refined.and(self.clip_needs_within(Some(placement_clip), ClipRegion::rect(rect))?);
+        }
+        Ok(refined)
     }
 
     fn op_axis_shape(&mut self, op: &PrimitiveOp) -> Option<AxisRrectGeometry> {
@@ -272,7 +292,10 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         };
         let template = self.instance_template(op, clip)?;
         let (shape, shape_needs) = match op.shape() {
-            PrimitiveShape::Glyphs(glyphs) => return self.glyphs(glyphs, template, drawn),
+            PrimitiveShape::Glyphs(glyphs) => {
+                let clip_with_needs = op.clip().filter(|_| clip.needs != PieceNeeds::default());
+                return self.glyphs(clip_with_needs, glyphs, template, drawn);
+            }
             PrimitiveShape::RoundedRect(shape) => {
                 let outline = self.outline(*shape)?;
                 (outline.filled_within(&quads)?, outline.fill_needs())

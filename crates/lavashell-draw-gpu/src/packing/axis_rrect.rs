@@ -9,13 +9,15 @@ pub(in crate::packing) use geometry::Containment;
 
 use super::Packing;
 use super::drawn_quads::DrawnQuads;
-use super::geometry::{OpPiece, covered_hole, instance_quads};
+use super::geometry::{OpPiece, covered_hole, instance_quads, quads_bounds_f32};
 use super::needs::PieceNeeds;
 use super::outlines::{ClipRegion, PackedClip, PlacementClipShape, rect_shape_words_for};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::word_space::{narrow_to_f32, rect_edges};
-use lavashell_draw::{DrawError, PixelRect, PrimitiveOp, PrimitivePaint, PrimitiveShape, ShapeId};
+use lavashell_draw::{
+    DrawError, PixelRect, Placement, PrimitiveOp, PrimitivePaint, PrimitiveShape, ShapeId,
+};
 use lavashell_draw_shaders::records::{AxisRrectRecord, InstanceRecord, Words};
 use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
 use lavashell_draw_shaders::{Coverage, ShaderFeature};
@@ -26,6 +28,14 @@ pub(super) enum AxisPlacementDependence {
     None,
     RequiresBoxPlacementClip(ClipRegion),
     BlockedByCurvedPlacementClip(ClipRegion),
+    PromotedPlacementClip(ClipRegion),
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PromotedAxisShape {
+    pub(super) packed: PackedAxisRrect,
+    pub(super) geometry: AxisRrectGeometry,
+    pub(super) record: AxisRrectRecord,
 }
 
 pub(super) enum AxisPackOutcome<Sampling> {
@@ -66,6 +76,21 @@ pub(super) fn split_axis_quads_for(
 }
 
 impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
+    pub(super) fn placement_local_axis_clips(
+        &self,
+        placement: Placement,
+    ) -> Option<impl Iterator<Item = (ShapeId, AxisRrectGeometry)> + '_> {
+        let clip = placement.clip()?;
+        if !self.shapes.outline_clips(clip).is_empty() {
+            return None;
+        }
+        let neg_offset = placement.offset().map(|coord| -f64::from(coord));
+        Some(clip.shape_ids().filter_map(move |id| {
+            let local = AxisRrectGeometry::of(self.shapes.shape(id))?.translated(neg_offset)?;
+            Some((id, local))
+        }))
+    }
+
     pub(super) fn store_axis_rrect(
         &mut self,
         id: ShapeId,
@@ -79,6 +104,21 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let packed = PackedAxisRrect { at, is_sharp };
         self.range().axis_rrect_at.extend([(id, packed)]);
         Ok(packed)
+    }
+
+    pub(super) fn store_axis_rrect_for(
+        &mut self,
+        id: Option<ShapeId>,
+        record: AxisRrectRecord,
+        is_sharp: bool,
+    ) -> Result<PackedAxisRrect, GpuDrawError> {
+        match id {
+            Some(id) => self.store_axis_rrect(id, record, is_sharp),
+            None => Ok(PackedAxisRrect {
+                at: self.range().words.push(&record)?,
+                is_sharp,
+            }),
+        }
     }
 
     pub(super) fn try_axis_shape_pieces(
@@ -115,6 +155,23 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         };
         let region = ClipRegion::axis_rrect(domain.quad, geometry);
         if is_sharp {
+            let dependence = if domain.clip_holes.is_empty() {
+                match self.placement_clip_shape_within(op.placement(), region)? {
+                    PlacementClipShape::BoxOnly => {
+                        AxisPlacementDependence::RequiresBoxPlacementClip(region)
+                    }
+                    PlacementClipShape::Curved => {
+                        if let AxisPackOutcome::Packed(pieces) =
+                            self.try_promoted_sharp_rect(op, shape_id, None, domain)?
+                        {
+                            return Ok(AxisPackOutcome::Packed(pieces));
+                        }
+                        AxisPlacementDependence::BlockedByCurvedPlacementClip(region)
+                    }
+                }
+            } else {
+                AxisPlacementDependence::None
+            };
             let packed = self.store_axis_rrect(shape_id, record, true)?;
             let quads = instance_quads(domain.quad, None, domain.clip_holes);
             if quads.is_empty() {
@@ -127,7 +184,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 &quads,
                 domain.clip,
                 PieceNeeds::default(),
-                AxisPlacementDependence::None,
+                dependence,
             )?;
             return Ok(AxisPackOutcome::Packed(pieces));
         }
@@ -159,6 +216,32 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 .dual_source
                 .route(op.blend(), Coverage::Shared)
                 .reads_destination()
+    }
+
+    pub(super) fn pack_promoted_axis_rrect(
+        &mut self,
+        op: &PrimitiveOp,
+        promoted: PromotedAxisShape,
+        clip: PackedClip,
+        quad: PixelRect,
+        dependence: AxisPlacementDependence,
+    ) -> Result<Vec<OpPiece<Sampling>>, GpuDrawError> {
+        let split = split_axis_quads_for(&promoted.geometry, promoted.record, &[quad])?;
+        if split.interior.is_empty() && split.rim.is_empty() {
+            return Ok(Vec::new());
+        }
+        let clip = match quads_bounds_f32(split.interior.iter().chain(&split.rim).copied())? {
+            Some(bounds) => clip.without_redundant_box_clip(bounds),
+            None => clip,
+        };
+        self.pack_split_axis_pieces(
+            op,
+            promoted.packed,
+            promoted.record,
+            &split,
+            clip,
+            dependence,
+        )
     }
 
     fn pack_split_axis_pieces(

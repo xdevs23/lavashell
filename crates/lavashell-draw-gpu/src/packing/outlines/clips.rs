@@ -113,6 +113,22 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         )
     }
 
+    pub(in crate::packing) fn box_clip_with_bounds(
+        &mut self,
+        clip: PackedClip,
+        bounds: [f32; 4],
+    ) -> Result<PackedClip, GpuDrawError> {
+        if clip.has_box_clip() {
+            Ok(clip.intersect_box_bounds(bounds)?)
+        } else {
+            Ok(PackedClip {
+                words: [0, 0, 1, self.empty_outline_clips()?],
+                bounds,
+                needs: clip.needs,
+            })
+        }
+    }
+
     pub(in crate::packing) fn placement_clip_shape_within(
         &self,
         placement: Placement,

@@ -3,7 +3,7 @@ use super::{gradient, solid};
 use crate::error::GpuDrawError;
 use crate::packing::test_support::pack_specialized;
 use lavashell_draw::{
-    Clip, ClipShape, ClipSide, CornerRadii, PixelRect, RetainedLeaf, RoundedRect,
+    AffineTransform, Clip, ClipShape, ClipSide, CornerRadii, PixelRect, RetainedLeaf, RoundedRect,
 };
 use lavashell_draw_shaders::MenuGroup;
 use lavashell_draw_shaders::shader_codes::{BrushKind, ShaderCode, ShapeKind};
@@ -364,5 +364,99 @@ fn clipped_destination_reading_rounded_rect_falls_back_without_splitting_into_cl
         Ok(())
     })?;
     assert_eq!(packed.groups(), [MenuGroup::Clipped.group()]);
+    Ok(())
+}
+
+#[test]
+fn sharp_rects_in_retained_leaves_under_rounded_placement_clips_promote_to_axis_rounded()
+-> Result<(), GpuDrawError> {
+    let tile_rect = PixelRect::from_edges(0.0, 0.0, 224.0, 224.0)?;
+    let sharp_tile = RoundedRect::sharp(tile_rect);
+    let gradient_paint = gradient()?;
+    let ramp_leaf = RetainedLeaf::record(|leaf| {
+        leaf.fill_rounded_rect(sharp_tile, gradient_paint.clone());
+    })?;
+    let top_half = RoundedRect::sharp(PixelRect::from_edges(0.0, 0.0, 120.0, 56.0)?);
+    let bottom_half = RoundedRect::sharp(PixelRect::from_edges(0.0, 64.0, 120.0, 120.0)?);
+    let solid_pair_leaf = RetainedLeaf::record(|leaf| {
+        leaf.fill_rounded_rect(top_half, solid());
+        leaf.fill_rounded_rect(bottom_half, solid());
+    })?;
+    let exact_clip = RoundedRect::new(
+        PixelRect::from_edges(20.0, 20.0, 244.0, 244.0)?,
+        CornerRadii::uniform(28.0)?,
+    );
+    let pair_clip = RoundedRect::new(
+        PixelRect::from_edges(280.0, 20.0, 400.0, 140.0)?,
+        CornerRadii::uniform(20.0)?,
+    );
+    let partial_clip = RoundedRect::new(
+        PixelRect::from_edges(280.0, 180.0, 385.0, 285.0)?,
+        CornerRadii::uniform(18.0)?,
+    );
+    let shift_exact = AffineTransform::translation(20.0, 20.0)?;
+    let shift_pair = AffineTransform::translation(280.0, 20.0)?;
+    let shift_partial = AffineTransform::translation(270.5, 170.5)?;
+    let packed = pack_specialized(512, |draft| {
+        draft.clipped(exact_clip, |clipped| {
+            clipped.transformed(shift_exact, |moved| moved.place_retained(&ramp_leaf));
+        });
+        draft.clipped(pair_clip, |clipped| {
+            clipped.transformed(shift_pair, |moved| moved.place_retained(&solid_pair_leaf));
+        });
+        draft.clipped(partial_clip, |clipped| {
+            clipped.transformed(shift_partial, |moved| moved.place_retained(&ramp_leaf));
+        });
+        Ok(())
+    })?;
+    assert!(
+        packed
+            .groups()
+            .iter()
+            .all(|&group| group == MenuGroup::Rects.group()
+                || group == MenuGroup::AxisRounded.group()),
+        "unexpected groups: {:?}",
+        packed.groups()
+    );
+    let has_axis_rim = packed.runs.iter().any(|(_, instances)| {
+        instances
+            .iter()
+            .any(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
+    });
+    assert!(has_axis_rim);
+    Ok(())
+}
+
+#[test]
+fn partial_local_rounded_clip_promotes_sharp_rect_and_intersects_existing_box_clip()
+-> Result<(), GpuDrawError> {
+    use lavashell_draw::BlendMode;
+
+    let rounded_clip = RoundedRect::new(
+        PixelRect::from_edges(20.0, 20.0, 220.0, 180.0)?,
+        CornerRadii::uniform(24.0)?,
+    );
+    let box_clip = RoundedRect::sharp(PixelRect::from_edges(20.5, 20.5, 200.5, 170.5)?);
+    let partial_sharp = RoundedRect::sharp(PixelRect::from_edges(30.5, 20.0, 220.0, 90.5)?);
+
+    let packed = pack_specialized(256, |leaf| {
+        leaf.clipped(box_clip, |boxed| {
+            boxed.clipped(rounded_clip, |rounded| {
+                rounded.fill_rounded_rect(partial_sharp, solid().with_blend(BlendMode::Multiply));
+            });
+        });
+        Ok(())
+    })?;
+    assert_eq!(packed.groups(), [MenuGroup::AxisRounded.group()]);
+    assert!(
+        packed.runs[0]
+            .1
+            .iter()
+            .any(|instance| instance.shape[0] == ShapeKind::AxisRoundedRect.code())
+    );
+    let expected_bounds = [30.5_f32, 20.5, 200.5, 90.5].map(f32::to_bits);
+    assert!(packed.runs[0].1.iter().any(|instance| {
+        instance.clips[2] == 1 && instance.clip_bounds.map(f32::to_bits) == expected_bounds
+    }));
     Ok(())
 }

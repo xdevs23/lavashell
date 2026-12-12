@@ -5,9 +5,9 @@ use crate::instance_space::LeafKey;
 use crate::packing::leaves::PackedLeaf;
 use crate::packing::test_support::{NoExternalImages, SurfacePacker};
 use lavashell_draw::{
-    AffineTransform, CornerRadii, FramePlanner, FrameSession, OutputHeadroom, PixelExtent,
-    PixelRect, PositiveScalar, RetainedLeaf, RoundedRect, RoundedShadow, ShadowInterior,
-    WorkingColor,
+    AffineTransform, Clip, ClipShape, ClipSide, CornerRadii, FramePlanner, FrameSession,
+    OutputHeadroom, PixelExtent, PixelRect, PositiveScalar, RetainedLeaf, RoundedRect,
+    RoundedShadow, ShadowInterior, WorkingColor,
 };
 use lavashell_test_draw_gpu::StandInSampling;
 use std::sync::Arc;
@@ -260,6 +260,96 @@ fn retained_leaf_with_matching_rounded_placement_clip_reuses_exact_match_and_rep
             .as_ref()
             .zip(reused_aligned.as_ref())
             .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+    );
+    Ok(())
+}
+
+#[test]
+fn retained_leaf_promoted_from_placement_clip_reuses_on_rigid_shift_and_repacks_when_clip_changes()
+-> Result<(), GpuDrawError> {
+    let sharp = RoundedRect::sharp(PixelRect::from_origin_size(0.0, 0.0, 100.0, 100.0)?);
+    let leaf = RetainedLeaf::record(|recorded| {
+        recorded.fill_rounded_rect(sharp, solid());
+    })?;
+    let clip_a = RoundedRect::new(
+        PixelRect::from_edges(20.0, 20.0, 120.0, 120.0)?,
+        CornerRadii::uniform(20.0)?,
+    );
+    let clip_a_shifted = RoundedRect::new(
+        PixelRect::from_edges(60.0, 40.0, 160.0, 140.0)?,
+        CornerRadii::uniform(20.0)?,
+    );
+    let clip_b = RoundedRect::new(
+        PixelRect::from_edges(60.0, 40.0, 160.0, 140.0)?,
+        CornerRadii::uniform(10.0)?,
+    );
+    let mut packer = SurfacePacker::new(256)?;
+
+    let first = pack_retained_leaf(&mut packer, &leaf, [20.0, 20.0], Some(clip_a))?;
+    let rigid_shifted = pack_retained_leaf(&mut packer, &leaf, [60.0, 40.0], Some(clip_a_shifted))?;
+    assert!(
+        first
+            .as_ref()
+            .zip(rigid_shifted.as_ref())
+            .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+    );
+
+    let unclipped = pack_retained_leaf(&mut packer, &leaf, [60.0, 40.0], None)?;
+    assert!(
+        rigid_shifted
+            .as_ref()
+            .zip(unclipped.as_ref())
+            .is_some_and(|(a, b)| !Arc::ptr_eq(a, b))
+    );
+
+    let different_radius = pack_retained_leaf(&mut packer, &leaf, [60.0, 40.0], Some(clip_b))?;
+    assert!(
+        unclipped
+            .as_ref()
+            .zip(different_radius.as_ref())
+            .is_some_and(|(a, b)| !Arc::ptr_eq(a, b))
+    );
+
+    let relative_shift = pack_retained_leaf(&mut packer, &leaf, [70.0, 40.0], Some(clip_b))?;
+    assert!(
+        different_radius
+            .as_ref()
+            .zip(relative_shift.as_ref())
+            .is_some_and(|(a, b)| !Arc::ptr_eq(a, b))
+    );
+
+    let cutout = Clip {
+        shape: ClipShape::RoundedRect(RoundedRect::new(
+            PixelRect::from_edges(90.0, 60.0, 120.0, 90.0)?,
+            CornerRadii::uniform(6.0)?,
+        )),
+        side: ClipSide::Outside,
+    };
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(PixelExtent::new(256, 256)?);
+    let shift = AffineTransform::translation(60.0, 40.0)?;
+    draft.draw(|frame| {
+        frame.clipped(clip_b, |inside| {
+            inside.clipped(cutout, |around| {
+                around.transformed(shift, |moved| moved.place_retained(&leaf));
+            });
+        });
+    });
+    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+    packer.pack_plan(&plan, &NoExternalImages, OutputHeadroom::Unbounded, true)?;
+    let key = LeafKey {
+        id: leaf.id().clone(),
+        occurrence: 0,
+    };
+    let with_outline_clip = packer
+        .space
+        .leaf(&key)
+        .map(|resident| Arc::clone(&resident.packed));
+    assert!(
+        different_radius
+            .as_ref()
+            .zip(with_outline_clip.as_ref())
+            .is_some_and(|(a, b)| !Arc::ptr_eq(a, b))
     );
     Ok(())
 }

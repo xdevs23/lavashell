@@ -2,16 +2,17 @@
 use super::Packing;
 use super::axis_rrect::AxisPlacementDependence;
 use super::drawn_quads::DrawnQuads;
-use super::geometry::{InstanceTemplate, OpPiece};
+use super::geometry::{InstanceTemplate, OpPiece, record_with_clip};
 use super::needs::PieceNeeds;
+use super::outlines::ClipRegion;
 use crate::error::{CountedValue, GpuDrawError};
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::glyph_pages::AtlasPage;
 use crate::steps::ImageTexture;
 use crate::word_space::{narrow_to_f32, rect_edges};
 use lavashell_draw::{
-    AffineTransform, AtlasFormat, AtlasMaskKey, AtlasPlacement, AtlasSlot, DrawError, FillRule,
-    GlyphDrawing, GlyphMask, GlyphMaskKey, GlyphMasks, GlyphsShape, PathShape, PixelRect,
+    AffineTransform, AtlasFormat, AtlasMaskKey, AtlasPlacement, AtlasSlot, ClipStack, DrawError,
+    FillRule, GlyphDrawing, GlyphMask, GlyphMaskKey, GlyphMasks, GlyphsShape, PathShape, PixelRect,
 };
 use lavashell_draw_shaders::records::InstanceRecord;
 use lavashell_draw_shaders::shader_codes::{MaskSampling, ShaderCode, ShapeKind};
@@ -20,15 +21,19 @@ use lavashell_draw_shaders::{Coverage, ShaderFeature};
 struct PendingMaskBatch {
     page: AtlasPage,
     bounds: PixelRect,
+    quads: Vec<PixelRect>,
     first_instance: u32,
+    needs: PieceNeeds,
 }
 
 struct GlyphDraw<'draw, Sampling> {
     masks: &'draw dyn GlyphMasks,
+    clip_with_needs: Option<ClipStack>,
     template: InstanceRecord,
     area: PixelRect,
     image: Option<ImageTexture<Sampling>>,
-    needs: PieceNeeds,
+    paint_needs: PieceNeeds,
+    op_needs: PieceNeeds,
     pending: Option<PendingMaskBatch>,
     pieces: Vec<OpPiece<Sampling>>,
 }
@@ -62,16 +67,19 @@ pub(super) fn texel_offset(slot_edge: u32, placed_edge: i32) -> Result<u32, GpuD
 impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
     pub(super) fn glyphs(
         &mut self,
+        clip_with_needs: Option<ClipStack>,
         glyphs: &GlyphsShape,
         template: InstanceTemplate<Sampling>,
         area: PixelRect,
     ) -> Result<Vec<OpPiece<Sampling>>, GpuDrawError> {
         let mut draw = GlyphDraw {
             masks: glyphs.run().masks(),
+            clip_with_needs,
             template: template.record,
             area,
             image: template.image,
-            needs: template.needs,
+            paint_needs: template.paint_needs,
+            op_needs: template.needs,
             pending: None,
             pieces: Vec::new(),
         };
@@ -131,6 +139,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let Some(quad) = placed.intersect(draw.area).map(PixelRect::covered_pixels) else {
             return Ok(());
         };
+        let (record_template, glyph_needs) = self.glyph_quad_clip(draw, quad)?;
         let record = InstanceRecord {
             quad: narrow_to_f32(rect_edges(quad))?,
             shape: [
@@ -139,9 +148,26 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 texel_offset(slot.top, top)?,
                 mask_sampling_of(slot.format).code(),
             ],
-            ..draw.template
+            ..record_template
         };
-        self.push_mask(draw, AtlasPage::of(&slot), quad, record)
+        self.push_mask(draw, AtlasPage::of(&slot), quad, record, glyph_needs)
+    }
+
+    fn glyph_quad_clip(
+        &mut self,
+        draw: &GlyphDraw<'_, Sampling>,
+        quad: PixelRect,
+    ) -> Result<(InstanceRecord, PieceNeeds), GpuDrawError> {
+        match draw.clip_with_needs {
+            Some(clip_stack) => {
+                let glyph_clip = self.clip_within(Some(clip_stack), ClipRegion::rect(quad))?;
+                Ok((
+                    record_with_clip(draw.template, glyph_clip),
+                    draw.paint_needs.and(glyph_clip.needs),
+                ))
+            }
+            None => Ok((draw.template, draw.op_needs)),
+        }
     }
 
     fn push_mask(
@@ -150,22 +176,26 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         page: AtlasPage,
         quad: PixelRect,
         record: InstanceRecord,
+        needs: PieceNeeds,
     ) -> Result<(), GpuDrawError> {
         if let Some(pending) = &draw.pending
-            && (pending.page != page || quad.overlaps(pending.bounds))
+            && (pending.page != page || pending.needs != needs || quad.overlaps(pending.bounds))
         {
             self.flush_masks(draw)?;
         }
         let instances = &mut self.range().instances;
         if let Some(pending) = &mut draw.pending {
             pending.bounds = pending.bounds.union(quad);
+            pending.quads.push(quad);
         } else {
             let first_instance = u32::try_from(instances.len())
                 .map_err(GpuDrawError::range(CountedValue::InstanceCount))?;
             draw.pending = Some(PendingMaskBatch {
                 page,
                 bounds: quad,
+                quads: vec![quad],
                 first_instance,
+                needs,
             });
         }
         instances.push(record);
@@ -180,12 +210,12 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             .map_err(GpuDrawError::range(CountedValue::InstanceCount))?;
         draw.pieces.push(OpPiece {
             range: self.target,
-            drawn: DrawnQuads::One(pending.bounds),
+            drawn: DrawnQuads::from_slice(&pending.quads),
             coverage: coverage_of(pending.page.format),
             mask: Some(pending.page),
             image: draw.image.clone(),
             instances: pending.first_instance..end_instance,
-            needs: draw.needs,
+            needs: pending.needs,
             axis_placement: AxisPlacementDependence::None,
         });
         Ok(())
@@ -210,6 +240,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             return Ok(());
         };
         self.flush_masks(draw)?;
+        let (record_template, glyph_needs) = self.glyph_quad_clip(draw, quad)?;
         let record = InstanceRecord {
             quad: narrow_to_f32(rect_edges(quad))?,
             shape: [
@@ -218,7 +249,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 FillRule::NonZero.code(),
                 0,
             ],
-            ..draw.template
+            ..record_template
         };
         let instances = self.pack_instances([record])?;
         draw.pieces.push(OpPiece {
@@ -228,7 +259,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             mask: None,
             image: draw.image.clone(),
             instances,
-            needs: draw.needs.and(PieceNeeds::regions(ShaderFeature::Paths, 1)),
+            needs: glyph_needs.and(PieceNeeds::regions(ShaderFeature::Paths, 1)),
             axis_placement: AxisPlacementDependence::None,
         });
         Ok(())

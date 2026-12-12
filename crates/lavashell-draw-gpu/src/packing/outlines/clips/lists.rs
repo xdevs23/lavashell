@@ -107,6 +107,32 @@ impl PackedClip {
         self.words[2] != 0
     }
 
+    pub(in crate::packing) fn intersect_box_bounds(
+        self,
+        bounds: [f32; 4],
+    ) -> Result<Self, DrawError> {
+        let existing = PixelRect::from_edges(
+            f64::from(self.bounds[0]),
+            f64::from(self.bounds[1]),
+            f64::from(self.bounds[2]),
+            f64::from(self.bounds[3]),
+        )?;
+        let added = PixelRect::from_edges(
+            f64::from(bounds[0]),
+            f64::from(bounds[1]),
+            f64::from(bounds[2]),
+            f64::from(bounds[3]),
+        )?;
+        let intersected = match existing.intersect(added) {
+            Some(rect) => narrow_to_f32(rect_edges(rect))?,
+            None => [0.0; 4],
+        };
+        Ok(Self {
+            bounds: intersected,
+            ..self
+        })
+    }
+
     pub(in crate::packing) fn without_redundant_box_clip(self, bounds: [f32; 4]) -> Self {
         let is_box_only = self.needs == PieceNeeds::default()
             && self.words[0] == 0

@@ -2,16 +2,17 @@
 use crate::error::GpuDrawError;
 use crate::frame_inputs::RootInputs;
 use crate::packing::geometry::OpPiece;
-use crate::packing::test_support::{NoExternalImages, NoPrograms, SurfacePacker};
+use crate::packing::test_support::{NoExternalImages, NoPrograms, SurfacePacker, pack_specialized};
 use crate::packing::{Packing, PieceRouting, RangeId};
 use crate::steps::RootStart;
 use lavashell_draw::{
-    AffineTransform, DrawError, FramePlanner, FrameSession, GlyphFaceId, GlyphMask, GlyphMaskKey,
-    GlyphMaskKind, GlyphMaskPixels, GlyphMasks, GlyphPositioning, GlyphRun, OutputHeadroom, Paint,
-    PathCommand, PathContour, PathData, PixelExtent, PixelRect, PositionedGlyph, PositiveScalar,
-    RetainedLeaf, RunGlyph, VectorPoint, WorkingColor,
+    AffineTransform, CornerRadii, DrawError, FramePlanner, FrameSession, GlyphFaceId, GlyphMask,
+    GlyphMaskKey, GlyphMaskKind, GlyphMaskPixels, GlyphMasks, GlyphPositioning, GlyphRun,
+    OutputHeadroom, Paint, PathCommand, PathContour, PathData, PixelExtent, PixelRect,
+    PositionedGlyph, PositiveScalar, RetainedLeaf, RoundedRect, RunGlyph, VectorPoint,
+    WorkingColor,
 };
-use lavashell_draw_shaders::{DualSource, Partition};
+use lavashell_draw_shaders::{DualSource, MenuGroup, Partition};
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_test_draw_gpu::StandInSampling;
 use std::sync::Arc;
@@ -250,5 +251,129 @@ fn a_retained_glyph_leaf_keeps_its_batched_piece_across_frames() -> Result<(), G
     assert_eq!(first[0].instances, second[0].instances);
     assert_eq!(second[0].instances.len(), 4);
     assert_eq!(packer.frame.space_writes.len(), 1);
+    Ok(())
+}
+
+struct PaddedInkMasks {
+    side: u32,
+}
+
+impl GlyphMasks for PaddedInkMasks {
+    fn outline(&self, _key: &GlyphMaskKey) -> Result<Option<PathData>, ErasedFailure> {
+        Ok(None)
+    }
+
+    fn rasterize(&self, _key: &GlyphMaskKey) -> Result<Option<GlyphMask>, ErasedFailure> {
+        let extent = PixelExtent::new(self.side, self.side).map_err(ErasedFailure::of)?;
+        let levels = vec![255; extent.pixel_count()];
+        GlyphMask::new(0, 0, extent, GlyphMaskPixels::R8(levels))
+            .map(Some)
+            .map_err(ErasedFailure::of)
+    }
+}
+
+fn padded_glyph_run(
+    specs: &[(u32, f64, f64, [f64; 4])],
+    side: u32,
+) -> Result<Arc<GlyphRun>, GlyphBatchTestFailure> {
+    let face = GlyphFaceId::next().ok_or(GlyphBatchTestFailure::FaceIdsUsedUp)?;
+    let glyph_size = PositiveScalar::new(f64::from(side))?;
+    let glyphs = (specs.iter())
+        .map(|&(glyph, x, y, [ix0, iy0, ix1, iy1])| {
+            Ok(PositionedGlyph {
+                glyph: RunGlyph {
+                    face,
+                    glyph,
+                    size: glyph_size,
+                },
+                origin: VectorPoint::new(x, y)?,
+                ink: PixelRect::from_edges(ix0, iy0, ix1, iy1)?,
+            })
+        })
+        .collect::<Result<Vec<_>, DrawError>>()?;
+    let run = GlyphRun::new(
+        glyphs,
+        GlyphPositioning::QuarterPixel,
+        GlyphMaskKind::Grayscale,
+        Arc::new(PaddedInkMasks { side }),
+    )?
+    .ok_or(GlyphBatchTestFailure::EmptyRun)?;
+    Ok(Arc::new(run))
+}
+
+#[test]
+fn glyphs_inside_rounded_local_or_placement_clips_elide_clipped_while_corner_glyphs_keep_it()
+-> Result<(), GlyphBatchTestFailure> {
+    let pill = RoundedRect::new(
+        PixelRect::from_edges(10.0, 10.0, 110.0, 34.0)?,
+        CornerRadii::uniform(12.0)?,
+    );
+    let paint = Paint::solid(WorkingColor::from_srgb_u8(240, 240, 240, 255));
+
+    let padded_inside = padded_glyph_run(
+        &[
+            (0, 24.0, 18.0, [11.0, 11.0, 36.0, 33.0]),
+            (1, 54.0, 18.0, [50.0, 11.0, 68.0, 33.0]),
+            (2, 86.0, 18.0, [80.0, 11.0, 109.0, 33.0]),
+        ],
+        8,
+    )?;
+    let local_packed = pack_specialized(160, |leaf| {
+        leaf.clipped(pill, |clipped| {
+            clipped.draw_glyphs(Arc::clone(&padded_inside), paint.clone());
+        });
+        Ok(())
+    })?;
+    assert_eq!(local_packed.groups(), [MenuGroup::Rects.group()]);
+
+    let mixed_local = padded_glyph_run(
+        &[
+            (0, 11.0, 11.0, [11.0, 11.0, 19.0, 19.0]),
+            (1, 44.0, 18.0, [44.0, 18.0, 52.0, 26.0]),
+            (2, 64.0, 18.0, [64.0, 18.0, 72.0, 26.0]),
+        ],
+        8,
+    )?;
+    let mixed_packed = pack_specialized(160, |leaf| {
+        leaf.clipped(pill, |clipped| {
+            clipped.draw_glyphs(mixed_local, paint.clone());
+        });
+        Ok(())
+    })?;
+    assert_eq!(
+        mixed_packed.groups(),
+        [MenuGroup::Clipped.group(), MenuGroup::Rects.group()]
+    );
+
+    let staggered_inside = padded_glyph_run(
+        &[
+            (0, 16.0, 18.0, [16.0, 18.0, 24.0, 26.0]),
+            (1, 56.0, 11.0, [56.0, 11.0, 64.0, 19.0]),
+            (2, 96.0, 18.0, [96.0, 18.0, 104.0, 26.0]),
+        ],
+        8,
+    )?;
+    let retained_inside = RetainedLeaf::record(|leaf| {
+        leaf.draw_glyphs(staggered_inside, paint.clone());
+    })?;
+    let placement_inside = pack_specialized(160, |draft| {
+        draft.clipped(pill, |clipped| {
+            clipped.place_retained(&retained_inside);
+        });
+        Ok(())
+    })?;
+    assert_eq!(placement_inside.groups(), [MenuGroup::Rects.group()]);
+
+    let corner_glyph = padded_glyph_run(&[(0, 11.0, 11.0, [11.0, 11.0, 19.0, 19.0])], 8)?;
+    let retained_corner = RetainedLeaf::record(|leaf| {
+        leaf.draw_glyphs(corner_glyph, paint);
+    })?;
+    let placement_corner = pack_specialized(160, |draft| {
+        draft.clipped(pill, |clipped| {
+            clipped.place_retained(&retained_corner);
+        });
+        Ok(())
+    })?;
+    assert_eq!(placement_corner.groups(), [MenuGroup::Clipped.group()]);
     Ok(())
 }

@@ -3,7 +3,7 @@ use super::WorkingSpace;
 use super::axis_rrect::AxisPlacementDependence;
 use super::geometry::OpPiece;
 use super::leaf_inputs::LeafInput;
-use super::outlines::PlacementClipShape;
+use super::outlines::{ClipRegion, PlacementClipShape};
 use super::path_mask::PathMaskClipSupport;
 use super::range::{HEADER_RECORDS, RangePack, stage_words};
 use super::{FrameData, Packing, RangeId};
@@ -19,6 +19,12 @@ use std::ops::Range;
 use std::sync::Arc;
 
 mod affine_update;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlacementCompatibility {
+    Compatible,
+    Repack,
+}
 
 #[derive(Clone, Copy)]
 struct LeafHeader {
@@ -222,6 +228,10 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                         self.placement_clip_shape_within(new_op.placement(), region)?
                             == PlacementClipShape::Curved
                     }
+                    AxisPlacementDependence::PromotedPlacementClip(region) => {
+                        self.placement_clip_matches_baked(new_op.placement(), region)?
+                            == PlacementCompatibility::Compatible
+                    }
                 };
                 if !compatible {
                     return Ok(None);
@@ -272,6 +282,26 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             placements,
             len: old_header.len(),
         }))
+    }
+
+    fn placement_clip_matches_baked(
+        &self,
+        placement: Placement,
+        region: ClipRegion,
+    ) -> Result<PlacementCompatibility, GpuDrawError> {
+        let (Some(mut clips), Some(baked_local_clip)) = (
+            self.placement_local_axis_clips(placement),
+            region.axis_shape,
+        ) else {
+            return Ok(PlacementCompatibility::Repack);
+        };
+        if clips.any(|(_, local)| local == baked_local_clip)
+            && self.placement_clip_shape_within(placement, region)? == PlacementClipShape::BoxOnly
+        {
+            Ok(PlacementCompatibility::Compatible)
+        } else {
+            Ok(PlacementCompatibility::Repack)
+        }
     }
 
     fn pack_leaf(
