@@ -397,3 +397,96 @@ fn program_paint_keeps_split_axis_rounded_rect_in_one_piece()
     assert_eq!(program_draw_count, Some(1));
     Ok(())
 }
+
+fn split_counts(
+    shape: &RoundedRectShape,
+    quad: PixelRect,
+) -> Result<(usize, usize), AxisGeometryTestFailure> {
+    let geometry = AxisRrectGeometry::of(shape).ok_or(AxisGeometryTestFailure::NotAxisAligned)?;
+    let (record, is_sharp) = geometry
+        .record()?
+        .ok_or(AxisGeometryTestFailure::NotAxisAligned)?;
+    assert!(!is_sharp);
+    let narrowed = AxisRrectGeometry::from_record(record);
+    let split = split_axis_quads(&geometry, &narrowed, &[quad])?;
+    Ok((split.interior.len(), split.rim.len()))
+}
+
+#[test]
+fn circle_and_card_splits_stay_lean_without_micro_quads() -> Result<(), AxisGeometryTestFailure> {
+    let thumb = make_shape(
+        [0.0, 0.0, 36.0, 36.0],
+        CornerRadii::uniform(18.0)?,
+        AffineTransform::IDENTITY,
+    )?;
+    let thumb_quad = thumb.bounds().covered_pixels();
+    let _thumb_areas = verify_exact_partition(&thumb, thumb_quad)?;
+    let (thumb_interior, thumb_rim) = split_counts(&thumb, thumb_quad)?;
+    assert_eq!((thumb_interior, thumb_rim), (1, 4));
+
+    let large = make_shape(
+        [0.0, 0.0, 770.0, 770.0],
+        CornerRadii::uniform(385.0)?,
+        AffineTransform::IDENTITY,
+    )?;
+    let large_quad = large.bounds().covered_pixels();
+    let (large_interior, large_rim) = split_counts(&large, large_quad)?;
+    assert_eq!((large_interior, large_rim), (13, 20));
+
+    let orb = make_shape(
+        [-300.0, -300.0, 1240.0, 1240.0],
+        CornerRadii::uniform(770.0)?,
+        AffineTransform::IDENTITY,
+    )?;
+    let orb_quad = orb
+        .bounds()
+        .intersect(PixelRect::from_edges(0.0, 0.0, 1080.0, 2400.0)?)
+        .map(PixelRect::covered_pixels)
+        .ok_or(AxisGeometryTestFailure::NotAxisAligned)?;
+    let _orb_areas = verify_exact_partition(&orb, orb_quad)?;
+    let (orb_interior, orb_rim) = split_counts(&orb, orb_quad)?;
+    assert!(
+        orb_interior >= 3 && orb_rim <= 16,
+        "orb interior={orb_interior} rim={orb_rim}"
+    );
+
+    let card = make_shape(
+        [10.0, 20.0, 210.0, 140.0],
+        CornerRadii::uniform(16.0)?,
+        AffineTransform::IDENTITY,
+    )?;
+    let card_quad = card.bounds().covered_pixels();
+    let (card_interior, card_rim) = split_counts(&card, card_quad)?;
+    assert_eq!((card_interior, card_rim), (3, 4));
+    Ok(())
+}
+
+#[test]
+fn small_viewport_cutting_uneven_corner_radii_partitions_exactly()
+-> Result<(), AxisGeometryTestFailure> {
+    let shape = make_shape(
+        [0.0, 0.0, 220.0, 180.0],
+        CornerRadii::new(
+            CornerRadius::elliptical(95.0, 40.0)?,
+            CornerRadius::elliptical(25.0, 80.0)?,
+            CornerRadius::elliptical(70.0, 30.0)?,
+            CornerRadius::elliptical(45.0, 90.0)?,
+        ),
+        AffineTransform::IDENTITY,
+    )?;
+    let viewports = [
+        (PixelRect::from_edges(0.0, 0.0, 48.0, 28.0)?, true),
+        (PixelRect::from_edges(185.0, 0.0, 220.0, 36.0)?, true),
+        (PixelRect::from_edges(145.0, 140.0, 218.0, 178.0)?, false),
+        (PixelRect::from_edges(2.0, 95.0, 52.0, 174.0)?, false),
+    ];
+    for (viewport, trims_margin) in viewports {
+        let (interior, rim) = verify_exact_partition(&shape, viewport)?;
+        assert!(interior + rim > 0.0);
+        assert!(interior + rim <= rect_area(viewport));
+        if trims_margin {
+            assert!(interior + rim < rect_area(viewport));
+        }
+    }
+    Ok(())
+}

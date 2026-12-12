@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod trim;
+
 use super::{AxisRrectGeometry, Containment};
 use crate::packing::geometry::INSET_OF_THE_ARC_MIDPOINT_PER_RADIUS;
 use lavashell_draw::{DrawError, PixelRect};
 use std::f64::consts::SQRT_2;
+use trim::trim_outside;
+pub(super) use trim::{is_outside_both, is_strictly_outside};
+
+const FRAGMENT_QUAD_SIDE: f64 = 2.0;
 
 pub(super) struct SplitAxisQuads {
     pub(super) interior: Vec<PixelRect>,
@@ -17,36 +23,36 @@ enum QuadClass {
 }
 
 #[derive(Clone, Copy)]
-enum CornerQuadrant {
-    TopLeft,
-    TopRight,
-    BottomRight,
-    BottomLeft,
-}
-
-#[derive(Clone, Copy)]
 enum FlapOrientation {
     Horizontal,
     Vertical,
 }
 
+#[derive(Clone, Copy)]
+enum CapSide {
+    Low,
+    High,
+}
+
 struct SideFlapSpec {
     orientation: FlapOrientation,
-    tangent_lo: f64,
-    tangent_hi: f64,
-    flap_tangent_lo: f64,
-    flap_tangent_hi: f64,
-    cap_normal: [f64; 2],
-    flap_normal: [f64; 2],
+    cap_side: CapSide,
+    tangent: [f64; 2],
+    flap_tangent: [f64; 2],
     strip_normal: [f64; 2],
-    lo_corner: CornerQuadrant,
-    hi_corner: CornerQuadrant,
+    flap_split: f64,
 }
 
 struct Splitter<'shape> {
     geometry: &'shape AxisRrectGeometry,
     narrowed: &'shape AxisRrectGeometry,
     out: SplitAxisQuads,
+}
+
+struct RimSplit {
+    inside: Option<PixelRect>,
+    rim: [Option<PixelRect>; 2],
+    cost: f64,
 }
 
 fn flap_insets() -> (f64, f64) {
@@ -66,6 +72,14 @@ fn non_empty_rect(
         .transpose()
 }
 
+fn fragment_quad_count(rect: PixelRect) -> f64 {
+    let cols =
+        (rect.max_x() / FRAGMENT_QUAD_SIDE).ceil() - (rect.min_x() / FRAGMENT_QUAD_SIDE).floor();
+    let rows =
+        (rect.max_y() / FRAGMENT_QUAD_SIDE).ceil() - (rect.min_y() / FRAGMENT_QUAD_SIDE).floor();
+    cols * rows
+}
+
 const fn oriented_edges(
     orientation: FlapOrientation,
     tangent: [f64; 2],
@@ -77,53 +91,11 @@ const fn oriented_edges(
     }
 }
 
-pub(super) fn is_strictly_outside(narrowed: &AxisRrectGeometry, rect: PixelRect) -> bool {
-    let [bx0, by0, bx1, by1] = narrowed.bounds;
-    let cx0 = rect.min_x().max(bx0);
-    let cy0 = rect.min_y().max(by0);
-    let cx1 = rect.max_x().min(bx1);
-    let cy1 = rect.max_y().min(by1);
-    if cx0 >= cx1 || cy0 >= cy1 {
-        return true;
+fn oriented_axes(orientation: FlapOrientation, rect: PixelRect) -> ([f64; 2], [f64; 2]) {
+    match orientation {
+        FlapOrientation::Horizontal => ([rect.min_x(), rect.max_x()], [rect.min_y(), rect.max_y()]),
+        FlapOrientation::Vertical => ([rect.min_y(), rect.max_y()], [rect.min_x(), rect.max_x()]),
     }
-    let [tl, tr, br, bl] = narrowed.corners;
-    let corners = [
-        (
-            tl,
-            cx1 <= bx0 + tl[0] && cy1 <= by0 + tl[1],
-            bx0 + tl[0] - cx1,
-            by0 + tl[1] - cy1,
-        ),
-        (
-            tr,
-            cx0 >= bx1 - tr[0] && cy1 <= by0 + tr[1],
-            cx0 - (bx1 - tr[0]),
-            by0 + tr[1] - cy1,
-        ),
-        (
-            br,
-            cx0 >= bx1 - br[0] && cy0 >= by1 - br[1],
-            cx0 - (bx1 - br[0]),
-            cy0 - (by1 - br[1]),
-        ),
-        (
-            bl,
-            cx1 <= bx0 + bl[0] && cy0 >= by1 - bl[1],
-            bx0 + bl[0] - cx1,
-            cy0 - (by1 - bl[1]),
-        ),
-    ];
-    corners.into_iter().any(|([rx, ry], in_box, dx, dy)| {
-        rx > 0.0 && ry > 0.0 && in_box && (dx / rx).hypot(dy / ry) >= 1.0
-    })
-}
-
-pub(super) fn is_outside_both(
-    geometry: &AxisRrectGeometry,
-    narrowed: &AxisRrectGeometry,
-    rect: PixelRect,
-) -> bool {
-    is_strictly_outside(geometry, rect) && is_strictly_outside(narrowed, rect)
 }
 
 impl Splitter<'_> {
@@ -137,47 +109,96 @@ impl Splitter<'_> {
         }
     }
 
-    fn push_classified(&mut self, rect: PixelRect, refine_rim: bool) -> Result<(), DrawError> {
-        match self.classify(rect)? {
-            QuadClass::Outside => return Ok(()),
-            QuadClass::Inside => {
-                self.out.interior.push(rect);
-                return Ok(());
-            }
-            QuadClass::Rim => {}
+    fn trim_edges(&self, edges: [f64; 4]) -> Result<Option<PixelRect>, DrawError> {
+        let Some(rect) = non_empty_rect(edges[0], edges[1], edges[2], edges[3])? else {
+            return Ok(None);
+        };
+        trim_outside(self.narrowed, rect)
+    }
+
+    fn best_rim_split(&self, rect: PixelRect) -> Result<Option<RimSplit>, DrawError> {
+        let (x0, y0, x1, y1) = (rect.min_x(), rect.min_y(), rect.max_x(), rect.max_y());
+        let mid_x = f64::midpoint(x0, x1).floor();
+        let mid_y = f64::midpoint(y0, y1).floor();
+        if mid_x - x0 < FRAGMENT_QUAD_SIDE
+            || x1 - mid_x < FRAGMENT_QUAD_SIDE
+            || mid_y - y0 < FRAGMENT_QUAD_SIDE
+            || y1 - mid_y < FRAGMENT_QUAD_SIDE
+        {
+            return Ok(None);
         }
-        if refine_rim {
-            let mid_x = f64::midpoint(rect.min_x(), rect.max_x()).floor();
-            let mid_y = f64::midpoint(rect.min_y(), rect.max_y()).floor();
-            if rect.min_x() < mid_x
-                && mid_x < rect.max_x()
-                && rect.min_y() < mid_y
-                && mid_y < rect.max_y()
-            {
-                let children = [
-                    PixelRect::from_edges(rect.min_x(), rect.min_y(), mid_x, mid_y)?,
-                    PixelRect::from_edges(mid_x, rect.min_y(), rect.max_x(), mid_y)?,
-                    PixelRect::from_edges(rect.min_x(), mid_y, mid_x, rect.max_y())?,
-                    PixelRect::from_edges(mid_x, mid_y, rect.max_x(), rect.max_y())?,
-                ];
-                let mut classes = [QuadClass::Rim; 4];
-                let mut improved = false;
-                for (slot, child) in classes.iter_mut().zip(children) {
-                    let class = self.classify(child)?;
-                    *slot = class;
-                    improved |= class != QuadClass::Rim;
-                }
-                if improved {
-                    for (child, class) in children.into_iter().zip(classes) {
-                        match class {
-                            QuadClass::Inside => self.out.interior.push(child),
-                            QuadClass::Rim => self.out.rim.push(child),
-                            QuadClass::Outside => {}
-                        }
-                    }
-                    return Ok(());
+        let quadrants = [
+            (
+                PixelRect::from_edges(x0, y0, mid_x, mid_y)?,
+                [
+                    ([mid_x, y0, x1, mid_y], [x0, mid_y, x1, y1]),
+                    ([mid_x, y0, x1, y1], [x0, mid_y, mid_x, y1]),
+                ],
+            ),
+            (
+                PixelRect::from_edges(mid_x, y0, x1, mid_y)?,
+                [
+                    ([x0, y0, mid_x, mid_y], [x0, mid_y, x1, y1]),
+                    ([x0, y0, mid_x, y1], [mid_x, mid_y, x1, y1]),
+                ],
+            ),
+            (
+                PixelRect::from_edges(x0, mid_y, mid_x, y1)?,
+                [
+                    ([x0, y0, x1, mid_y], [mid_x, mid_y, x1, y1]),
+                    ([x0, y0, mid_x, mid_y], [mid_x, y0, x1, y1]),
+                ],
+            ),
+            (
+                PixelRect::from_edges(mid_x, mid_y, x1, y1)?,
+                [
+                    ([x0, y0, x1, mid_y], [x0, mid_y, mid_x, y1]),
+                    ([x0, y0, mid_x, y1], [mid_x, y0, x1, mid_y]),
+                ],
+            ),
+        ];
+        let base_cost = fragment_quad_count(rect);
+        let mut best: Option<RimSplit> = None;
+        for (quadrant, complements) in quadrants {
+            let (inside, inside_cost) = match self.classify(quadrant)? {
+                QuadClass::Inside => (Some(quadrant), fragment_quad_count(quadrant)),
+                QuadClass::Outside => (None, 0.0),
+                QuadClass::Rim => continue,
+            };
+            for (first_edges, second_edges) in complements {
+                let first = self.trim_edges(first_edges)?;
+                let second = self.trim_edges(second_edges)?;
+                let cost = inside_cost
+                    + first.map_or(0.0, fragment_quad_count)
+                    + second.map_or(0.0, fragment_quad_count);
+                if cost < base_cost && best.as_ref().is_none_or(|current| cost < current.cost) {
+                    best = Some(RimSplit {
+                        inside,
+                        rim: [first, second],
+                        cost,
+                    });
                 }
             }
+        }
+        Ok(best)
+    }
+
+    fn push_classified(&mut self, rect: PixelRect, refine_rim: bool) -> Result<(), DrawError> {
+        let Some(rect) = trim_outside(self.narrowed, rect)? else {
+            return Ok(());
+        };
+        if self.geometry.contains_rect(rect)? == Containment::Enclosed {
+            self.out.interior.push(rect);
+            return Ok(());
+        }
+        if refine_rim && let Some(split) = self.best_rim_split(rect)? {
+            if let Some(inside) = split.inside {
+                self.out.interior.push(inside);
+            }
+            for piece in split.rim.into_iter().flatten() {
+                self.push_classified(piece, false)?;
+            }
+            return Ok(());
         }
         self.out.rim.push(rect);
         Ok(())
@@ -186,33 +207,6 @@ impl Splitter<'_> {
     fn push_edges(&mut self, edges: [f64; 4], refine_rim: bool) -> Result<(), DrawError> {
         if let Some(rect) = non_empty_rect(edges[0], edges[1], edges[2], edges[3])? {
             self.push_classified(rect, refine_rim)?;
-        }
-        Ok(())
-    }
-
-    fn push_corner(&mut self, edges: [f64; 4], corner: CornerQuadrant) -> Result<(), DrawError> {
-        let Some(quad) = non_empty_rect(edges[0], edges[1], edges[2], edges[3])? else {
-            return Ok(());
-        };
-        if is_strictly_outside(self.narrowed, quad) {
-            return Ok(());
-        }
-        let (x0, y0, x1, y1) = (quad.min_x(), quad.min_y(), quad.max_x(), quad.max_y());
-        let (sx, sy) = match corner {
-            CornerQuadrant::TopLeft => ((x1 - 1.0).max(x0), (y1 - 1.0).max(y0)),
-            CornerQuadrant::TopRight => ((x0 + 1.0).min(x1), (y1 - 1.0).max(y0)),
-            CornerQuadrant::BottomRight => ((x0 + 1.0).min(x1), (y0 + 1.0).min(y1)),
-            CornerQuadrant::BottomLeft => ((x1 - 1.0).max(x0), (y0 + 1.0).min(y1)),
-        };
-        let splits_x = x0 < sx && sx < x1;
-        let splits_y = y0 < sy && sy < y1;
-        if !(splits_x || splits_y) {
-            return self.push_classified(quad, false);
-        }
-        for (ay0, ay1) in [(y0, sy), (sy, y1)] {
-            for (ax0, ax1) in [(x0, sx), (sx, x1)] {
-                self.push_edges([ax0, ay0, ax1, ay1], false)?;
-            }
         }
         Ok(())
     }
@@ -287,57 +281,59 @@ impl Splitter<'_> {
     }
 
     fn split_side_flap(&mut self, spec: &SideFlapSpec) -> Result<(), DrawError> {
-        let strip_edges = oriented_edges(
-            spec.orientation,
-            [spec.tangent_lo, spec.tangent_hi],
-            spec.strip_normal,
-        );
-        let Some(strip) = non_empty_rect(
-            strip_edges[0],
-            strip_edges[1],
-            strip_edges[2],
-            strip_edges[3],
-        )?
-        else {
+        let strip_edges = oriented_edges(spec.orientation, spec.tangent, spec.strip_normal);
+        let Some(strip) = self.trim_edges(strip_edges)? else {
             return Ok(());
         };
-        let flap_edges = oriented_edges(
-            spec.orientation,
-            [spec.flap_tangent_lo, spec.flap_tangent_hi],
-            spec.flap_normal,
-        );
+        let (tangent, normal) = oriented_axes(spec.orientation, strip);
+        let flap_t0 = spec.flap_tangent[0].clamp(tangent[0], tangent[1]);
+        let flap_t1 = spec.flap_tangent[1].clamp(flap_t0, tangent[1]);
+        let split_n = spec.flap_split.clamp(normal[0], normal[1]);
+        let (cap_normal, flap_normal) = match spec.cap_side {
+            CapSide::Low => ([normal[0], split_n], [split_n, normal[1]]),
+            CapSide::High => ([split_n, normal[1]], [normal[0], split_n]),
+        };
+        let flap_edges = oriented_edges(spec.orientation, [flap_t0, flap_t1], flap_normal);
         if let Some(flap) =
             non_empty_rect(flap_edges[0], flap_edges[1], flap_edges[2], flap_edges[3])?
+            && flap.width() >= FRAGMENT_QUAD_SIDE
+            && flap.height() >= FRAGMENT_QUAD_SIDE
             && self.geometry.contains_rect(flap)? == Containment::Enclosed
         {
-            self.out.interior.push(flap);
-            let lo_tangent = [spec.tangent_lo, spec.flap_tangent_lo];
-            let mid_tangent = [spec.flap_tangent_lo, spec.flap_tangent_hi];
-            let hi_tangent = [spec.flap_tangent_hi, spec.tangent_hi];
-            self.push_corner(
-                oriented_edges(spec.orientation, lo_tangent, spec.cap_normal),
-                spec.lo_corner,
-            )?;
-            self.push_edges(
-                oriented_edges(spec.orientation, mid_tangent, spec.cap_normal),
-                false,
-            )?;
-            self.push_corner(
-                oriented_edges(spec.orientation, hi_tangent, spec.cap_normal),
-                spec.hi_corner,
-            )?;
-            self.push_edges(
-                oriented_edges(spec.orientation, lo_tangent, spec.flap_normal),
-                true,
-            )?;
-            self.push_edges(
-                oriented_edges(spec.orientation, hi_tangent, spec.flap_normal),
-                true,
-            )?;
-        } else {
-            self.push_classified(strip, true)?;
+            let cap = self.trim_edges(oriented_edges(
+                spec.orientation,
+                [flap_t0, flap_t1],
+                cap_normal,
+            ))?;
+            let lo_shoulder = self.trim_edges(oriented_edges(
+                spec.orientation,
+                [tangent[0], flap_t0],
+                normal,
+            ))?;
+            let hi_shoulder = self.trim_edges(oriented_edges(
+                spec.orientation,
+                [flap_t1, tangent[1]],
+                normal,
+            ))?;
+            let split_cost = fragment_quad_count(flap)
+                + cap.map_or(0.0, fragment_quad_count)
+                + lo_shoulder.map_or(0.0, fragment_quad_count)
+                + hi_shoulder.map_or(0.0, fragment_quad_count);
+            if split_cost < fragment_quad_count(strip) {
+                self.out.interior.push(flap);
+                if let Some(cap) = cap {
+                    self.push_classified(cap, false)?;
+                }
+                if let Some(lo_shoulder) = lo_shoulder {
+                    self.push_classified(lo_shoulder, true)?;
+                }
+                if let Some(hi_shoulder) = hi_shoulder {
+                    self.push_classified(hi_shoulder, true)?;
+                }
+                return Ok(());
+            }
         }
-        Ok(())
+        self.push_classified(strip, false)
     }
 
     fn split_ellipse(&mut self, quad: PixelRect) -> Result<(), DrawError> {
@@ -366,11 +362,6 @@ impl Splitter<'_> {
         }
         self.out.interior.push(center);
 
-        self.push_corner([qx0, qy0, cx0, cy0], CornerQuadrant::TopLeft)?;
-        self.push_corner([cx1, qy0, qx1, cy0], CornerQuadrant::TopRight)?;
-        self.push_corner([qx0, cy1, cx0, qy1], CornerQuadrant::BottomLeft)?;
-        self.push_corner([cx1, cy1, qx1, qy1], CornerQuadrant::BottomRight)?;
-
         let (flap_normal, flap_tangent) = flap_insets();
         let top_y = (by0 + tl[1].max(tr[1]) * flap_normal)
             .ceil()
@@ -391,51 +382,47 @@ impl Splitter<'_> {
         let sides = [
             SideFlapSpec {
                 orientation: FlapOrientation::Horizontal,
-                tangent_lo: cx0,
-                tangent_hi: cx1,
-                flap_tangent_lo: top_t0,
-                flap_tangent_hi: (bx1 - tr[0] * flap_tangent).floor().clamp(top_t0, cx1),
-                cap_normal: [qy0, top_y],
-                flap_normal: [top_y, cy0],
+                cap_side: CapSide::Low,
+                tangent: [qx0, qx1],
+                flap_tangent: [
+                    top_t0,
+                    (bx1 - tr[0] * flap_tangent).floor().clamp(top_t0, cx1),
+                ],
                 strip_normal: [qy0, cy0],
-                lo_corner: CornerQuadrant::TopLeft,
-                hi_corner: CornerQuadrant::TopRight,
+                flap_split: top_y,
             },
             SideFlapSpec {
                 orientation: FlapOrientation::Horizontal,
-                tangent_lo: cx0,
-                tangent_hi: cx1,
-                flap_tangent_lo: bottom_t0,
-                flap_tangent_hi: (bx1 - br[0] * flap_tangent).floor().clamp(bottom_t0, cx1),
-                cap_normal: [bottom_y, qy1],
-                flap_normal: [cy1, bottom_y],
+                cap_side: CapSide::High,
+                tangent: [qx0, qx1],
+                flap_tangent: [
+                    bottom_t0,
+                    (bx1 - br[0] * flap_tangent).floor().clamp(bottom_t0, cx1),
+                ],
                 strip_normal: [cy1, qy1],
-                lo_corner: CornerQuadrant::BottomLeft,
-                hi_corner: CornerQuadrant::BottomRight,
+                flap_split: bottom_y,
             },
             SideFlapSpec {
                 orientation: FlapOrientation::Vertical,
-                tangent_lo: cy0,
-                tangent_hi: cy1,
-                flap_tangent_lo: left_t0,
-                flap_tangent_hi: (by1 - bl[1] * flap_tangent).floor().clamp(left_t0, cy1),
-                cap_normal: [qx0, left_x],
-                flap_normal: [left_x, cx0],
+                cap_side: CapSide::Low,
+                tangent: [cy0, cy1],
+                flap_tangent: [
+                    left_t0,
+                    (by1 - bl[1] * flap_tangent).floor().clamp(left_t0, cy1),
+                ],
                 strip_normal: [qx0, cx0],
-                lo_corner: CornerQuadrant::TopLeft,
-                hi_corner: CornerQuadrant::BottomLeft,
+                flap_split: left_x,
             },
             SideFlapSpec {
                 orientation: FlapOrientation::Vertical,
-                tangent_lo: cy0,
-                tangent_hi: cy1,
-                flap_tangent_lo: right_t0,
-                flap_tangent_hi: (by1 - br[1] * flap_tangent).floor().clamp(right_t0, cy1),
-                cap_normal: [right_x, qx1],
-                flap_normal: [cx1, right_x],
+                cap_side: CapSide::High,
+                tangent: [cy0, cy1],
+                flap_tangent: [
+                    right_t0,
+                    (by1 - br[1] * flap_tangent).floor().clamp(right_t0, cy1),
+                ],
                 strip_normal: [cx1, qx1],
-                lo_corner: CornerQuadrant::TopRight,
-                hi_corner: CornerQuadrant::BottomRight,
+                flap_split: right_x,
             },
         ];
         for side in &sides {
