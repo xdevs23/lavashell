@@ -14,6 +14,8 @@ impl<P: RenderedPlatform> ViewActor<P> {
     pub(super) fn scene_report(&mut self, report: BuilderReport) {
         match report {
             BuilderReport::Built { surface, sequence } => {
+                self.surfaces
+                    .finish_compose(surface, sequence, self.clock.now());
                 self.schedule(SchedulerInput::Built { surface, sequence });
             }
             BuilderReport::StateChanged { surface } => {

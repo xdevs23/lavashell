@@ -1,163 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::ViewActor;
-use super::open_surfaces::OpenSurfaces;
-use lavashell_core::view::{SlotUpdate, frame_into_at, update_slots_into_at};
+mod compose;
+mod surface;
 
+use super::ViewActor;
 use crate::frame_report::{FrameReport, Submission};
-use crate::panels::{PanelContent, PanelFit, PanelFrames, PanelRequests};
+use crate::panels::PanelFrames;
 use crate::renderer_actor::{Rendered, RendererInput};
-use crate::scene_pipeline::{FrameStatus, SceneSink};
+use crate::scene_pipeline::FrameStatus;
 use crate::scheduler::{FrameKind, FrameSequence, SchedulerInput};
-use crate::shape::SurfaceShape;
-use crate::shape_geometry::ShapeGeometry;
-use crate::surface_records::WindowFit;
 use crate::view_actions::ActionBatch;
 use crate::view_actor::{Stopped, ViewError};
+use compose::warn_whole_scene_next;
+pub(super) use compose::{finish_frame, send_frame, send_surface_state};
 use lavashell_actor::Closed;
 use lavashell_core::frame::{FrameStage, FrameTime, ThreadCpuClockError, ThreadCpuStamp};
-use lavashell_core::geometry::{Rect, ScaledViewport, Size, Viewport};
-use lavashell_core::output::OutputInfo;
 use lavashell_core::surface::{SurfaceChange, SurfaceId};
-use lavashell_core::view::{Failures, FrameError, View};
-use lavashell_platform::{
-    Drawn, FrameOutcome, PanelRequest, PlatformRequest, RenderedPlatform, SurfaceContents,
-};
+use lavashell_core::view::{FrameError, SlotUpdate, View, update_slots_into_at};
+use lavashell_platform::{Drawn, FrameOutcome, PlatformRequest, RenderedPlatform};
 use std::time::Duration;
-
-#[derive(Clone, Copy)]
-pub(super) struct FrameStart {
-    started_at: Duration,
-    view_cpu: Option<Result<Duration, ThreadCpuClockError>>,
-    timing: FrameTime,
-    scaled_viewport: ScaledViewport,
-    panel_frames: PanelFrames,
-}
-
-impl FrameStart {
-    fn composed(self) -> ComposedFrame {
-        ComposedFrame {
-            timing: self.timing,
-            viewport: self.scaled_viewport.viewport,
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct ComposedFrame {
-    pub(crate) timing: FrameTime,
-    pub(crate) viewport: Viewport,
-}
-
-pub(super) struct StateCommit {
-    pub(super) composed: Option<ComposedFrame>,
-    pub(super) panel: Option<PanelRequests>,
-}
-
-#[derive(Clone, Copy)]
-enum FrameProgress {
-    Idle,
-    Composed(FrameStart),
-    Drawing {
-        start: FrameStart,
-        panel: Option<PanelRequests>,
-    },
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ViewChange {
-    Changed,
-    Unchanged,
-}
-
-#[derive(Clone, Copy)]
-struct LastFrame {
-    scaled_viewport: ScaledViewport,
-    contents: SurfaceContents,
-}
-
-pub(super) struct ViewSurface {
-    pub(super) composition_order: i32,
-    frame: FrameProgress,
-    last_frame: Option<LastFrame>,
-    committing: Option<StateCommit>,
-    output: Option<OutputInfo>,
-    shape: SurfaceShape,
-}
-
-impl ViewSurface {
-    pub(super) fn new(shape: SurfaceShape, composition_order: i32) -> Self {
-        Self {
-            composition_order,
-            frame: FrameProgress::Idle,
-            last_frame: None,
-            committing: None,
-            output: None,
-            shape,
-        }
-    }
-
-    pub(super) fn forget_window(&mut self) {
-        self.last_frame = None;
-        self.shape.forget_key();
-    }
-
-    pub(super) fn needs_visual_frame(&self, view_needs_frame: bool) -> bool {
-        view_needs_frame || self.shape.needs_frame()
-    }
-
-    pub(super) fn contents(&self, scaled_viewport: ScaledViewport) -> SurfaceContents {
-        match self.last_frame {
-            Some(last) if last.scaled_viewport == scaled_viewport => last.contents,
-            _ => SurfaceContents::Outdated,
-        }
-    }
-
-    pub(super) fn panel_content(&self, size: Size) -> PanelContent {
-        PanelContent {
-            size,
-            input: self.shape.accepts_input(),
-        }
-    }
-
-    pub(super) fn start_commit(&mut self, panel: Option<PanelRequests>) {
-        let composed = match self.frame {
-            FrameProgress::Composed(start) => {
-                self.frame = FrameProgress::Idle;
-                Some(start.composed())
-            }
-            FrameProgress::Idle | FrameProgress::Drawing { .. } => None,
-        };
-        self.committing = Some(StateCommit { composed, panel });
-    }
-
-    pub(super) fn abandon_frame(&mut self) {
-        self.frame = FrameProgress::Idle;
-    }
-
-    pub(super) fn finish_commit(&mut self) -> Option<StateCommit> {
-        self.committing.take()
-    }
-
-    pub(super) fn finish_drawing(
-        &mut self,
-        scaled_viewport: ScaledViewport,
-        contents: SurfaceContents,
-        time: FrameTime,
-    ) -> Option<(FrameStart, Option<PanelRequests>)> {
-        self.last_frame = Some(LastFrame {
-            scaled_viewport,
-            contents,
-        });
-        let FrameProgress::Drawing { start, panel } = self.frame else {
-            return None;
-        };
-        if start.timing.sequence != time.sequence {
-            return None;
-        }
-        self.frame = FrameProgress::Idle;
-        Some((start, panel))
-    }
-}
+pub(crate) use surface::ComposedFrame;
+use surface::{ComposeWork, DrawingFrame, FrameStart};
+pub(super) use surface::{FinishedDrawing, StateCommit, ViewSurface};
 
 impl<P: RenderedPlatform> ViewActor<P> {
     pub(super) fn render(&mut self) -> Result<(), ViewError> {
@@ -230,6 +93,15 @@ impl<P: RenderedPlatform> ViewActor<P> {
         }
     }
 
+    fn observe_active_drawing(&mut self, id: SurfaceId) {
+        let Some((surface, view)) = self.surfaces.open_surface_and_view(id) else {
+            return;
+        };
+        if let Some(frame) = surface.mark_drawing_observed() {
+            self.observers.observe_view(id, frame, view);
+        }
+    }
+
     fn update_surface_slots(
         &mut self,
         id: SurfaceId,
@@ -239,6 +111,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
     ) -> Result<(), ViewError> {
         let started_at = self.clock.now();
         let cpu = self.observers.start_reported_cpu_time();
+        self.observe_active_drawing(id);
         let fallback = |actor: &mut Self,
                         actions: &mut ActionBatch,
                         composed: &mut bool|
@@ -291,15 +164,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
             .end_state_frame()
             .map_err(|Closed| ViewError::Stopped(Stopped::Scene))?;
         self.show_changed_cursors(id)?;
-        let panel_frames = self.surfaces.panel_frames(id);
-        let (surface, scaled_viewport) = self.surfaces.open_surface(id)?;
-        surface.frame = FrameProgress::Composed(FrameStart {
-            started_at,
-            view_cpu: cpu.map(|stamp| stamp.and_then(ThreadCpuStamp::elapsed)),
-            timing,
-            scaled_viewport,
-            panel_frames,
-        });
+        self.record_composed_frame(id, timing, started_at, cpu, status)?;
         self.publish_accessibility(id)?;
         if status == FrameStatus::Open {
             self.schedule(SchedulerInput::Built {
@@ -318,6 +183,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
     ) -> Result<(), ViewError> {
         let started_at = self.clock.now();
         let cpu = self.observers.start_reported_cpu_time();
+        self.observe_active_drawing(id);
         self.compose_surface_with_cpu(id, timing, actions, started_at, cpu)
     }
 
@@ -336,21 +202,13 @@ impl<P: RenderedPlatform> ViewActor<P> {
         let shape_changes = self.update_shape(id)?;
         let window_geometry = window.map(SurfaceChange::WindowGeometry);
         let configure = self.surfaces.take_answered_configure(id);
-        let panel_frames = self.surfaces.panel_frames(id);
         let sequence = Some(FrameSequence(timing.sequence));
         let sink = self.actors.scene.sink(id, sequence);
         let changes = (shape_changes.into_iter())
             .chain(window_geometry)
             .chain(configure);
         let status = send_surface_state(sink, &self.surfaces, id, changes)?;
-        let (surface, scaled_viewport) = self.surfaces.open_surface(id)?;
-        surface.frame = FrameProgress::Composed(FrameStart {
-            started_at,
-            view_cpu: cpu.map(|stamp| stamp.and_then(ThreadCpuStamp::elapsed)),
-            timing,
-            scaled_viewport,
-            panel_frames,
-        });
+        self.record_composed_frame(id, timing, started_at, cpu, status)?;
         self.publish_accessibility(id)?;
         if status == FrameStatus::Open {
             self.schedule(SchedulerInput::Built {
@@ -358,6 +216,37 @@ impl<P: RenderedPlatform> ViewActor<P> {
                 sequence,
             });
         }
+        Ok(())
+    }
+
+    fn record_composed_frame(
+        &mut self,
+        id: SurfaceId,
+        timing: FrameTime,
+        started_at: Duration,
+        cpu: Option<Result<ThreadCpuStamp, ThreadCpuClockError>>,
+        status: FrameStatus,
+    ) -> Result<(), ViewError> {
+        let panel_frames = self.surfaces.panel_frames(id);
+        let view_stats = self
+            .surfaces
+            .records()
+            .open_view(id)
+            .map(View::stats)
+            .ok_or(ViewError::SurfaceNotOpen(id))?;
+        let compose_work = match status {
+            FrameStatus::Open => ComposeWork::Finished(self.clock.now().saturating_sub(started_at)),
+            FrameStatus::Ended => ComposeWork::Pending(started_at),
+        };
+        let (surface, scaled_viewport) = self.surfaces.open_surface(id)?;
+        surface.composed = Some(FrameStart {
+            compose_work,
+            view_cpu: cpu.map(|stamp| stamp.and_then(ThreadCpuStamp::elapsed)),
+            view_stats,
+            timing,
+            scaled_viewport,
+            panel_frames,
+        });
         Ok(())
     }
 
@@ -371,109 +260,6 @@ impl<P: RenderedPlatform> ViewActor<P> {
         Ok(())
     }
 
-    fn compose_fitted_view(
-        &mut self,
-        id: SurfaceId,
-        timing: FrameTime,
-        actions: &mut ActionBatch,
-    ) -> Result<(ViewChange, Option<Rect>), ViewError> {
-        let mut change = self.compose_view(id, timing, actions)?;
-        loop {
-            match self.surfaces.records_mut().fit_window(id) {
-                Some(WindowFit::Resized) => change = self.compose_view(id, timing, actions)?,
-                Some(WindowFit::Fits(bounds)) => return Ok((change, Some(bounds))),
-                None => return Ok((change, None)),
-            }
-        }
-    }
-
-    fn compose_view(
-        &mut self,
-        id: SurfaceId,
-        timing: FrameTime,
-        actions: &mut ActionBatch,
-    ) -> Result<ViewChange, ViewError> {
-        self.shaper.start_frame(id);
-        let (view, viewport) = self.surfaces.open_view(id)?;
-        let mut failed = |failures| self.observers.report_failures(id, failures);
-        let mut frame = |view: &mut View, sink: &mut SceneSink<'_>| {
-            frame_into_at(view, viewport, &mut self.shaper.surface(id), timing, sink)
-        };
-        let mut change = if view.needs_visual_frame() {
-            ViewChange::Changed
-        } else {
-            ViewChange::Unchanged
-        };
-        send_frame(
-            view,
-            self.actors.scene.sink(id, None),
-            &mut failed,
-            &mut frame,
-        )?;
-        actions.run(id, view);
-        if view.needs_immediate_visual_frame() {
-            change = ViewChange::Changed;
-            send_frame(
-                view,
-                self.actors.scene.sink(id, None),
-                &mut failed,
-                &mut frame,
-            )?;
-        }
-        Ok(change)
-    }
-
-    fn update_panel_after_compose(
-        &mut self,
-        id: SurfaceId,
-        change: ViewChange,
-        timing: FrameTime,
-        actions: &mut ActionBatch,
-    ) -> Result<(), ViewError> {
-        if change == ViewChange::Changed {
-            self.surfaces
-                .measure_panel(id, &mut self.shaper.surface(id))?;
-        }
-        if let Some(keyboard) = self.surfaces.update_panel(id) {
-            let request = PanelRequest::SetKeyboard(id, keyboard);
-            self.request(PlatformRequest::Panel(request))?;
-        }
-        if self.surfaces.fit_panel(id) == PanelFit::Resized {
-            let _resized_view_is_changed = self.compose_view(id, timing, actions)?;
-        }
-        Ok(())
-    }
-
-    fn update_shape(&mut self, id: SurfaceId) -> Result<Vec<SurfaceChange>, ViewError> {
-        let (surface, scaled_viewport) = self.surfaces.open_surface(id)?;
-        let Viewport { size, density } = scaled_viewport.viewport;
-        let mut outline = None;
-        let shape_changes = surface.shape.update(size, density, |shape_outline| {
-            let geometry = ShapeGeometry::new(shape_outline, size)?;
-            outline = Some(geometry.clip);
-            Ok::<_, ViewError>(geometry.input_cells)
-        })?;
-        let Some(shape_changes) = shape_changes else {
-            return Ok(Vec::new());
-        };
-        if let Some(renderer) = self.actors.renderer() {
-            let bounding_paint = outline.map(|path| surface.shape.outline_bounding_paint(path));
-            if surface.shape.blurs_backdrops() {
-                renderer.send(RendererInput::BackdropBlur {
-                    surface: id,
-                    window_outline: bounding_paint.clone().flatten(),
-                })?;
-            }
-            if let Some(outline) = bounding_paint {
-                renderer.send(RendererInput::Outline {
-                    surface: id,
-                    outline,
-                })?;
-            }
-        }
-        Ok(shape_changes)
-    }
-
     fn render_surface(&mut self, id: SurfaceId, timing: FrameTime) -> Result<(), ViewError> {
         let Some(renderer) = self.actors.renderer() else {
             self.schedule(SchedulerInput::Unrendered {
@@ -485,18 +271,21 @@ impl<P: RenderedPlatform> ViewActor<P> {
         let built = self.actors.scene.built(id);
         let panel = self.surfaces.panel_requests(id, &built.state);
         let panel_frames = self.surfaces.panel_frames(id);
-        let started_at = self.clock.now();
+        let render_started_at = self.clock.now();
+        let fallback_stats = self
+            .surfaces
+            .records()
+            .open_view(id)
+            .map(View::stats)
+            .ok_or(ViewError::SurfaceNotOpen(id))?;
         let (surface, scaled_viewport) = self.surfaces.open_surface(id)?;
-        let start = match surface.frame {
-            FrameProgress::Composed(composed) => composed,
-            FrameProgress::Idle | FrameProgress::Drawing { .. } => FrameStart {
-                started_at,
-                view_cpu: Some(Ok(Duration::ZERO)),
-                timing,
-                scaled_viewport,
-                panel_frames,
-            },
-        };
+        let (start, compose_duration) = surface.take_for_render(
+            timing,
+            scaled_viewport,
+            panel_frames,
+            fallback_stats,
+            render_started_at,
+        );
         if start.panel_frames == PanelFrames::Held {
             self.surfaces.abandon_frame(id);
             self.schedule(SchedulerInput::Unrendered {
@@ -505,7 +294,13 @@ impl<P: RenderedPlatform> ViewActor<P> {
             });
             return Ok(());
         }
-        surface.frame = FrameProgress::Drawing { start, panel };
+        surface.drawing = Some(DrawingFrame {
+            start,
+            compose_duration,
+            render_started_at,
+            panel,
+            observed: false,
+        });
         renderer.send(RendererInput::Render {
             surface: id,
             time: start.timing,
@@ -527,8 +322,8 @@ impl<P: RenderedPlatform> ViewActor<P> {
         } = rendered;
         let outcome = drawn.outcome;
         let finished = (self.surfaces).rendered(id, scaled_viewport, contents, time, outcome);
-        if let Some(start) = finished {
-            self.report_frame(id, drawn, start, cpu_time);
+        if let Some(finished) = finished {
+            self.report_frame(id, drawn, &finished, cpu_time);
         }
         self.schedule(SchedulerInput::Published {
             surface: id,
@@ -546,13 +341,16 @@ impl<P: RenderedPlatform> ViewActor<P> {
         &mut self,
         id: SurfaceId,
         drawn: Drawn,
-        start: FrameStart,
+        finished: &FinishedDrawing,
         render_cpu: Result<Duration, ThreadCpuClockError>,
     ) {
         let Some((surface, view)) = self.surfaces.open_surface_and_view(id) else {
             return;
         };
-        self.observers.observe_view(id, start.composed(), view);
+        let start = finished.start;
+        if !finished.observed {
+            self.observers.observe_view(id, start.composed(), view);
+        }
         if let Some(info) = drawn.output
             && surface.output != Some(info)
         {
@@ -572,7 +370,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         view.record_presentation(start.timing.presentation);
         let observed = self.clock.now();
         if let Some(hints) = &mut self.frame_work_hints {
-            hints.report_work(observed.saturating_sub(start.started_at));
+            hints.report_work(finished.work_duration(observed));
         }
         if let Some(observer) = &mut self.observers.frame_report
             && let Some(view_cpu) = start.view_cpu
@@ -589,7 +387,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
                 submission: Some(Submission {
                     view_cpu_time: view_cpu,
                     render_cpu_time: render_cpu,
-                    view: view.stats(),
+                    view: start.view_stats,
                     render: drawn.stats,
                     draw_failures: drawn.draw_failures,
                     scene: drawn.scene_generation,
@@ -598,58 +396,6 @@ impl<P: RenderedPlatform> ViewActor<P> {
             });
         }
     }
-}
-
-pub(super) fn send_frame(
-    view: &mut View,
-    mut sink: SceneSink<'_>,
-    failed: impl FnOnce(Failures),
-    frame: impl FnOnce(&mut View, &mut SceneSink<'_>) -> Result<Failures, FrameError<Closed>>,
-) -> Result<(), ViewError> {
-    let shows_scene = sink.any_frame_ended();
-    finish_frame(frame(view, &mut sink), shows_scene, failed)
-}
-
-pub(super) fn finish_frame(
-    framed: Result<Failures, FrameError<Closed>>,
-    shows_scene: bool,
-    failed: impl FnOnce(Failures),
-) -> Result<(), ViewError> {
-    match framed {
-        Ok(failures) => {
-            failed(failures);
-            Ok(())
-        }
-        Err(FrameError::Sink(Closed)) => Err(ViewError::Stopped(Stopped::Scene)),
-        Err(error) if shows_scene => {
-            warn_whole_scene_next(&error);
-            Ok(())
-        }
-        Err(error) => Err(ViewError::ShowScene(error)),
-    }
-}
-
-fn warn_whole_scene_next(error: impl std::error::Error) {
-    log::warn!(
-        "a frame failed, and the whole scene is sent with the next frame: {}",
-        lavashell_error_chain::message_chain(error)
-    );
-}
-
-pub(super) fn send_surface_state(
-    mut sink: SceneSink<'_>,
-    surfaces: &OpenSurfaces,
-    id: SurfaceId,
-    changes: impl IntoIterator<Item = SurfaceChange>,
-) -> Result<FrameStatus, ViewError> {
-    let stopped = |Closed| ViewError::Stopped(Stopped::Scene);
-    for change in changes
-        .into_iter()
-        .chain(surfaces.panel_geometry_change(id))
-    {
-        sink.set_state(change).map_err(stopped)?;
-    }
-    sink.end_state_frame().map_err(stopped)
 }
 
 #[cfg(test)]

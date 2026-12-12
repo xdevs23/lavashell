@@ -230,17 +230,6 @@ fn a_continuous_redraw_composes_when_the_display_is_ready() -> TestResult {
 }
 
 #[test]
-fn a_display_ready_during_the_render_starts_the_next_frame_once_shown() -> TestResult {
-    let mut script = Script::opened(Redraw::OnChange)?;
-    let first = script.drawn_at(0, wants(ViewState::Changed, None)?)?;
-    assert!(script.at(1, wants(ViewState::Changed, None)?).is_empty());
-    assert!(script.at(2, display_ready()?).is_empty());
-    let second = script.compose_at(3, shown(first, ms(1))?)?;
-    assert_eq!(second.sequence, first.sequence + 1);
-    Ok(())
-}
-
-#[test]
 fn a_view_that_needs_nothing_composes_nothing_when_the_display_is_ready() -> TestResult {
     let mut script = Script::opened(Redraw::OnChange)?;
     let first = script.drawn_at(0, wants(ViewState::Changed, None)?)?;
@@ -465,135 +454,12 @@ fn the_outputs_set_the_refresh_of_a_frame() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn a_closed_surface_needs_no_frame_and_wakes_nothing() -> TestResult {
-    let mut script = Script::opened(Redraw::OnChange)?;
-    let first = script.compose_at(0, wants(ViewState::Changed, Some(ms(50)))?)?;
-    assert!(
-        script
-            .at(1, SchedulerInput::Closed(script.window))
-            .is_empty()
-    );
-    assert_eq!(script.next_wake_at(1), None);
-    assert!(
-        script
-            .at(2, rendered(first, FrameOutcome::Stale, ms(2))?)
-            .is_empty()
-    );
-    assert!(script.at(3, display_ready()?).is_empty());
-    Ok(())
-}
-
-#[test]
-fn a_closed_surface_ignores_later_reports() -> TestResult {
-    let mut script = Script::opened(Redraw::Continuous)?;
-    assert!(
-        script
-            .at(0, SchedulerInput::Closed(script.window))
-            .is_empty()
-    );
-    assert!(script.at(1, output_refresh(Some(ms(16)))?).is_empty());
-    assert!(script.at(1, published(Some(ms(40)))?).is_empty());
-    assert!(
-        script
-            .at(1, wants(ViewState::Changed, Some(ms(50)))?)
-            .is_empty()
-    );
-    assert_eq!(script.next_wake_at(1), None);
-    Ok(())
-}
-
-#[test]
-fn timed_display_ready_targets_expected_presentation_and_reanchors_on_refresh_change_or_window_loss()
--> TestResult {
-    let mut script = Script::opened(Redraw::Continuous)?;
-    let refresh = Duration::from_millis(10);
-    assert!(script.at(0, output_refresh(Some(refresh))?).is_empty());
-    let first = script.drawn_at(100, wants(ViewState::Changed, None)?)?;
-    assert!(script.at(102, shown(first, ms(2))?).is_empty());
-    assert!(
-        script
-            .at(103, wants(ViewState::Unchanged, None)?)
-            .is_empty()
-    );
-    let second = script.compose_at(
-        111,
-        SchedulerInput::Timing(TimingEvent::DisplayReadyAt {
-            surface: window()?,
-            timing: lavashell_platform::DisplayFrameTiming {
-                frame_time: ms(108),
-                expected_presentation: Some(ms(130)),
-            },
-        }),
-    )?;
-    assert_eq!(second.presentation, ms(130));
-    let built_second = script.render_at(112, built(second.sequence)?)?;
-    assert!(script.at(113, shown(built_second, ms(2))?).is_empty());
-    assert!(
-        script
-            .at(114, wants(ViewState::Unchanged, None)?)
-            .is_empty()
-    );
-    let reported = script.at(115, presented(first, Some(ms(112)), Some(refresh))?);
-    assert_eq!(reported.len(), 1);
-    let third = script.compose_at(
-        123,
-        SchedulerInput::Timing(TimingEvent::DisplayReadyAt {
-            surface: window()?,
-            timing: lavashell_platform::DisplayFrameTiming {
-                frame_time: ms(120),
-                expected_presentation: Some(ms(140)),
-            },
-        }),
-    )?;
-    assert_eq!(third.presentation, ms(142));
-    let built_third = script.render_at(124, built(third.sequence)?)?;
-    assert!(script.at(125, shown(built_third, ms(2))?).is_empty());
-    assert!(
-        script
-            .at(126, wants(ViewState::Unchanged, None)?)
-            .is_empty()
-    );
-    let slower = Duration::from_millis(16);
-    assert!(script.at(130, output_refresh(Some(slower))?).is_empty());
-    let fourth = script.compose_at(
-        135,
-        SchedulerInput::Timing(TimingEvent::DisplayReadyAt {
-            surface: window()?,
-            timing: lavashell_platform::DisplayFrameTiming {
-                frame_time: ms(132),
-                expected_presentation: Some(ms(164)),
-            },
-        }),
-    )?;
-    assert_eq!(fourth.presentation, ms(164));
-    assert!(
-        script
-            .at(140, SchedulerInput::WindowLost(window()?))
-            .is_empty()
-    );
-    assert!(
-        script
-            .at(
-                170,
-                SchedulerInput::Timing(TimingEvent::DisplayReadyAt {
-                    surface: window()?,
-                    timing: lavashell_platform::DisplayFrameTiming {
-                        frame_time: ms(168),
-                        expected_presentation: Some(ms(200)),
-                    },
-                }),
-            )
-            .is_empty()
-    );
-    let resumed = script.compose_at(171, wants(ViewState::Changed, None)?)?;
-    assert_eq!(resumed.presentation, ms(200));
-    Ok(())
-}
-
 mod app_timed;
+mod closed;
 mod commits;
+mod display_timing;
 mod empty_surface;
+mod overlap;
 mod pending;
 mod unrendered;
 mod wakes;

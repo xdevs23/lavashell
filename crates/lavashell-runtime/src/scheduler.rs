@@ -149,7 +149,7 @@ impl FrameScheduler {
                 None
             }
             SchedulerInput::Built { surface, sequence } => (self.surfaces.get_mut(&surface))
-                .and_then(|pacing| pacing.built(sequence))
+                .and_then(|pacing| pacing.built(sequence, now))
                 .map(|frame| (surface, frame)),
             SchedulerInput::StateChanged(surface) => {
                 if let Some(pacing) = self.surfaces.get_mut(&surface) {

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod timing;
+
 use super::{FrameKind, FrameSequence, Redraw, RedrawPolicy, ViewState};
 use lavashell_core::frame::{
     FrameClock, FrameDemand, FrameMetrics, FrameTime, FrameTimer, PresentationTracker,
@@ -6,8 +8,15 @@ use lavashell_core::frame::{
 };
 use lavashell_platform::{DisplayFrameTiming, FrameOutcome};
 use std::time::Duration;
+use timing::{display_frame_anchor, display_frame_lead, next_refresh_after, pending_retry};
 
-const PENDING_RETRY_WITHOUT_REFRESH: Duration = Duration::from_millis(16);
+#[derive(Clone, Copy, Debug, Default)]
+enum NextWhileDrawing {
+    #[default]
+    Idle,
+    Composing(FrameTime),
+    Ready(FrameTime),
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 enum Stage {
@@ -18,8 +27,10 @@ enum Stage {
     },
     Drawing {
         sequence: u64,
+        started_at: Duration,
         display_ready: bool,
         commits_state: bool,
+        next: NextWhileDrawing,
     },
     Shown,
     Unrendered {
@@ -97,10 +108,28 @@ impl Pacing {
         self.next_change = next_change;
     }
 
-    pub fn built(&mut self, sequence: Option<FrameSequence>) -> Option<(FrameKind, FrameTime)> {
-        match self.stage {
+    pub fn built(
+        &mut self,
+        sequence: Option<FrameSequence>,
+        now: Duration,
+    ) -> Option<(FrameKind, FrameTime)> {
+        match &mut self.stage {
             Stage::Composing { frame } if sequence >= Some(FrameSequence(frame.sequence)) => {
-                Some(self.render(frame))
+                let frame = *frame;
+                Some(self.render(frame, now))
+            }
+            Stage::Drawing {
+                next: next @ NextWhileDrawing::Composing(_),
+                ..
+            } => {
+                if let NextWhileDrawing::Composing(frame) = *next
+                    && sequence >= Some(FrameSequence(frame.sequence))
+                {
+                    *next = NextWhileDrawing::Ready(frame);
+                } else {
+                    self.undrawn = true;
+                }
+                None
             }
             Stage::Ready
             | Stage::Composing { .. }
@@ -188,12 +217,14 @@ impl Pacing {
         redraw: RedrawPolicy,
         now: Duration,
     ) -> Option<(FrameKind, FrameTime)> {
-        let (display_ready, commits_state) = match self.stage {
+        let (display_ready, commits_state, next) = match self.stage {
             Stage::Drawing {
                 sequence,
                 display_ready,
                 commits_state,
-            } if sequence == frame.sequence => (display_ready, commits_state),
+                next,
+                ..
+            } if sequence == frame.sequence => (display_ready, commits_state, next),
             Stage::Ready
             | Stage::Composing { .. }
             | Stage::Drawing { .. }
@@ -209,14 +240,26 @@ impl Pacing {
                     self.render_cpu_cost = cost;
                     self.clock.set_render_cost(cost.max(self.display_lead));
                 }
-                self.stage = if display_ready {
-                    Stage::Ready
-                } else {
-                    Stage::Shown
-                };
-                self.start_wanted(redraw, now)
+                match next {
+                    NextWhileDrawing::Ready(next_frame) => Some(self.render(next_frame, now)),
+                    NextWhileDrawing::Composing(next_frame) => {
+                        self.stage = Stage::Composing { frame: next_frame };
+                        None
+                    }
+                    NextWhileDrawing::Idle => {
+                        self.stage = if display_ready {
+                            Stage::Ready
+                        } else {
+                            Stage::Shown
+                        };
+                        self.start_wanted(redraw, now)
+                    }
+                }
             }
-            FrameOutcome::Stale => Some(self.start(FrameKind::Compose, now)),
+            FrameOutcome::Stale => {
+                self.stage = Stage::Ready;
+                Some(self.start(FrameKind::Compose, now))
+            }
             FrameOutcome::Pending => {
                 self.leave_unrendered(Some(pending_retry(frame)), commits_state);
                 self.undrawn = true;
@@ -224,16 +267,22 @@ impl Pacing {
             }
             FrameOutcome::EmptySurface => {
                 self.leave_unrendered(None, commits_state);
+                if !matches!(next, NextWhileDrawing::Idle) {
+                    self.undrawn = true;
+                }
                 None
             }
         }
     }
 
     pub fn unrendered(&mut self, frame: FrameTime) {
-        if let Stage::Drawing { sequence, .. } = self.stage
+        if let Stage::Drawing { sequence, next, .. } = self.stage
             && sequence == frame.sequence
         {
             self.leave_unrendered(next_refresh_after(frame), true);
+            if !matches!(next, NextWhileDrawing::Idle) {
+                self.undrawn = true;
+            }
         }
     }
 
@@ -337,6 +386,23 @@ impl Pacing {
     fn next_frame(&self, redraw: RedrawPolicy, now: Duration) -> NextFrame {
         let surface_redraw = Trigger::Redraw(redraw.redraw_for(self.clock.timer()));
         let (trigger, free) = match self.stage {
+            Stage::Drawing {
+                display_ready: true,
+                next: NextWhileDrawing::Idle,
+                ..
+            } => {
+                let kind = self
+                    .wanted
+                    .and_then(|view| self.kind_wanted(view, surface_redraw, now));
+                return match kind {
+                    Some(kind @ (FrameKind::Compose | FrameKind::Slots))
+                        if self.clock.is_due(now) =>
+                    {
+                        NextFrame::Start(kind)
+                    }
+                    _ => NextFrame::Later,
+                };
+            }
             Stage::Composing { .. } | Stage::Drawing { .. } => return NextFrame::Later,
             Stage::Shown => (surface_redraw, false),
             Stage::Ready | Stage::Windowless => (surface_redraw, true),
@@ -379,21 +445,39 @@ impl Pacing {
 
     fn start(&mut self, kind: FrameKind, now: Duration) -> (FrameKind, FrameTime) {
         self.wanted = None;
+        if let Stage::Drawing {
+            started_at, next, ..
+        } = &mut self.stage
+        {
+            let mut frame = match self.clock.timer() {
+                FrameTimer::Display => {
+                    let effective_cost = self.render_cpu_cost.max(self.display_lead);
+                    let earliest_render = now.max(started_at.saturating_add(effective_cost));
+                    self.clock.sample(earliest_render)
+                }
+                FrameTimer::App(_) => self.clock.sample(now),
+            };
+            frame.now = now;
+            *next = NextWhileDrawing::Composing(frame);
+            return (kind, frame);
+        }
         let frame = self.clock.sample(now);
         match kind {
             FrameKind::Compose | FrameKind::Slots => {
                 self.stage = Stage::Composing { frame };
                 (kind, frame)
             }
-            FrameKind::Render => self.render(frame),
+            FrameKind::Render => self.render(frame, now),
         }
     }
 
-    fn render(&mut self, frame: FrameTime) -> (FrameKind, FrameTime) {
+    fn render(&mut self, frame: FrameTime, now: Duration) -> (FrameKind, FrameTime) {
         self.stage = Stage::Drawing {
             sequence: frame.sequence,
+            started_at: now,
             display_ready: false,
             commits_state: self.uncommitted,
+            next: NextWhileDrawing::Idle,
         };
         self.undrawn = false;
         self.uncommitted = false;
@@ -403,54 +487,5 @@ impl Pacing {
     fn moving(&self, now: Duration) -> bool {
         let shown = self.clock.predict(now);
         self.next_change.is_some_and(|change| change <= shown)
-    }
-}
-
-fn display_frame_lead(timing: DisplayFrameTiming, refresh: Option<Duration>) -> Duration {
-    let Some((expected, refresh)) = timing
-        .expected_presentation
-        .zip(refresh.filter(|interval| !interval.is_zero()))
-    else {
-        return Duration::ZERO;
-    };
-    expected
-        .saturating_sub(timing.frame_time)
-        .saturating_sub(refresh)
-}
-
-fn display_frame_anchor(
-    timing: DisplayFrameTiming,
-    refresh: Option<Duration>,
-    now: Duration,
-) -> Duration {
-    let Some((expected, refresh)) = timing
-        .expected_presentation
-        .zip(refresh.filter(|interval| !interval.is_zero()))
-    else {
-        return timing.frame_time;
-    };
-    if expected <= now {
-        return expected;
-    }
-    let cycles = expected
-        .saturating_sub(now)
-        .as_nanos()
-        .div_ceil(refresh.as_nanos());
-    u32::try_from(cycles)
-        .ok()
-        .and_then(|cycles| refresh.checked_mul(cycles))
-        .and_then(|offset| expected.checked_sub(offset))
-        .unwrap_or(timing.frame_time)
-}
-
-fn next_refresh_after(frame: FrameTime) -> Option<Duration> {
-    frame.refresh.map(|refresh| frame.now + refresh)
-}
-
-fn pending_retry(frame: FrameTime) -> Duration {
-    match next_refresh_after(frame) {
-        Some(refresh) => refresh,
-        None if frame.presentation > frame.now => frame.presentation,
-        None => frame.now + PENDING_RETRY_WITHOUT_REFRESH,
     }
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::frames::{ComposedFrame, FrameStart, StateCommit, ViewSurface};
+use super::frames::{ComposedFrame, FinishedDrawing, StateCommit, ViewSurface};
 use crate::background_blur::BackgroundBlur;
 use crate::focus_grab::{self, FocusGrabs};
 use crate::hosted_views::HostedViews;
@@ -7,7 +7,7 @@ use crate::panels::{
     ContentState, Panel, PanelFit, PanelFrames, PanelRecords, PanelRequests, PanelUpdate,
     Transaction,
 };
-use crate::scheduler::{SchedulerInput, ViewState};
+use crate::scheduler::{FrameSequence, SchedulerInput, ViewState};
 use crate::shape::{SurfaceShape, WindowShape};
 use crate::surface_records::{self, SurfaceRecords};
 use crate::view_actor::ViewError;
@@ -369,6 +369,17 @@ impl OpenSurfaces {
         composed
     }
 
+    pub(super) fn finish_compose(
+        &mut self,
+        id: SurfaceId,
+        sequence: Option<FrameSequence>,
+        at: Duration,
+    ) {
+        if let Some(surface) = self.view_surfaces.get_mut(&id) {
+            surface.finish_compose(sequence, at);
+        }
+    }
+
     pub(super) fn rendered(
         &mut self,
         id: SurfaceId,
@@ -376,16 +387,16 @@ impl OpenSurfaces {
         contents: SurfaceContents,
         time: FrameTime,
         outcome: FrameOutcome,
-    ) -> Option<FrameStart> {
+    ) -> Option<FinishedDrawing> {
         let surface = self.configured_view_surface(id)?;
-        let (start, panel) = surface.finish_drawing(scaled_viewport, contents, time)?;
+        let (finished, panel) = surface.finish_drawing(scaled_viewport, contents, time)?;
         let content = surface.panel_content(scaled_viewport.viewport.size);
         if outcome == FrameOutcome::Shown
             && let Some(requests) = panel
         {
             self.panels.shown(id, content, requests);
         }
-        Some(start)
+        Some(finished)
     }
 }
 
